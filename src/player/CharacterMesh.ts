@@ -306,6 +306,15 @@ export class CharacterMesh {
     this.currentAction = next;
   }
 
+  /**
+   * Unlocks Warden Elowen's glowing Golden Wing-Trail reward on the backpack glider.
+   */
+  public setGoldenTrail(enabled: boolean): void {
+    const hex = enabled ? 0xffd15c : 0x6ef7ec;
+    this.leftTrailMat.color.setHex(hex);
+    this.rightTrailMat.color.setHex(hex);
+  }
+
   public updateAnimation(
     horizSpeed: number,
     isGrounded: boolean,

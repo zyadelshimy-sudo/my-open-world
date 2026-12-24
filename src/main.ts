@@ -8,6 +8,7 @@ import { AtmosphereEffects } from './world/AtmosphereEffects';
 import { WindShards } from './world/WindShards';
 import { WaterEffects } from './world/WaterEffects';
 import { DayNightCycle } from './world/DayNightCycle';
+import { CampNPCs } from './world/CampNPCs';
 import { AudioManager } from './audio/AudioManager';
 import { PlayerController } from './player/PlayerController';
 import { InputManager } from './controls/InputManager';
@@ -16,6 +17,8 @@ import { OrbitCamera } from './controls/OrbitCamera';
 import { Compass } from './ui/Compass';
 import { StatsBadge } from './ui/StatsBadge';
 import { StaminaRing } from './ui/StaminaRing';
+import { QuestSystem } from './ui/QuestSystem';
+import { WorldMap } from './ui/WorldMap';
 import * as THREE from 'three';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -34,6 +37,7 @@ const atmosphere = new AtmosphereEffects(engine.scene, textures.pollenMap);
 const windShards = new WindShards(engine.scene, textures.pollenMap);
 const waterEffects = new WaterEffects(engine.scene, textures.pollenMap);
 const dayNight = new DayNightCycle(engine.scene);
+const campNpcs = new CampNPCs(engine.scene, textures.pollenMap);
 const audio = new AudioManager();
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
@@ -44,6 +48,18 @@ const orbitCamera = new OrbitCamera();
 const compass = new Compass();
 const statsBadge = new StatsBadge();
 const staminaRing = new StaminaRing();
+const questSystem = new QuestSystem(campNpcs, audio);
+const worldMap = new WorldMap(windShards, audio, (x, y, z) => {
+  chunkManager.prewarmAround(x, z);
+  player.teleportTo(x, y, z);
+  engine.followTarget(player.position);
+});
+
+// Apply persisted quest rewards (Golden Wing-Trail & +15% Glide Speed Boost)
+questSystem.setOnRewardsChanged((state) => {
+  player.mesh.setGoldenTrail(state.goldenTrail);
+  player.glideSpeedMultiplier = state.glideBoost ? 1.15 : 1.0;
+});
 
 // Wire top-right sun/moon time-of-day fast-forward button
 if (timeToggleBtn) {
@@ -117,14 +133,18 @@ const nearestShardPos = new THREE.Vector3();
 let lastNightIconState = false;
 
 engine.start((dt, elapsed) => {
-  input.update();
-  input.consumeLookDelta(lookDelta);
-  if (lookDelta.x !== 0 || lookDelta.y !== 0) {
-    orbitCamera.applyLookDelta(lookDelta.x, lookDelta.y);
-  }
+  const paused = worldMap.isOpen() || questSystem.isDialogueOpen();
 
-  player.update(input, orbitCamera.yaw, watchtower, chunkManager, waterEffects, audio, dt, elapsed);
-  orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
+  if (!paused) {
+    input.update();
+    input.consumeLookDelta(lookDelta);
+    if (lookDelta.x !== 0 || lookDelta.y !== 0) {
+      orbitCamera.applyLookDelta(lookDelta.x, lookDelta.y);
+    }
+
+    player.update(input, orbitCamera.yaw, watchtower, chunkManager, campNpcs, waterEffects, audio, dt, elapsed);
+    orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
+  }
 
   dayNight.update(
     dt,
@@ -150,10 +170,15 @@ engine.start((dt, elapsed) => {
   engine.followTarget(player.position);
   chunkManager.update(player.position, elapsed);
   watchtower.update(elapsed, nf);
+  campNpcs.update(dt, elapsed, nf);
   atmosphere.setNightFactor(nf);
   atmosphere.update(player.position, dt, elapsed);
   windShards.update(player.position, orbitCamera.yaw, dt, elapsed, nf);
   waterEffects.update(dt);
+
+  const nearbyNpc = campNpcs.getNearbyNpc(player.position, 4.5);
+  questSystem.update(nearbyNpc, windShards.getCollectedCount(), player.currentGlideDuration);
+  worldMap.renderIfOpen(player.position, orbitCamera.yaw);
 
   // Subtle swirling wind shimmer near the Watchtower
   const tdx = player.position.x - watchtower.worldPosition.x;

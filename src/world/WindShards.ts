@@ -176,6 +176,14 @@ export class WindShards {
     return this.collectedCount;
   }
 
+  public getSpots(): readonly ShardSpot[] {
+    return SHARD_SPOTS;
+  }
+
+  public isCollected(index: number): boolean {
+    return Boolean(this.collected[index]);
+  }
+
   /**
    * Writes the nearest uncollected shard position into `outPos`.
    * Returns `false` if all 12 shards have been collected.

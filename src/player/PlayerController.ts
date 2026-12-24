@@ -4,6 +4,7 @@ import { InputManager } from '../controls/InputManager';
 import { getTerrainHeight, SPAWN_X, SPAWN_Z, WATER_LEVEL } from '../world/TerrainNoise';
 import { Watchtower } from '../world/Watchtower';
 import { ChunkManager } from '../world/ChunkManager';
+import { CampNPCs } from '../world/CampNPCs';
 import { WaterEffects } from '../world/WaterEffects';
 import { AudioManager, type SurfaceType } from '../audio/AudioManager';
 import { CharacterMesh } from './CharacterMesh';
@@ -22,9 +23,9 @@ const JUMP_VELOCITY = 10.6;
 const PLAYER_RADIUS = 0.45;
 
 /**
- * Handles player locomotion, solid collisions, Zelda-style stamina,
- * water wading ripples/splashes, surface-aware Web Audio footsteps & flight cues,
- * and rigged AnimationMixer + glider grip poses.
+ * Handles player locomotion, solid collisions (including camp NPCs),
+ * stamina, glide duration tracking, teleporting for Fast Travel,
+ * water wading ripples/splashes, Web Audio cues, and backpack wing glider animations.
  */
 export class PlayerController {
   public readonly mesh: CharacterMesh;
@@ -34,6 +35,8 @@ export class PlayerController {
   public isDashing = false;
   public stamina = 1.0;
   public isExhausted = false;
+  public glideSpeedMultiplier = 1.0;
+  public currentGlideDuration = 0;
 
   private readonly velocity = new THREE.Vector3();
   private facingYaw = Math.PI - 0.34;
@@ -41,7 +44,6 @@ export class PlayerController {
   private dashTimer = 0;
   private dashCooldown = 0;
   private staminaRegenDelay = 0;
-  private gliderScale = 0;
   private airTime = 0;
   private wasGrounded = true;
   private wasGliding = false;
@@ -60,11 +62,25 @@ export class PlayerController {
     scene.add(this.mesh.contactShadow);
   }
 
+  public teleportTo(x: number, y: number, z: number): void {
+    this.position.set(x, y + 0.1, z);
+    this.velocity.set(0, 0, 0);
+    this.isGrounded = true;
+    this.isGliding = false;
+    this.isDashing = false;
+    this.currentGlideDuration = 0;
+    this.stamina = 1.0;
+    this.isExhausted = false;
+    this.mesh.root.position.copy(this.position);
+    this.mesh.contactShadow.position.set(x, y + 0.055, z);
+  }
+
   public update(
     input: InputManager,
     cameraYaw: number,
     watchtower: Watchtower,
     chunkManager: ChunkManager,
+    campNpcs: CampNPCs,
     waterEffects: WaterEffects,
     audio: AudioManager,
     dt: number,
@@ -120,12 +136,17 @@ export class PlayerController {
       }
     }
 
-    // Glider unfold audio snap
     if (this.isGliding && !this.wasGliding) {
       audio.playGliderOpen();
     }
 
-    // Stamina drain / regen
+    // Track continuous glide duration for Scout Rowan's quest
+    if (this.isGliding) {
+      this.currentGlideDuration += dt;
+    } else {
+      this.currentGlideDuration = 0;
+    }
+
     const wantsSprint = input.sprinting && moveMag > 0.05 && this.isGrounded && !this.isExhausted;
     if (this.isGliding) {
       this.stamina = Math.max(0, this.stamina - 0.18 * dt);
@@ -153,7 +174,8 @@ export class PlayerController {
     if (this.isDashing) {
       targetSpeed = DASH_SPEED;
     } else if (this.isGliding) {
-      targetSpeed = moveMag > 0.08 ? GLIDE_SPEED * (0.65 + 0.35 * moveMag) : GLIDE_SPEED * 0.6;
+      const baseGlide = GLIDE_SPEED * this.glideSpeedMultiplier;
+      targetSpeed = moveMag > 0.08 ? baseGlide * (0.65 + 0.35 * moveMag) : baseGlide * 0.6;
     } else if (moveMag > 0.05) {
       targetSpeed = wantsSprint ? SPRINT_SPEED : WALK_SPEED * (0.4 + 0.6 * moveMag);
     }
@@ -178,11 +200,11 @@ export class PlayerController {
     this.position.y += this.velocity.y * dt;
     this.position.z += this.velocity.z * dt;
 
-    // Smooth circle-vs-circle pushback against tree trunks, boulders, ruins, and watchtower walls
+    // Smooth circle-vs-circle pushback against world props, tower walls, and camp NPCs
     chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
     watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
+    campNpcs.resolveCollisions(this.position, PLAYER_RADIUS);
 
-    // Solid grounding on terrain, water surface, and watchtower base/stairs
     const terrainY = getTerrainHeight(this.position.x, this.position.z);
     const towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z);
     const floorY = Math.max(terrainY, towerFloorY, WATER_LEVEL - 0.55);
@@ -207,14 +229,12 @@ export class PlayerController {
       }
     }
 
-    // Water splash burst on landing in shallow water
     if (this.isGrounded && !this.wasGrounded && inWater && prevFallSpeed > 2.2) {
       const strength = clamp(prevFallSpeed / 9.5, 0.7, 1.35);
       waterEffects.spawnSplash(this.position.x, this.position.z, strength);
       audio.playWaterSplash(strength);
     }
 
-    // Update soft contact shadow directly beneath the explorer on the ground surface
     const heightAboveFloor = Math.max(0, this.position.y - floorY);
     const shadowScale = clamp(1.0 - heightAboveFloor * 0.08, 0.35, 1.0);
     this.mesh.contactShadow.position.set(this.position.x, floorY + 0.055, this.position.z);
@@ -233,11 +253,9 @@ export class PlayerController {
       if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     }
 
-    // Smooth banking roll into left/right turns while gliding
     const targetBank = this.isGliding ? clamp(-yawDiff * 14, -0.34, 0.34) : 0;
     this.turnBank = damp(this.turnBank, targetBank, 9, dt);
 
-    // Surface-aware footsteps & water wading ripples synced to stride cadence
     if (this.isGrounded && horizSpeed > 0.6) {
       const stepInterval = wantsSprint ? 0.28 : 0.43;
       this.stepTimer += dt;
@@ -269,19 +287,10 @@ export class PlayerController {
     this.mesh.root.position.copy(this.position);
     this.mesh.root.rotation.y = this.facingYaw;
 
-    // Smooth glider deploy / fold scale
-    const targetGlider = this.isGliding ? 1 : 0;
-    this.gliderScale = damp(this.gliderScale, targetGlider, 14, dt);
-    this.mesh.gliderGroup.visible = this.gliderScale > 0.03;
-    if (this.mesh.gliderGroup.visible) {
-      this.mesh.gliderGroup.scale.set(this.gliderScale, this.gliderScale, this.gliderScale);
-    }
-
     if (horizSpeed > 0.1) {
       this.animPhase += dt * (6.5 + clamp(horizSpeed / SPRINT_SPEED, 0, 1.2) * 6.0);
     }
 
-    // Drive rigged skeletal AnimationMixer + overhead glider handle grip overlay
     this.mesh.updateAnimation(
       horizSpeed,
       this.isGrounded,

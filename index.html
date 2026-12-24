@@ -20,10 +20,16 @@
     <div id="app">
       <canvas id="game-canvas" aria-label="3D Open World"></canvas>
 
-      <!-- Top-Left Minimalist Wind Shard Counter -->
-      <div id="shard-counter" aria-label="Wind Shards collected">
-        <span class="shard-star" aria-hidden="true">✦</span>
-        <span id="shard-count-text">0 / 12</span>
+      <!-- Top-Left Stack: Wind Shard Counter + Active Quest Pill -->
+      <div id="top-left-stack">
+        <div id="shard-counter" aria-label="Wind Shards collected">
+          <span class="shard-star" aria-hidden="true">✦</span>
+          <span id="shard-count-text">0 / 12</span>
+        </div>
+        <div id="quest-pill" hidden>
+          <span class="quest-pill-dot" aria-hidden="true"></span>
+          <span id="quest-pill-text"></span>
+        </div>
       </div>
 
       <!-- Minimalist Top Compass -->
@@ -53,7 +59,7 @@
         </svg>
       </div>
 
-      <!-- Top-Right Stack: Performance Badge + Audio Mute Toggle -->
+      <!-- Top-Right Stack: FPS Badge + Audio Mute + Sun/Moon + Map Toggle -->
       <div id="top-right-hud">
         <button
           id="stats-badge"
@@ -100,7 +106,57 @@
             <path d="M20.5 14.2A8.5 8.5 0 019.8 3.5a7 7 0 1010.7 10.7z" fill="currentColor"/>
           </svg>
         </button>
+
+        <button
+          id="map-toggle"
+          type="button"
+          aria-label="Open world map"
+          title="World Map & Fast Travel"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="hud-icon">
+            <path d="M9 4L3 6.5v13L9 17l6 2.5 6-2.5v-13L15 6.5 9 4zm0 2.2l5 2.1v8.5l-5-2.1V6.2z" fill="currentColor"/>
+          </svg>
+        </button>
       </div>
+
+      <!-- Floating Contextual Talk Button -->
+      <button id="btn-talk" type="button" hidden>Talk</button>
+
+      <!-- Mobile Glassmorphic Dialogue Card -->
+      <section id="dialogue-card" aria-live="polite" hidden>
+        <div class="dialogue-header">
+          <span id="dialogue-speaker">NPC</span>
+          <button id="dialogue-close" type="button" aria-label="Close dialogue">✕</button>
+        </div>
+        <p id="dialogue-body"></p>
+        <div class="dialogue-footer">
+          <button id="dialogue-action" type="button">Next</button>
+        </div>
+      </section>
+
+      <!-- Stylized World Map & Fast Travel Modal -->
+      <div id="world-map-modal" role="dialog" aria-modal="true" aria-label="World Map" hidden>
+        <div class="map-panel">
+          <div class="map-header">
+            <span class="map-title">Windcrest Map</span>
+            <button id="map-close" type="button" aria-label="Close map">✕</button>
+          </div>
+          <canvas id="world-map-canvas"></canvas>
+          <div class="map-legend">
+            <span><i class="leg-dot leg-player"></i>You</span>
+            <span><i class="leg-dot leg-shard"></i>Shard</span>
+            <span><i class="leg-dot leg-tower"></i>Tower</span>
+            <span><i class="leg-dot leg-camp"></i>Camp</span>
+          </div>
+          <div class="map-footer">
+            <span id="map-selected-label">Tap a landmark pin to Fast Travel</span>
+            <button id="map-fast-travel" type="button" hidden>Fast Travel</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Soft Fast-Travel Screen Fade -->
+      <div id="fade-overlay" aria-hidden="true"></div>
 
       <!-- Touch Controls Layer -->
       <div id="touch-layer">

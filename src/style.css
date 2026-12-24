@@ -373,12 +373,19 @@ body,
   }
 }
 
-/* Top-Left Minimalist Wind Shard Counter */
-#shard-counter {
+/* Top-Left Stack: Wind Shard Counter + Active Quest Pill */
+#top-left-stack {
   position: fixed;
   top: max(12px, env(safe-area-inset-top, 12px));
   left: max(12px, env(safe-area-inset-left, 12px));
   z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+#shard-counter {
   min-height: 34px;
   padding: 6px 12px;
   border-radius: 999px;
@@ -580,4 +587,268 @@ body,
   .shard-star {
     font-size: 12px;
   }
+}
+
+/* Active Quest Objective Pill under Top-Left Shard Counter */
+#quest-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--hud-bg);
+  border: 1px solid rgba(242, 196, 100, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff3d1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow: 0 4px 12px rgba(15, 23, 30, 0.16);
+}
+
+#quest-pill[hidden] {
+  display: none;
+}
+
+.quest-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-gold);
+  box-shadow: 0 0 6px rgba(242, 196, 100, 0.9);
+}
+
+/* Top-Right Map Toggle Button */
+#map-toggle {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #b8f2ea;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
+}
+
+.hud-icon {
+  width: 17px;
+  height: 17px;
+}
+
+/* Floating Contextual Talk Button above Jump/Dash */
+#btn-talk {
+  position: fixed;
+  right: max(22px, env(safe-area-inset-right, 22px));
+  bottom: max(116px, calc(env(safe-area-inset-bottom, 22px) + 96px));
+  z-index: 32;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(242, 196, 100, 0.92);
+  border: 1.5px solid #fff8e6;
+  color: #1a242c;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 18px rgba(15, 23, 30, 0.3);
+}
+
+#btn-talk[hidden] {
+  display: none;
+}
+
+/* Glassmorphic Mobile Dialogue Card */
+#dialogue-card {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom, 20px));
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 28px));
+  z-index: 50;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: rgba(20, 28, 36, 0.78);
+  border: 1px solid rgba(255, 248, 232, 0.28);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--hud-text);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+}
+
+#dialogue-card[hidden] {
+  display: none;
+}
+
+.dialogue-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+}
+
+#dialogue-close,
+#map-close {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 248, 232, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--hud-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+#dialogue-body {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 1.48;
+  color: #faf4e6;
+}
+
+.dialogue-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+#dialogue-action,
+#map-fast-travel {
+  min-height: 38px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 250, 238, 0.65);
+  background: rgba(78, 242, 224, 0.88);
+  color: #0e2426;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* World Map Modal */
+#world-map-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(10, 16, 24, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+#world-map-modal[hidden] {
+  display: none;
+}
+
+.map-panel {
+  width: min(340px, calc(100vw - 32px));
+  padding: 14px;
+  border-radius: 20px;
+  background: rgba(20, 28, 36, 0.88);
+  border: 1px solid rgba(255, 248, 232, 0.28);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.map-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.map-title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--hud-text);
+}
+
+#world-map-canvas {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 248, 232, 0.24);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.map-legend {
+  display: flex;
+  justify-content: space-around;
+  font-size: 11px;
+  color: var(--hud-muted);
+}
+
+.map-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.leg-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.leg-player { background: #ffffff; }
+.leg-shard { background: #6efcf0; }
+.leg-tower { background: #e46a46; border-radius: 2px; transform: rotate(45deg); }
+.leg-camp { background: #f2b84b; border-radius: 2px; transform: rotate(45deg); }
+
+.map-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 38px;
+}
+
+#map-selected-label {
+  font-size: 12px;
+  color: var(--hud-muted);
+}
+
+#map-fast-travel[hidden] {
+  display: none;
+}
+
+/* Soft Fast-Travel Screen Fade */
+#fade-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: #0d1620;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.24s ease;
+}
+
+#fade-overlay.is-active {
+  opacity: 1;
 }

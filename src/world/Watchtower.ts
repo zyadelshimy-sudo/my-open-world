@@ -6,6 +6,71 @@ const PLINTH_RADIUS = 5.4;
 const PLINTH_TOP_OFFSET = 2.05;
 const SHAFT_COLLISION_RADIUS = 3.55;
 const STAIR_DIR_ANGLE = Math.atan2(-1.4, 3.6); // Front stairs facing spawn (~south-southwest)
+const STAIR_RUN = 3.6;
+const STAIR_HALF_WIDTH = 1.65;
+const FOUNDATION_BOTTOM_Y = -4.8; // Extends deeply below hilltop slope so base & stairs never float
+const BRICK_TILE_METERS = 3.0; // Uniform world-space meters per brick texture tile
+
+/**
+ * Scales box/stair/buttress UVs by real world-space dimensions so masonry bricks
+ * match the exact proportions of the main tower walls without stretching.
+ * Divides by textureRepeat (3) because stoneMap uses RepeatWrapping (3, 3).
+ */
+function normalizeBoxBrickUVs(
+  geom: THREE.BufferGeometry,
+  width: number,
+  height: number,
+  depth: number,
+  texRepeat = 3
+): THREE.BufferGeometry {
+  const uv = geom.attributes.uv as THREE.BufferAttribute;
+  const scale = 1 / (BRICK_TILE_METERS * texRepeat);
+  // BoxGeometry face order: +x, -x, +y, -y, +z, -z (4 verts each)
+  const faceDims: [number, number][] = [
+    [depth, height],
+    [depth, height],
+    [width, depth],
+    [width, depth],
+    [width, height],
+    [width, height],
+  ];
+  for (let f = 0; f < 6; f++) {
+    const [fw, fh] = faceDims[f];
+    const base = f * 4;
+    for (let v = 0; v < 4; v++) {
+      const i = base + v;
+      uv.setXY(i, uv.getX(i) * fw * scale, uv.getY(i) * fh * scale);
+    }
+  }
+  uv.needsUpdate = true;
+  return geom;
+}
+
+/**
+ * Scales cylinder side/cap UVs by real world-space circumference & height so bricks
+ * match the main tower walls proportionally across plinth, mid-band, and shafts.
+ */
+function normalizeCylinderBrickUVs(
+  geom: THREE.BufferGeometry,
+  avgRadius: number,
+  height: number,
+  texRepeat = 3
+): THREE.BufferGeometry {
+  const uv = geom.attributes.uv as THREE.BufferAttribute;
+  const norm = geom.attributes.normal as THREE.BufferAttribute;
+  const scale = 1 / (BRICK_TILE_METERS * texRepeat);
+  const circumference = Math.PI * 2 * avgRadius;
+  for (let i = 0; i < uv.count; i++) {
+    if (Math.abs(norm.getY(i)) > 0.7) {
+      // Top/bottom caps use radial diameter scaling
+      uv.setXY(i, uv.getX(i) * avgRadius * 2 * scale, uv.getY(i) * avgRadius * 2 * scale);
+    } else {
+      uv.setXY(i, uv.getX(i) * circumference * scale, uv.getY(i) * height * scale);
+    }
+  }
+  uv.needsUpdate = true;
+  return geom;
+}
 
 /**
  * Redesigned stylized stone watchtower landmark with procedural masonry,
@@ -93,35 +158,52 @@ export class Watchtower {
       flatShading: true,
     });
 
-    // 1. Broad stepped stone foundation embedded firmly into the hilltop
-    const plinthLower = new THREE.Mesh(
-      new THREE.CylinderGeometry(PLINTH_RADIUS + 0.35, PLINTH_RADIUS + 1.15, 3.4, 8),
-      stoneTrimMat
+    // 1. Broad stepped stone foundation embedded deeply below the hilltop slope
+    const plinthLowerTop = PLINTH_TOP_OFFSET - 0.65;
+    const plinthLowerH = plinthLowerTop - FOUNDATION_BOTTOM_Y;
+    const plinthLowerGeom = normalizeCylinderBrickUVs(
+      new THREE.CylinderGeometry(PLINTH_RADIUS + 0.35, PLINTH_RADIUS + 1.45, plinthLowerH, 8),
+      PLINTH_RADIUS + 0.9,
+      plinthLowerH
     );
-    plinthLower.position.y = -0.3;
+    const plinthLower = new THREE.Mesh(plinthLowerGeom, stoneTrimMat);
+    plinthLower.position.y = FOUNDATION_BOTTOM_Y + plinthLowerH * 0.5;
     plinthLower.castShadow = true;
     plinthLower.receiveShadow = true;
     this.group.add(plinthLower);
 
-    const plinthDeck = new THREE.Mesh(
-      new THREE.CylinderGeometry(PLINTH_RADIUS, PLINTH_RADIUS + 0.2, 0.8, 8),
-      stoneMainMat
+    const plinthDeckH = 0.85;
+    const plinthDeckGeom = normalizeCylinderBrickUVs(
+      new THREE.CylinderGeometry(PLINTH_RADIUS, PLINTH_RADIUS + 0.22, plinthDeckH, 8),
+      PLINTH_RADIUS + 0.1,
+      plinthDeckH
     );
-    plinthDeck.position.y = PLINTH_TOP_OFFSET - 0.4;
+    const plinthDeck = new THREE.Mesh(plinthDeckGeom, stoneMainMat);
+    plinthDeck.position.y = PLINTH_TOP_OFFSET - plinthDeckH * 0.5;
     plinthDeck.castShadow = true;
     plinthDeck.receiveShadow = true;
     this.group.add(plinthDeck);
 
-    // 2. Front stone staircase leading smoothly from hill up onto plinth deck
-    const stairSteps = 5;
+    // 2. Front stone staircase anchored deeply into the hillside slope (never floats!)
+    const stairSteps = 7;
+    const stepWidth = STAIR_HALF_WIDTH * 2;
+    const stepDepth = (STAIR_RUN / stairSteps) + 0.26;
     for (let s = 0; s < stairSteps; s++) {
+      // s = 0 is bottom/front step, s = stairSteps-1 meets the plinth deck seamlessly
       const t = s / (stairSteps - 1);
-      const stepDist = PLINTH_RADIUS + 2.35 - t * 2.15;
-      const stepH = (t + 0.2) * PLINTH_TOP_OFFSET;
-      const step = new THREE.Mesh(new THREE.BoxGeometry(2.8, stepH, 0.72), stoneTrimMat);
+      const stepDist = (PLINTH_RADIUS + STAIR_RUN - 0.25) - t * (STAIR_RUN - 0.45);
+      const stepTopY = (0.14 + t * 0.86) * PLINTH_TOP_OFFSET;
+      const stepH = stepTopY - FOUNDATION_BOTTOM_Y;
+      const stepGeom = normalizeBoxBrickUVs(
+        new THREE.BoxGeometry(stepWidth, stepH, stepDepth),
+        stepWidth,
+        stepH,
+        stepDepth
+      );
+      const step = new THREE.Mesh(stepGeom, stoneTrimMat);
       step.position.set(
         this.stairFwdX * stepDist,
-        stepH * 0.5 - 0.15,
+        FOUNDATION_BOTTOM_Y + stepH * 0.5,
         this.stairFwdZ * stepDist
       );
       step.rotation.y = STAIR_DIR_ANGLE;
@@ -131,26 +213,52 @@ export class Watchtower {
     }
 
     // 3. Tiered octagonal stone shaft (lower wider tier + upper slightly narrower tier)
-    const lowerShaft = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 3.55, 8.2, 8), stoneMainMat);
+    const lowerShaftH = 8.2;
+    const lowerShaftGeom = normalizeCylinderBrickUVs(
+      new THREE.CylinderGeometry(2.9, 3.55, lowerShaftH, 8),
+      3.22,
+      lowerShaftH
+    );
+    const lowerShaft = new THREE.Mesh(lowerShaftGeom, stoneMainMat);
     lowerShaft.position.y = PLINTH_TOP_OFFSET + 4.1;
     lowerShaft.castShadow = true;
     lowerShaft.receiveShadow = true;
     this.group.add(lowerShaft);
 
-    const midBand = new THREE.Mesh(new THREE.CylinderGeometry(3.25, 3.35, 0.85, 8), stoneTrimMat);
+    const midBandH = 0.85;
+    const midBandGeom = normalizeCylinderBrickUVs(
+      new THREE.CylinderGeometry(3.25, 3.35, midBandH, 8),
+      3.3,
+      midBandH
+    );
+    const midBand = new THREE.Mesh(midBandGeom, stoneTrimMat);
     midBand.position.y = PLINTH_TOP_OFFSET + 8.3;
     midBand.castShadow = true;
     midBand.receiveShadow = true;
     this.group.add(midBand);
 
-    const upperShaft = new THREE.Mesh(new THREE.CylinderGeometry(2.55, 2.9, 6.2, 8), stoneMainMat);
+    const upperShaftH = 6.2;
+    const upperShaftGeom = normalizeCylinderBrickUVs(
+      new THREE.CylinderGeometry(2.55, 2.9, upperShaftH, 8),
+      2.72,
+      upperShaftH
+    );
+    const upperShaft = new THREE.Mesh(upperShaftGeom, stoneMainMat);
     upperShaft.position.y = PLINTH_TOP_OFFSET + 11.7;
     upperShaft.castShadow = true;
     upperShaft.receiveShadow = true;
     this.group.add(upperShaft);
 
-    // 4. Tapered architectural stone buttresses around the tower base
-    const buttressGeom = new THREE.BoxGeometry(0.9, 6.8, 1.35);
+    // 4. Tapered architectural stone buttresses with normalized brick UVs
+    const buttressW = 0.9;
+    const buttressH = 6.8;
+    const buttressD = 1.35;
+    const buttressGeom = normalizeBoxBrickUVs(
+      new THREE.BoxGeometry(buttressW, buttressH, buttressD),
+      buttressW,
+      buttressH,
+      buttressD
+    );
     for (let i = 0; i < 4; i++) {
       // Place buttresses cleanly away from the doorway
       const a = STAIR_DIR_ANGLE + Math.PI * 0.32 + (i * Math.PI) / 2;
@@ -176,8 +284,13 @@ export class Watchtower {
     );
     doorGroup.rotation.y = STAIR_DIR_ANGLE;
 
-    // Outer stone archway piers
-    const pierGeom = new THREE.BoxGeometry(0.46, 2.45, 0.85);
+    // Outer stone archway piers with normalized brick UVs
+    const pierGeom = normalizeBoxBrickUVs(
+      new THREE.BoxGeometry(0.46, 2.45, 0.85),
+      0.46,
+      2.45,
+      0.85
+    );
     const leftPier = new THREE.Mesh(pierGeom, stoneTrimMat);
     leftPier.position.set(-0.92, 1.22, 0.08);
     leftPier.castShadow = true;
@@ -294,11 +407,13 @@ export class Watchtower {
       return this.groundY + PLINTH_TOP_OFFSET;
     }
 
-    // Front stone staircase ramp leading up to the plinth deck
+    // Smooth front staircase ramp aligned with the 7 anchored stone steps
     const along = dx * this.stairFwdX + dz * this.stairFwdZ;
     const across = Math.abs(dx * this.stairRightX + dz * this.stairRightZ);
-    if (across <= 1.65 && along >= PLINTH_RADIUS - 0.1 && along <= PLINTH_RADIUS + 2.9) {
-      const t = 1 - (along - PLINTH_RADIUS) / 2.9;
+    const stairStart = PLINTH_RADIUS - 0.15;
+    const stairEnd = PLINTH_RADIUS + STAIR_RUN + 0.25;
+    if (across <= STAIR_HALF_WIDTH + 0.15 && along >= stairStart && along <= stairEnd) {
+      const t = 1 - (along - stairStart) / (stairEnd - stairStart);
       return this.groundY + Math.max(0, Math.min(1, t)) * PLINTH_TOP_OFFSET;
     }
 

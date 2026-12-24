@@ -6,6 +6,12 @@ export const FOG_COLOR = new THREE.Color(0xefe1c4);
 export const FOG_DENSITY = 0.0052;
 export const SUN_DIRECTION = new THREE.Vector3(0.64, 0.42, -0.64).normalize();
 
+function getMaxPixelRatio(): number {
+  const isTouch =
+    window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+  return isTouch ? 1.25 : 1.5;
+}
+
 export class Engine {
   public readonly renderer: THREE.WebGLRenderer;
   public readonly scene: THREE.Scene;
@@ -38,8 +44,8 @@ export class Engine {
       alpha: false,
     });
 
-    // Permanent Rule: cap pixel ratio to 1.5 for locked 60 FPS on mid-range smartphones
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    // Cap pixel ratio to 1.25 on touch devices (1.5 desktop) for locked 60 FPS on mobile
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getMaxPixelRatio()));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -106,7 +112,7 @@ export class Engine {
     const h = Math.max(window.innerHeight, 1);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getMaxPixelRatio()));
     this.renderer.setSize(w, h, false);
   };
 

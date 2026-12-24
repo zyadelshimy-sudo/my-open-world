@@ -4,6 +4,8 @@ import { InputManager } from '../controls/InputManager';
 import { getTerrainHeight, SPAWN_X, SPAWN_Z, WATER_LEVEL } from '../world/TerrainNoise';
 import { Watchtower } from '../world/Watchtower';
 import { ChunkManager } from '../world/ChunkManager';
+import { WaterEffects } from '../world/WaterEffects';
+import { AudioManager, type SurfaceType } from '../audio/AudioManager';
 import { CharacterMesh } from './CharacterMesh';
 
 const WALK_SPEED = 5.4;
@@ -20,8 +22,9 @@ const JUMP_VELOCITY = 10.6;
 const PLAYER_RADIUS = 0.45;
 
 /**
- * Handles player locomotion, solid circle collisions against trees/rocks/ruins/watchtower,
- * walkable stone base/stairs, soft contact shadow grounding, and rigged AnimationMixer updates.
+ * Handles player locomotion, solid collisions, Zelda-style stamina,
+ * water wading ripples/splashes, surface-aware Web Audio footsteps & flight cues,
+ * and rigged AnimationMixer + glider grip poses.
  */
 export class PlayerController {
   public readonly mesh: CharacterMesh;
@@ -40,6 +43,11 @@ export class PlayerController {
   private staminaRegenDelay = 0;
   private gliderScale = 0;
   private airTime = 0;
+  private wasGrounded = true;
+  private wasGliding = false;
+  private stepTimer = 0;
+  private rippleTimer = 0;
+  private turnBank = 0;
 
   constructor(scene: THREE.Scene, contactShadowTexture: THREE.Texture) {
     this.mesh = new CharacterMesh(contactShadowTexture);
@@ -57,8 +65,10 @@ export class PlayerController {
     cameraYaw: number,
     watchtower: Watchtower,
     chunkManager: ChunkManager,
+    waterEffects: WaterEffects,
+    audio: AudioManager,
     dt: number,
-    _elapsedTime: number
+    elapsedTime: number
   ): void {
     const jumpPressed = input.consumeJump();
     const glideDashPressed = input.consumeGlideOrDash();
@@ -84,6 +94,7 @@ export class PlayerController {
         this.isGrounded = false;
         this.isGliding = false;
         this.airTime = 0;
+        audio.playJump();
       } else if (this.airTime > 0.16 && !this.isExhausted) {
         this.isGliding = !this.isGliding;
       }
@@ -102,10 +113,16 @@ export class PlayerController {
           const dirZ = moveMag > 0.1 ? wishZ / moveMag : Math.cos(this.facingYaw);
           this.velocity.x = dirX * DASH_SPEED;
           this.velocity.z = dirZ * DASH_SPEED;
+          audio.playDash();
         }
       } else if (!this.isExhausted || this.isGliding) {
         this.isGliding = !this.isGliding;
       }
+    }
+
+    // Glider unfold audio snap
+    if (this.isGliding && !this.wasGliding) {
+      audio.playGliderOpen();
     }
 
     // Stamina drain / regen
@@ -170,6 +187,10 @@ export class PlayerController {
     const towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z);
     const floorY = Math.max(terrainY, towerFloorY, WATER_LEVEL - 0.55);
 
+    const inWater = terrainY < WATER_LEVEL + 0.14 && towerFloorY < -1000;
+    const onStone = towerFloorY >= terrainY - 0.1;
+
+    const prevFallSpeed = -this.velocity.y;
     if (this.position.y <= floorY + 0.06 && this.velocity.y <= 0) {
       this.position.y = floorY;
       this.velocity.y = 0;
@@ -186,6 +207,13 @@ export class PlayerController {
       }
     }
 
+    // Water splash burst on landing in shallow water
+    if (this.isGrounded && !this.wasGrounded && inWater && prevFallSpeed > 2.2) {
+      const strength = clamp(prevFallSpeed / 9.5, 0.7, 1.35);
+      waterEffects.spawnSplash(this.position.x, this.position.z, strength);
+      audio.playWaterSplash(strength);
+    }
+
     // Update soft contact shadow directly beneath the explorer on the ground surface
     const heightAboveFloor = Math.max(0, this.position.y - floorY);
     const shadowScale = clamp(1.0 - heightAboveFloor * 0.08, 0.35, 1.0);
@@ -195,10 +223,47 @@ export class PlayerController {
       clamp(0.72 - heightAboveFloor * 0.075, 0.08, 0.72);
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    let yawDiff = 0;
     if (horizSpeed > 0.35) {
       const targetFacing = Math.atan2(this.velocity.x, this.velocity.z);
+      const prevYaw = this.facingYaw;
       const turnRate = this.isGliding ? 5.5 : 12.0;
       this.facingYaw = lerpAngle(this.facingYaw, targetFacing, 1 - Math.exp(-turnRate * dt));
+      yawDiff = ((this.facingYaw - prevYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    }
+
+    // Smooth banking roll into left/right turns while gliding
+    const targetBank = this.isGliding ? clamp(-yawDiff * 14, -0.34, 0.34) : 0;
+    this.turnBank = damp(this.turnBank, targetBank, 9, dt);
+
+    // Surface-aware footsteps & water wading ripples synced to stride cadence
+    if (this.isGrounded && horizSpeed > 0.6) {
+      const stepInterval = wantsSprint ? 0.28 : 0.43;
+      this.stepTimer += dt;
+      if (this.stepTimer >= stepInterval) {
+        this.stepTimer = 0;
+        const surface: SurfaceType = inWater
+          ? 'water'
+          : onStone
+            ? 'stone'
+            : terrainY < WATER_LEVEL + 2.4
+              ? 'sand'
+              : 'grass';
+        audio.playFootstep(surface, wantsSprint);
+      }
+
+      if (inWater) {
+        this.rippleTimer += dt;
+        const rippleInterval = wantsSprint ? 0.2 : 0.32;
+        if (this.rippleTimer >= rippleInterval) {
+          this.rippleTimer = 0;
+          waterEffects.spawnRipple(this.position.x, this.position.z, wantsSprint ? 0.85 : 0.65, 0.9);
+        }
+      }
+    } else {
+      this.stepTimer = 0.2;
+      this.rippleTimer = 0.15;
     }
 
     this.mesh.root.position.copy(this.position);
@@ -216,7 +281,19 @@ export class PlayerController {
       this.animPhase += dt * (6.5 + clamp(horizSpeed / SPRINT_SPEED, 0, 1.2) * 6.0);
     }
 
-    // Drive rigged skeletal AnimationMixer (or fallback swing while loading)
-    this.mesh.updateAnimation(horizSpeed, this.isGrounded, this.isGliding, this.isDashing, dt, this.animPhase);
+    // Drive rigged skeletal AnimationMixer + overhead glider handle grip overlay
+    this.mesh.updateAnimation(
+      horizSpeed,
+      this.isGrounded,
+      this.isGliding,
+      this.isDashing,
+      this.turnBank,
+      dt,
+      this.animPhase,
+      elapsedTime
+    );
+
+    this.wasGrounded = this.isGrounded;
+    this.wasGliding = this.isGliding;
   }
 }

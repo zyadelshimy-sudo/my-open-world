@@ -6,6 +6,8 @@ import { ChunkManager } from './world/ChunkManager';
 import { Watchtower } from './world/Watchtower';
 import { AtmosphereEffects } from './world/AtmosphereEffects';
 import { WindShards } from './world/WindShards';
+import { WaterEffects } from './world/WaterEffects';
+import { AudioManager } from './audio/AudioManager';
 import { PlayerController } from './player/PlayerController';
 import { InputManager } from './controls/InputManager';
 import { TouchControls } from './controls/TouchControls';
@@ -28,6 +30,8 @@ const chunkManager = new ChunkManager(engine.scene, textures);
 const watchtower = new Watchtower(engine.scene, textures);
 const atmosphere = new AtmosphereEffects(engine.scene, textures.pollenMap);
 const windShards = new WindShards(engine.scene, textures.pollenMap);
+const waterEffects = new WaterEffects(engine.scene, textures.pollenMap);
+const audio = new AudioManager();
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
 const input = new InputManager(canvas);
@@ -38,17 +42,20 @@ const compass = new Compass();
 const statsBadge = new StatsBadge();
 const staminaRing = new StaminaRing();
 
-// Wire Wind Shard HUD counter with subtle pickup pulse
+// Wire Wind Shard HUD counter with subtle pickup pulse + pentatonic chime
 let pulseTimeout = 0;
+let initialSync = true;
 windShards.setOnCollect((collected, total) => {
   shardCountTextEl.textContent = `${collected} / ${total}`;
-  if (collected > 0) {
+  if (!initialSync && collected > 0) {
+    audio.playShardPickup(collected, total);
     shardCounterEl.classList.add('is-pulse');
     window.clearTimeout(pulseTimeout);
     pulseTimeout = window.setTimeout(() => {
       shardCounterEl.classList.remove('is-pulse');
     }, 320);
   }
+  initialSync = false;
 });
 
 // Pre-warm immediate 3x3 chunks around spawn for an instant playable first frame
@@ -104,7 +111,7 @@ engine.start((dt, elapsed) => {
     orbitCamera.applyLookDelta(lookDelta.x, lookDelta.y);
   }
 
-  player.update(input, orbitCamera.yaw, watchtower, chunkManager, dt, elapsed);
+  player.update(input, orbitCamera.yaw, watchtower, chunkManager, waterEffects, audio, dt, elapsed);
   orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
   engine.followTarget(player.position);
 
@@ -112,6 +119,14 @@ engine.start((dt, elapsed) => {
   watchtower.update(elapsed);
   atmosphere.update(player.position, dt, elapsed);
   windShards.update(player.position, orbitCamera.yaw, dt, elapsed);
+  waterEffects.update(dt);
+
+  // Subtle swirling wind shimmer near the Watchtower
+  const tdx = player.position.x - watchtower.worldPosition.x;
+  const tdz = player.position.z - watchtower.worldPosition.z;
+  const towerDist = Math.hypot(tdx, tdz);
+  const nearTowerFactor = towerDist < 18 ? 1 - towerDist / 18 : 0;
+  audio.updateAmbience(player.position.y, player.isGliding, nearTowerFactor, elapsed);
 
   const hasShard = windShards.getNearestUncollected(player.position, nearestShardPos);
 

@@ -20,10 +20,26 @@
     <div id="app">
       <canvas id="game-canvas" aria-label="3D Open World"></canvas>
 
-      <!-- Top-Left Minimalist Wind Shard Counter -->
-      <div id="shard-counter" aria-label="Wind Shards collected">
-        <span class="shard-star" aria-hidden="true">✦</span>
-        <span id="shard-count-text">0 / 12</span>
+      <!-- Top-Left Minimalist Wind Shard Counter + Audio Mute Toggle -->
+      <div id="top-left-hud">
+        <div id="shard-counter" aria-label="Wind Shards collected">
+          <span class="shard-star" aria-hidden="true">✦</span>
+          <span id="shard-count-text">0 / 12</span>
+        </div>
+        <button
+          id="audio-toggle"
+          type="button"
+          aria-label="Mute audio"
+          aria-pressed="false"
+          title="Toggle sound"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="audio-icon audio-icon--on">
+            <path d="M4 9v6h4l5 5V4L8 9H4zm12.5 3a4.5 4.5 0 00-2.5-4.03v8.05A4.49 4.49 0 0016.5 12z" fill="currentColor"/>
+          </svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="audio-icon audio-icon--off">
+            <path d="M4 9v6h4l5 5V4L8 9H4zm13.4 3l2.6-2.6-1.4-1.4-2.6 2.6-2.6-2.6-1.4 1.4 2.6 2.6-2.6 2.6 1.4 1.4 2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6z" fill="currentColor"/>
+          </svg>
+        </button>
       </div>
 
       <!-- Minimalist Top Compass -->

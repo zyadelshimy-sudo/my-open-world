@@ -24,6 +24,15 @@ export class CharacterMesh {
   private currentState = '';
   public isLoaded = false;
 
+  // Rigged bone refs for procedural glider grip & leg trail overlay
+  private upperArmL: THREE.Object3D | null = null;
+  private upperArmR: THREE.Object3D | null = null;
+  private lowerArmL: THREE.Object3D | null = null;
+  private lowerArmR: THREE.Object3D | null = null;
+  private upperLegL: THREE.Object3D | null = null;
+  private upperLegR: THREE.Object3D | null = null;
+  private gliderBlend = 0;
+
   // Fallback limb refs (used only if GLB fails or while streaming in)
   private readonly fbLeftArm = new THREE.Group();
   private readonly fbRightArm = new THREE.Group();
@@ -35,8 +44,9 @@ export class CharacterMesh {
     this.buildFallback();
     this.modelContainer.add(this.fallbackPivot);
 
-    // Deployable Stylized Paraglider (mounted above explorer's head)
+    // Deployable Stylized Paraglider (mounted above explorer's head with grip handle)
     const leatherMat = new THREE.MeshStandardMaterial({ color: 0x69452e, roughness: 0.88, flatShading: true });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8f5f38, roughness: 0.84, flatShading: true });
     const scarfMat = new THREE.MeshStandardMaterial({ color: 0xd95a38, roughness: 0.8, side: THREE.DoubleSide, flatShading: true });
     const gliderClothMat = new THREE.MeshStandardMaterial({
       color: 0xf7ecd4,
@@ -45,18 +55,45 @@ export class CharacterMesh {
       flatShading: true,
     });
 
-    this.gliderGroup.position.set(0, 2.08, 0.02);
-    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.4, 6), leatherMat);
+    this.gliderGroup.position.set(0, 2.08, 0.04);
+
+    // Main wing spar
+    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.5, 6), woodMat);
     crossbar.rotation.z = Math.PI / 2;
     this.gliderGroup.add(crossbar);
 
+    // Angled support struts dropping down to the hand grip bar
+    const strutGeom = new THREE.CylinderGeometry(0.022, 0.022, 0.48, 5);
+    const leftStrut = new THREE.Mesh(strutGeom, woodMat);
+    leftStrut.position.set(-0.34, -0.2, 0.05);
+    leftStrut.rotation.z = 0.25;
+    const rightStrut = new THREE.Mesh(strutGeom, woodMat);
+    rightStrut.position.set(0.34, -0.2, 0.05);
+    rightStrut.rotation.z = -0.25;
+    this.gliderGroup.add(leftStrut, rightStrut);
+
+    // Wooden/leather crossbar handle right where the raised hands grip
+    const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.92, 6), woodMat);
+    handleBar.rotation.z = Math.PI / 2;
+    handleBar.position.set(0, -0.4, 0.06);
+    this.gliderGroup.add(handleBar);
+
+    const gripGeom = new THREE.CylinderGeometry(0.042, 0.042, 0.18, 6);
+    const leftGrip = new THREE.Mesh(gripGeom, leatherMat);
+    leftGrip.rotation.z = Math.PI / 2;
+    leftGrip.position.set(-0.28, -0.4, 0.06);
+    const rightGrip = new THREE.Mesh(gripGeom, leatherMat);
+    rightGrip.rotation.z = Math.PI / 2;
+    rightGrip.position.set(0.28, -0.4, 0.06);
+    this.gliderGroup.add(leftGrip, rightGrip);
+
     const wingShape = new THREE.Shape();
-    wingShape.moveTo(-1.4, -0.25);
-    wingShape.lineTo(0, 0.62);
-    wingShape.lineTo(1.4, -0.25);
-    wingShape.lineTo(0.98, -0.7);
-    wingShape.lineTo(0, -0.32);
-    wingShape.lineTo(-0.98, -0.7);
+    wingShape.moveTo(-1.45, -0.25);
+    wingShape.lineTo(0, 0.65);
+    wingShape.lineTo(1.45, -0.25);
+    wingShape.lineTo(1.0, -0.72);
+    wingShape.lineTo(0, -0.34);
+    wingShape.lineTo(-1.0, -0.72);
     wingShape.closePath();
 
     const wingGeom = new THREE.ShapeGeometry(wingShape);
@@ -66,7 +103,7 @@ export class CharacterMesh {
     wingMesh.castShadow = true;
     this.gliderGroup.add(wingMesh);
 
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.88), scarfMat);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.9), scarfMat);
     stripe.position.set(0, 0.1, 0.07);
     this.gliderGroup.add(stripe);
 
@@ -148,9 +185,14 @@ export class CharacterMesh {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
-        // Disable frustum culling on skinned mesh to prevent pop-out during animation
         mesh.frustumCulled = false;
       }
+      if (obj.name === 'UpperArm.L') this.upperArmL = obj;
+      else if (obj.name === 'UpperArm.R') this.upperArmR = obj;
+      else if (obj.name === 'LowerArm.L') this.lowerArmL = obj;
+      else if (obj.name === 'LowerArm.R') this.lowerArmR = obj;
+      else if (obj.name === 'UpperLeg.L') this.upperLegL = obj;
+      else if (obj.name === 'UpperLeg.R') this.upperLegR = obj;
     });
 
     this.fallbackPivot.visible = false;
@@ -204,23 +246,39 @@ export class CharacterMesh {
   }
 
   /**
-   * Advances skeletal AnimationMixer with smooth state crossfades (or fallback swing while loading).
+   * Advances skeletal AnimationMixer with smooth state crossfades and overlays
+   * overhead glider handle grip + turn banking + trailing leg sway when gliding.
    */
   public updateAnimation(
     horizSpeed: number,
     isGrounded: boolean,
     isGliding: boolean,
     isDashing: boolean,
+    turnBank: number,
     dt: number,
-    animPhase: number
+    animPhase: number,
+    elapsedTime: number
   ): void {
+    const targetGlide = isGliding ? 1 : 0;
+    this.gliderBlend = THREE.MathUtils.lerp(this.gliderBlend, targetGlide, 1 - Math.exp(-12 * dt));
+
+    // Gentle banking roll into left/right turns while gliding
+    const bankAngle = isGliding ? turnBank : 0;
+    this.root.rotation.z = THREE.MathUtils.lerp(this.root.rotation.z, bankAngle, 1 - Math.exp(-10 * dt));
+    this.gliderGroup.rotation.z = this.root.rotation.z * 0.45;
+    this.gliderGroup.rotation.x = THREE.MathUtils.lerp(
+      this.gliderGroup.rotation.x,
+      isGliding ? -0.08 + Math.sin(elapsedTime * 3.0) * 0.03 : 0,
+      1 - Math.exp(-8 * dt)
+    );
+
     if (this.isLoaded && this.mixer) {
       if (isDashing && this.actions.roll) {
         this.transitionTo('roll', 0.12);
         this.actions.roll.setEffectiveTimeScale(1.45);
       } else if (isGliding) {
         this.transitionTo('idle', 0.2);
-        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.28, 1 - Math.exp(-8 * dt));
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.24, 1 - Math.exp(-8 * dt));
       } else if (!isGrounded) {
         this.transitionTo('run', 0.18);
         if (this.actions.run) this.actions.run.setEffectiveTimeScale(0.45);
@@ -246,10 +304,44 @@ export class CharacterMesh {
         void this.currentState;
       }
       this.mixer.update(dt);
+
+      // Post-mixer procedural override: raise both arms overhead to hold glider crossbar handle
+      if (this.gliderBlend > 0.02) {
+        const w = this.gliderBlend;
+        if (this.upperArmL) {
+          this.upperArmL.rotation.x = THREE.MathUtils.lerp(this.upperArmL.rotation.x, -2.55, w);
+          this.upperArmL.rotation.z = THREE.MathUtils.lerp(this.upperArmL.rotation.z, -0.35, w);
+        }
+        if (this.upperArmR) {
+          this.upperArmR.rotation.x = THREE.MathUtils.lerp(this.upperArmR.rotation.x, -2.55, w);
+          this.upperArmR.rotation.z = THREE.MathUtils.lerp(this.upperArmR.rotation.z, 0.35, w);
+        }
+        if (this.lowerArmL) {
+          this.lowerArmL.rotation.x = THREE.MathUtils.lerp(this.lowerArmL.rotation.x, -0.25, w);
+        }
+        if (this.lowerArmR) {
+          this.lowerArmR.rotation.x = THREE.MathUtils.lerp(this.lowerArmR.rotation.x, -0.25, w);
+        }
+        // Subtle wind-swept leg trail sway while gliding
+        const sway = Math.sin(elapsedTime * 3.8) * 0.09;
+        if (this.upperLegL) {
+          this.upperLegL.rotation.x = THREE.MathUtils.lerp(this.upperLegL.rotation.x, 0.34 + sway, w);
+        }
+        if (this.upperLegR) {
+          this.upperLegR.rotation.x = THREE.MathUtils.lerp(this.upperLegR.rotation.x, 0.24 - sway, w);
+        }
+      }
       return;
     }
 
     // Minimal procedural fallback while `.glb` is loading
+    if (isGliding) {
+      this.fbLeftArm.rotation.x = -2.6;
+      this.fbRightArm.rotation.x = -2.6;
+      this.fbLeftLeg.rotation.x = 0.25 + Math.sin(elapsedTime * 3.8) * 0.08;
+      this.fbRightLeg.rotation.x = 0.18 - Math.sin(elapsedTime * 3.8) * 0.08;
+      return;
+    }
     const swing = horizSpeed > 0.2 ? Math.sin(animPhase) * 0.65 : 0;
     this.fbLeftLeg.rotation.x = swing;
     this.fbRightLeg.rotation.x = -swing;

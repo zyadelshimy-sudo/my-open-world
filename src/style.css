@@ -366,12 +366,18 @@ body,
   }
 }
 
-/* Top-Left Minimalist Wind Shard Counter */
-#shard-counter {
+/* Top-Left Minimalist Wind Shard Counter + Audio Toggle */
+#top-left-hud {
   position: fixed;
   top: max(12px, env(safe-area-inset-top, 12px));
   left: max(12px, env(safe-area-inset-left, 12px));
   z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#shard-counter {
   min-height: 34px;
   padding: 6px 12px;
   border-radius: 999px;
@@ -389,6 +395,44 @@ body,
   gap: 6px;
   box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
+}
+
+#audio-toggle {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--hud-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
+}
+
+#audio-toggle .audio-icon {
+  width: 17px;
+  height: 17px;
+}
+
+#audio-toggle .audio-icon--off {
+  display: none;
+}
+
+#audio-toggle.is-muted .audio-icon--on {
+  display: none;
+}
+
+#audio-toggle.is-muted .audio-icon--off {
+  display: block;
+  opacity: 0.72;
 }
 
 #shard-counter.is-pulse {

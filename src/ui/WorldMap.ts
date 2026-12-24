@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getTerrainHeight, LANDMARK_X, LANDMARK_Z, WATER_LEVEL } from '../world/TerrainNoise';
 import { WindShards } from '../world/WindShards';
+import { CampNPCs } from '../world/CampNPCs';
 import { AudioManager } from '../audio/AudioManager';
 
 interface MapLandmark {
@@ -42,6 +43,7 @@ export class WorldMap {
 
   constructor(
     windShards: WindShards,
+    campNpcs: CampNPCs,
     audio: AudioManager,
     onTeleport: (x: number, y: number, z: number) => void
   ) {
@@ -61,13 +63,20 @@ export class WorldMap {
     this.fadeEl = document.getElementById('fade-overlay')!;
 
     const towerGroundY = getTerrainHeight(LANDMARK_X, LANDMARK_Z);
+    const elowenPos = campNpcs.getNpcPosition('elowen');
+    const rowanPos = campNpcs.getNpcPosition('rowan');
+    const towerBaseX = elowenPos.x + 2.2;
+    const towerBaseZ = elowenPos.z + 2.2;
+    const coastalX = rowanPos.x + 2.0;
+    const coastalZ = rowanPos.z + 1.8;
+
     this.landmarks = [
       {
         id: 'tower-base',
         label: 'Watchtower Base',
-        x: LANDMARK_X - 2.6,
-        y: getTerrainHeight(LANDMARK_X - 2.6, LANDMARK_Z + 9.2),
-        z: LANDMARK_Z + 9.2,
+        x: towerBaseX,
+        y: getTerrainHeight(towerBaseX, towerBaseZ),
+        z: towerBaseZ,
       },
       {
         id: 'tower-summit',
@@ -79,9 +88,9 @@ export class WorldMap {
       {
         id: 'coastal-camp',
         label: 'Coastal Camp',
-        x: -22.5,
-        y: getTerrainHeight(-22.5, -16),
-        z: -16,
+        x: coastalX,
+        y: getTerrainHeight(coastalX, coastalZ),
+        z: coastalZ,
       },
     ];
 

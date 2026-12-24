@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getTerrainHeight, LANDMARK_X, LANDMARK_Z, WATER_LEVEL } from './TerrainNoise';
 
 export type NpcId = 'elowen' | 'rowan';
@@ -13,6 +14,48 @@ export interface CampNpcInfo {
 }
 
 const SPARK_COUNT = 26;
+
+/**
+ * Spirals outward from (targetX, targetZ) to find a verified dry-land coordinate
+ * where the center and 8 sample points across a `clearanceRadius` are strictly above `minHeight`.
+ */
+function findDryCampSite(
+  targetX: number,
+  targetZ: number,
+  minHeight = WATER_LEVEL + 2.5,
+  clearanceRadius = 4.0
+): { x: number; z: number; y: number } {
+  const isSiteDry = (cx: number, cz: number): boolean => {
+    const centerY = getTerrainHeight(cx, cz);
+    if (centerY < minHeight) return false;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const sx = cx + Math.cos(a) * clearanceRadius;
+      const sz = cz + Math.sin(a) * clearanceRadius;
+      if (getTerrainHeight(sx, sz) < minHeight) return false;
+    }
+    return true;
+  };
+
+  if (isSiteDry(targetX, targetZ)) {
+    return { x: targetX, z: targetZ, y: getTerrainHeight(targetX, targetZ) };
+  }
+
+  for (let r = 2; r <= 64; r += 2) {
+    const samples = Math.max(12, Math.floor(r * 1.5));
+    for (let i = 0; i < samples; i++) {
+      const a = (i / samples) * Math.PI * 2;
+      const cx = targetX + Math.cos(a) * r;
+      const cz = targetZ + Math.sin(a) * r;
+      if (isSiteDry(cx, cz)) {
+        return { x: cx, z: cz, y: getTerrainHeight(cx, cz) };
+      }
+    }
+  }
+
+  // Fallback safely above water if extreme terrain
+  return { x: targetX, z: targetZ, y: Math.max(getTerrainHeight(targetX, targetZ), minHeight) };
+}
 
 function createMarkerTexture(symbol: string, bg: string, fg: string): THREE.CanvasTexture {
   const size = 96;
@@ -41,7 +84,7 @@ function createMarkerTexture(symbol: string, bg: string, fg: string): THREE.Canv
   return tex;
 }
 
-function buildStylizedNpc(cloakColor: number, tunicColor: number, hairColor: number): THREE.Group {
+function buildFallbackNpc(cloakColor: number, tunicColor: number, hairColor: number): THREE.Group {
   const g = new THREE.Group();
   const cloakMat = new THREE.MeshStandardMaterial({ color: cloakColor, roughness: 0.82, flatShading: true });
   const tunicMat = new THREE.MeshStandardMaterial({ color: tunicColor, roughness: 0.8, flatShading: true });
@@ -49,7 +92,6 @@ function buildStylizedNpc(cloakColor: number, tunicColor: number, hairColor: num
   const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.88, flatShading: true });
   const bootMat = new THREE.MeshStandardMaterial({ color: 0x563925, roughness: 0.9, flatShading: true });
 
-  // Grounded boots & skirt/tunic
   const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.68, 7), bootMat);
   legs.position.y = 0.34;
   legs.castShadow = true;
@@ -73,16 +115,19 @@ function buildStylizedNpc(cloakColor: number, tunicColor: number, hairColor: num
 }
 
 /**
- * Places two friendly camp NPCs with lightweight props:
- * - Warden Elowen beside the Watchtower base stairs with a stone campfire (emissive embers + pooled sparks, no PointLight) & signpost.
- * - Scout Rowan at a coastal bluff overlooking the bay with a canvas A-frame tent & supply crates.
+ * Places two friendly camp NPCs strictly on verified dry land (WATER_LEVEL + 2.5 across 4m radius).
+ * - Clones the loaded rigged `adventurer.glb` via `SkeletonUtils.clone` with distinct color tints & Idle animation.
+ * - Grounds every individual camp prop to `getTerrainHeight(x, z)` sunk slightly so corners never float.
  */
 export class CampNPCs {
   public readonly npcs: CampNpcInfo[] = [];
-  private readonly meshes: Record<NpcId, THREE.Group>;
+  private readonly roots: Record<NpcId, THREE.Group>;
+  private readonly fallbacks: Record<NpcId, THREE.Group>;
   private readonly markers: Record<NpcId, THREE.Sprite>;
   private readonly markerTextures: Record<'available' | 'active' | 'ready', THREE.CanvasTexture>;
   private readonly baseY: Record<NpcId, number>;
+  private readonly mixers: THREE.AnimationMixer[] = [];
+  private modelsLoaded = false;
 
   // Campfire rising sparks (single draw call, zero PointLights)
   private readonly sparks: THREE.Points;
@@ -98,19 +143,20 @@ export class CampNPCs {
       ready: createMarkerTexture('✓', '#5df0b4', '#0f2920'),
     };
 
-    // --- 1. Warden Elowen (Watchtower Base Camp) ---
-    const elowenX = LANDMARK_X - 5.8;
-    const elowenZ = LANDMARK_Z + 10.6;
-    const elowenY = Math.max(getTerrainHeight(elowenX, elowenZ), WATER_LEVEL + 1.2);
-    const elowenPos = new THREE.Vector3(elowenX, elowenY, elowenZ);
-    const elowenMesh = buildStylizedNpc(0x6d8f58, 0x3b4d3f, 0xd8c3a5);
-    elowenMesh.position.copy(elowenPos);
-    elowenMesh.rotation.y = 0.55;
-    scene.add(elowenMesh);
+    // --- 1. Warden Elowen (Watchtower Base Camp on verified dry ground) ---
+    const elowenSite = findDryCampSite(LANDMARK_X - 5.2, LANDMARK_Z + 11.2, WATER_LEVEL + 2.5, 4.0);
+    const elowenPos = new THREE.Vector3(elowenSite.x, elowenSite.y, elowenSite.z);
 
-    // Stone campfire ring next to Elowen (no PointLight per RULES.md)
-    const fireX = elowenX + 2.3;
-    const fireZ = elowenZ + 1.0;
+    const elowenRoot = new THREE.Group();
+    elowenRoot.position.copy(elowenPos);
+    elowenRoot.rotation.y = 0.55;
+    const elowenFallback = buildFallbackNpc(0x1f6f78, 0xd4a63a, 0xd8c3a5);
+    elowenRoot.add(elowenFallback);
+    scene.add(elowenRoot);
+
+    // Stone campfire ring individually grounded to slope (no PointLight)
+    const fireX = elowenSite.x + 2.2;
+    const fireZ = elowenSite.z + 1.0;
     const fireY = getTerrainHeight(fireX, fireZ);
     this.fireOrigin.set(fireX, fireY, fireZ);
 
@@ -118,8 +164,11 @@ export class CampNPCs {
     const ringRockGeom = new THREE.DodecahedronGeometry(0.24, 0);
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
+      const rx = fireX + Math.cos(a) * 0.72;
+      const rz = fireZ + Math.sin(a) * 0.72;
+      const ry = getTerrainHeight(rx, rz);
       const r = new THREE.Mesh(ringRockGeom, stoneMat);
-      r.position.set(fireX + Math.cos(a) * 0.72, fireY + 0.08, fireZ + Math.sin(a) * 0.72);
+      r.position.set(rx, ry - 0.04, rz);
       r.scale.set(1.1, 0.7, 1.0);
       scene.add(r);
     }
@@ -130,17 +179,20 @@ export class CampNPCs {
       emissiveIntensity: 2.2,
       roughness: 0.4,
     });
-    const embers = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 0.16, 7), this.embersMat);
-    embers.position.set(fireX, fireY + 0.06, fireZ);
+    const embers = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 0.24, 7), this.embersMat);
+    embers.position.set(fireX, fireY + 0.01, fireZ);
     scene.add(embers);
 
-    // Wooden signpost near the tower path
+    // Wooden signpost grounded cleanly into slope
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5536, roughness: 0.88, flatShading: true });
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.2, 5), woodMat);
-    post.position.set(elowenX - 1.7, elowenY + 1.05, elowenZ + 1.8);
+    const postX = elowenSite.x - 1.75;
+    const postZ = elowenSite.z + 1.65;
+    const postY = getTerrainHeight(postX, postZ);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.35, 5), woodMat);
+    post.position.set(postX, postY + 1.02, postZ);
     post.castShadow = true;
     const board = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.34, 0.08), woodMat);
-    board.position.set(elowenX - 1.35, elowenY + 1.85, elowenZ + 1.8);
+    board.position.set(postX + 0.35, postY + 1.85, postZ);
     board.rotation.y = 0.4;
     scene.add(post, board);
 
@@ -164,53 +216,62 @@ export class CampNPCs {
     this.sparks.frustumCulled = false;
     scene.add(this.sparks);
 
-    // --- 2. Scout Rowan (Coastal Overlook Camp) ---
-    const rowanX = -25;
-    const rowanZ = -18;
-    const rowanY = Math.max(getTerrainHeight(rowanX, rowanZ), WATER_LEVEL + 1.5);
-    const rowanPos = new THREE.Vector3(rowanX, rowanY, rowanZ);
-    const rowanMesh = buildStylizedNpc(0x2c8399, 0xd4a46a, 0x4f3524);
-    rowanMesh.position.copy(rowanPos);
-    rowanMesh.rotation.y = 0.95;
-    scene.add(rowanMesh);
+    // --- 2. Scout Rowan (Coastal Overlook Camp on verified dry land > WATER_LEVEL + 2.5) ---
+    const rowanSite = findDryCampSite(-18, -14, WATER_LEVEL + 2.5, 4.0);
+    const rowanPos = new THREE.Vector3(rowanSite.x, rowanSite.y, rowanSite.z);
 
-    // Small stylized A-frame canvas tent next to Rowan
-    const tentX = rowanX - 2.6;
-    const tentZ = rowanZ + 1.5;
+    const rowanRoot = new THREE.Group();
+    rowanRoot.position.copy(rowanPos);
+    rowanRoot.rotation.y = 0.85;
+    const rowanFallback = buildFallbackNpc(0x3a6b43, 0xb85535, 0x4f3524);
+    rowanRoot.add(rowanFallback);
+    scene.add(rowanRoot);
+
+    // Small stylized A-frame canvas tent sunk slightly (-0.08m) so corners never float on slopes
+    const tentX = rowanSite.x - 2.35;
+    const tentZ = rowanSite.z + 1.45;
     const tentY = getTerrainHeight(tentX, tentZ);
     const tentMat = new THREE.MeshStandardMaterial({ color: 0xf0e4ca, roughness: 0.85, flatShading: true });
-    const tent = new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.05, 4), tentMat);
-    tent.position.set(tentX, tentY + 0.95, tentZ);
+    const tent = new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.25, 4), tentMat);
+    tent.position.set(tentX, tentY + 0.96 - 0.14, tentZ);
     tent.rotation.y = 0.45;
     tent.scale.set(1.1, 1.0, 1.35);
     tent.castShadow = true;
     tent.receiveShadow = true;
     scene.add(tent);
 
-    // Wooden supply crates
-    const crateGeom = new THREE.BoxGeometry(0.75, 0.72, 0.75);
+    // Wooden supply crates grounded individually (sunk by 0.08m into the slope)
+    const crateGeom = new THREE.BoxGeometry(0.75, 0.82, 0.75);
+    const c1x = rowanSite.x - 1.35;
+    const c1z = rowanSite.z - 1.15;
+    const c1y = getTerrainHeight(c1x, c1z);
     const crate1 = new THREE.Mesh(crateGeom, woodMat);
-    crate1.position.set(rowanX - 1.4, rowanY + 0.34, rowanZ - 1.2);
+    crate1.position.set(c1x, c1y + 0.36 - 0.08, c1z);
     crate1.rotation.y = 0.25;
     crate1.castShadow = true;
+
+    const c2x = rowanSite.x - 1.85;
+    const c2z = rowanSite.z - 0.5;
+    const c2y = getTerrainHeight(c2x, c2z);
     const crate2 = new THREE.Mesh(crateGeom, woodMat);
-    crate2.position.set(rowanX - 1.85, rowanY + 0.28, rowanZ - 0.55);
+    crate2.position.set(c2x, c2y + 0.26 - 0.08, c2z);
     crate2.scale.setScalar(0.75);
     crate2.rotation.y = -0.3;
+    crate2.castShadow = true;
     scene.add(crate1, crate2);
 
     // Floating quest markers above NPCs
     const elowenMarker = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: this.markerTextures.available, transparent: true, depthWrite: false })
     );
-    elowenMarker.position.set(elowenPos.x, elowenPos.y + 2.45, elowenPos.z);
+    elowenMarker.position.set(elowenPos.x, elowenPos.y + 2.48, elowenPos.z);
     elowenMarker.scale.set(0.68, 0.68, 1);
     scene.add(elowenMarker);
 
     const rowanMarker = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: this.markerTextures.available, transparent: true, depthWrite: false })
     );
-    rowanMarker.position.set(rowanPos.x, rowanPos.y + 2.45, rowanPos.z);
+    rowanMarker.position.set(rowanPos.x, rowanPos.y + 2.48, rowanPos.z);
     rowanMarker.scale.set(0.68, 0.68, 1);
     scene.add(rowanMarker);
 
@@ -219,9 +280,93 @@ export class CampNPCs {
       { id: 'rowan', name: 'Scout Rowan', role: 'Coastal Wayfinder', position: rowanPos, colliderRadius: 0.62 }
     );
 
-    this.meshes = { elowen: elowenMesh, rowan: rowanMesh };
+    this.roots = { elowen: elowenRoot, rowan: rowanRoot };
+    this.fallbacks = { elowen: elowenFallback, rowan: rowanFallback };
     this.markers = { elowen: elowenMarker, rowan: rowanMarker };
-    this.baseY = { elowen: elowenY, rowan: rowanY };
+    this.baseY = { elowen: elowenSite.y, rowan: rowanSite.y };
+  }
+
+  /**
+   * Clones the already-loaded rigged `adventurer.glb` model via SkeletonUtils.clone
+   * for both Elowen and Rowan, tints materials distinctly, and plays their Idle animation.
+   */
+  public applyLoadedModel(sourceScene: THREE.Object3D, animations: THREE.AnimationClip[]): void {
+    if (this.modelsLoaded) return;
+    this.modelsLoaded = true;
+
+    const idleClip =
+      animations.find((c) => c.name === 'CharacterArmature|Idle') ??
+      animations.find((c) => c.name.toLowerCase().includes('idle'));
+
+    const configs: Array<{ id: NpcId; primaryHex: number; accentHex: number; phaseOffset: number }> = [
+      // Warden Elowen: deep teal & gold cloak/tunic
+      { id: 'elowen', primaryHex: 0x1b6d75, accentHex: 0xe6b84c, phaseOffset: 0.0 },
+      // Scout Rowan: warm forest green & rust scarf/tunic
+      { id: 'rowan', primaryHex: 0x3b6e44, accentHex: 0xc85535, phaseOffset: 1.4 },
+    ];
+
+    for (const cfg of configs) {
+      const cloned = cloneSkinned(sourceScene);
+      cloned.updateMatrixWorld(true);
+
+      // Normalize height to match player explorer (~1.88m) and ground feet at y = 0
+      const bbox = new THREE.Box3().setFromObject(cloned);
+      const size = new THREE.Vector3();
+      bbox.getSize(size);
+      const scale = size.y > 0.01 ? 1.88 / size.y : 1;
+      cloned.scale.setScalar(scale);
+
+      cloned.updateMatrixWorld(true);
+      const scaledBox = new THREE.Box3().setFromObject(cloned);
+      cloned.position.y -= scaledBox.min.y;
+
+      cloned.traverse((obj) => {
+        if (!(obj as THREE.Mesh).isMesh) return;
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+
+        // Clone material so each NPC keeps distinct stylized colors without affecting the player
+        const tintMaterial = (srcMat: THREE.Material): THREE.Material => {
+          const mat = srcMat.clone();
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            const name = (mat.name || '').toLowerCase();
+            if (name.includes('lightgreen') || name.includes('green')) {
+              mat.color.setHex(cfg.primaryHex);
+            } else if (name.includes('gold') || name.includes('brown2')) {
+              mat.color.setHex(cfg.accentHex);
+            } else if (name.includes('white')) {
+              mat.color.setHex(0xeae2ce);
+            }
+            mat.needsUpdate = true;
+          }
+          return mat;
+        };
+
+        if (Array.isArray(mesh.material)) {
+          mesh.material = mesh.material.map(tintMaterial);
+        } else if (mesh.material) {
+          mesh.material = tintMaterial(mesh.material);
+        }
+      });
+
+      this.fallbacks[cfg.id].visible = false;
+      this.roots[cfg.id].add(cloned);
+
+      if (idleClip) {
+        const mixer = new THREE.AnimationMixer(cloned);
+        const action = mixer.clipAction(idleClip);
+        action.time = cfg.phaseOffset;
+        action.play();
+        this.mixers.push(mixer);
+      }
+    }
+  }
+
+  public getNpcPosition(id: NpcId): THREE.Vector3 {
+    const found = this.npcs.find((n) => n.id === id);
+    return found ? found.position : new THREE.Vector3();
   }
 
   public setMarkerState(id: NpcId, state: MarkerState): void {
@@ -269,14 +414,21 @@ export class CampNPCs {
   }
 
   public update(dt: number, elapsedTime: number, nightFactor: number): void {
-    // Subtle idle breathing & marker bob
-    this.meshes.elowen.scale.y = 1 + Math.sin(elapsedTime * 2.1) * 0.018;
-    this.meshes.rowan.scale.y = 1 + Math.sin(elapsedTime * 2.3 + 1.4) * 0.018;
+    // Advance cloned skeletal Idle animations
+    for (let i = 0; i < this.mixers.length; i++) {
+      this.mixers[i].update(dt);
+    }
+
+    // Subtle idle breathing fallback (only when GLB hasn't loaded yet)
+    if (!this.modelsLoaded) {
+      this.fallbacks.elowen.scale.y = 1 + Math.sin(elapsedTime * 2.1) * 0.018;
+      this.fallbacks.rowan.scale.y = 1 + Math.sin(elapsedTime * 2.3 + 1.4) * 0.018;
+    }
 
     this.markers.elowen.position.y = this.baseY.elowen + 2.48 + Math.sin(elapsedTime * 2.8) * 0.1;
     this.markers.rowan.position.y = this.baseY.rowan + 2.48 + Math.sin(elapsedTime * 2.8 + 1.1) * 0.1;
 
-    // Campfire embers pulse brighter at night (still zero PointLights)
+    // Campfire embers pulse brighter at night (zero PointLights)
     this.embersMat.emissiveIntensity = 1.9 + nightFactor * 1.8 + Math.sin(elapsedTime * 7.5) * 0.35;
 
     // Rising pooled campfire sparks

@@ -49,7 +49,7 @@ const compass = new Compass();
 const statsBadge = new StatsBadge();
 const staminaRing = new StaminaRing();
 const questSystem = new QuestSystem(campNpcs, audio);
-const worldMap = new WorldMap(windShards, audio, (x, y, z) => {
+const worldMap = new WorldMap(windShards, campNpcs, audio, (x, y, z) => {
   chunkManager.prewarmAround(x, z);
   player.teleportTo(x, y, z);
   engine.followTarget(player.position);
@@ -98,6 +98,8 @@ async function loadSculptedAssets(): Promise<void> {
   ]);
 
   if (adventurerRes.status === 'fulfilled') {
+    // Clone for camp NPCs first while sourceScene is in clean rest pose
+    campNpcs.applyLoadedModel(adventurerRes.value.scene, adventurerRes.value.animations);
     player.mesh.applyLoadedModel(adventurerRes.value.scene, adventurerRes.value.animations);
   } else {
     console.warn('Using fallback explorer mesh:', adventurerRes.reason);

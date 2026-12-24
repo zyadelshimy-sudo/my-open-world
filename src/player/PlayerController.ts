@@ -29,12 +29,15 @@ export class PlayerController {
   public isGrounded = true;
   public isGliding = false;
   public isDashing = false;
+  public stamina = 1.0;
+  public isExhausted = false;
 
   private readonly velocity = new THREE.Vector3();
   private facingYaw = Math.PI - 0.34;
   private animPhase = 0;
   private dashTimer = 0;
   private dashCooldown = 0;
+  private staminaRegenDelay = 0;
   private gliderScale = 0;
   private airTime = 0;
 
@@ -81,24 +84,51 @@ export class PlayerController {
         this.isGrounded = false;
         this.isGliding = false;
         this.airTime = 0;
-      } else if (this.airTime > 0.16) {
+      } else if (this.airTime > 0.16 && !this.isExhausted) {
         this.isGliding = !this.isGliding;
       }
     }
 
     if (glideDashPressed) {
       if (this.isGrounded) {
-        if (this.dashCooldown <= 0) {
+        if (this.dashCooldown <= 0 && !this.isExhausted && this.stamina >= 0.16) {
           this.dashTimer = DASH_DURATION;
           this.dashCooldown = DASH_COOLDOWN;
           this.isDashing = true;
+          this.stamina = Math.max(0, this.stamina - 0.24);
+          this.staminaRegenDelay = 0.4;
+          if (this.stamina <= 0.001) this.isExhausted = true;
           const dirX = moveMag > 0.1 ? wishX / moveMag : Math.sin(this.facingYaw);
           const dirZ = moveMag > 0.1 ? wishZ / moveMag : Math.cos(this.facingYaw);
           this.velocity.x = dirX * DASH_SPEED;
           this.velocity.z = dirZ * DASH_SPEED;
         }
-      } else {
+      } else if (!this.isExhausted || this.isGliding) {
         this.isGliding = !this.isGliding;
+      }
+    }
+
+    // Stamina drain / regen
+    const wantsSprint = input.sprinting && moveMag > 0.05 && this.isGrounded && !this.isExhausted;
+    if (this.isGliding) {
+      this.stamina = Math.max(0, this.stamina - 0.18 * dt);
+      this.staminaRegenDelay = 0.35;
+      if (this.stamina <= 0.001) {
+        this.isExhausted = true;
+        this.isGliding = false;
+      }
+    } else if (wantsSprint) {
+      this.stamina = Math.max(0, this.stamina - 0.24 * dt);
+      this.staminaRegenDelay = 0.35;
+      if (this.stamina <= 0.001) {
+        this.isExhausted = true;
+      }
+    } else if (this.staminaRegenDelay > 0) {
+      this.staminaRegenDelay = Math.max(0, this.staminaRegenDelay - dt);
+    } else if (this.isGrounded) {
+      this.stamina = Math.min(1, this.stamina + 0.42 * dt);
+      if (this.isExhausted && this.stamina >= 0.32) {
+        this.isExhausted = false;
       }
     }
 
@@ -108,7 +138,7 @@ export class PlayerController {
     } else if (this.isGliding) {
       targetSpeed = moveMag > 0.08 ? GLIDE_SPEED * (0.65 + 0.35 * moveMag) : GLIDE_SPEED * 0.6;
     } else if (moveMag > 0.05) {
-      targetSpeed = input.sprinting ? SPRINT_SPEED : WALK_SPEED * (0.4 + 0.6 * moveMag);
+      targetSpeed = wantsSprint ? SPRINT_SPEED : WALK_SPEED * (0.4 + 0.6 * moveMag);
     }
 
     const dirX = moveMag > 0.05 ? wishX / moveMag : Math.sin(this.facingYaw);

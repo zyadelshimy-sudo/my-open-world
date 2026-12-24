@@ -5,14 +5,19 @@ import { assetLoader, extractInstancedParts } from './core/AssetLoader';
 import { ChunkManager } from './world/ChunkManager';
 import { Watchtower } from './world/Watchtower';
 import { AtmosphereEffects } from './world/AtmosphereEffects';
+import { WindShards } from './world/WindShards';
 import { PlayerController } from './player/PlayerController';
 import { InputManager } from './controls/InputManager';
 import { TouchControls } from './controls/TouchControls';
 import { OrbitCamera } from './controls/OrbitCamera';
 import { Compass } from './ui/Compass';
 import { StatsBadge } from './ui/StatsBadge';
+import { StaminaRing } from './ui/StaminaRing';
+import * as THREE from 'three';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const shardCounterEl = document.getElementById('shard-counter')!;
+const shardCountTextEl = document.getElementById('shard-count-text')!;
 
 // Prevent iOS Safari pinch/gesture zoom on the game surface
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
@@ -22,6 +27,7 @@ const engine = new Engine(canvas);
 const chunkManager = new ChunkManager(engine.scene, textures);
 const watchtower = new Watchtower(engine.scene, textures);
 const atmosphere = new AtmosphereEffects(engine.scene, textures.pollenMap);
+const windShards = new WindShards(engine.scene, textures.pollenMap);
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
 const input = new InputManager(canvas);
@@ -30,6 +36,20 @@ const orbitCamera = new OrbitCamera();
 
 const compass = new Compass();
 const statsBadge = new StatsBadge();
+const staminaRing = new StaminaRing();
+
+// Wire Wind Shard HUD counter with subtle pickup pulse
+let pulseTimeout = 0;
+windShards.setOnCollect((collected, total) => {
+  shardCountTextEl.textContent = `${collected} / ${total}`;
+  if (collected > 0) {
+    shardCounterEl.classList.add('is-pulse');
+    window.clearTimeout(pulseTimeout);
+    pulseTimeout = window.setTimeout(() => {
+      shardCounterEl.classList.remove('is-pulse');
+    }, 320);
+  }
+});
 
 // Pre-warm immediate 3x3 chunks around spawn for an instant playable first frame
 chunkManager.prewarmAround(player.position.x, player.position.z);
@@ -73,8 +93,9 @@ async function loadSculptedAssets(): Promise<void> {
 
 void loadSculptedAssets();
 
-// Pre-allocated scratch object for camera look delta (zero allocations in animation loop)
+// Pre-allocated scratch objects (zero allocations in animation loop)
 const lookDelta = { x: 0, y: 0 };
+const nearestShardPos = new THREE.Vector3();
 
 engine.start((dt, elapsed) => {
   input.update();
@@ -90,8 +111,18 @@ engine.start((dt, elapsed) => {
   chunkManager.update(player.position, elapsed);
   watchtower.update(elapsed);
   atmosphere.update(player.position, dt, elapsed);
+  windShards.update(player.position, dt, elapsed);
+
+  const hasShard = windShards.getNearestUncollected(player.position, nearestShardPos);
 
   touchControls.syncActionState(!player.isGrounded, player.isGliding);
-  compass.update(player.position, watchtower.worldPosition, orbitCamera.yaw, dt);
+  staminaRing.update(player.stamina, player.isExhausted);
+  compass.update(
+    player.position,
+    watchtower.worldPosition,
+    hasShard ? nearestShardPos : null,
+    orbitCamera.yaw,
+    dt
+  );
   statsBadge.update(engine.renderer, chunkManager.getActiveChunkCount(), dt);
 });

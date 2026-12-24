@@ -20,10 +20,19 @@
     <div id="app">
       <canvas id="game-canvas" aria-label="3D Open World"></canvas>
 
+      <!-- Top-Left Minimalist Wind Shard Counter -->
+      <div id="shard-counter" aria-label="Wind Shards collected">
+        <span class="shard-star" aria-hidden="true">✦</span>
+        <span id="shard-count-text">0 / 12</span>
+      </div>
+
       <!-- Minimalist Top Compass -->
       <header id="compass-bar" aria-label="Compass">
         <div class="compass-track">
           <div class="compass-ticks" id="compass-ticks"></div>
+          <div class="compass-shard" id="compass-shard" title="Nearest Wind Shard">
+            <span class="shard-compass-dot"></span>
+          </div>
           <div class="compass-landmark" id="compass-landmark" title="Watchtower Landmark">
             <span class="landmark-diamond"></span>
           </div>
@@ -35,6 +44,14 @@
           <span id="landmark-distance">Tower 0m</span>
         </div>
       </header>
+
+      <!-- Zelda-Style Auto-Hiding Stamina Ring -->
+      <div id="stamina-ring" aria-hidden="true">
+        <svg viewBox="0 0 44 44" class="stamina-svg">
+          <circle cx="22" cy="22" r="18" class="stamina-bg" />
+          <circle cx="22" cy="22" r="18" id="stamina-arc" class="stamina-arc" />
+        </svg>
+      </div>
 
       <!-- Toggleable Performance Badge -->
       <button

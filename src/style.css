@@ -470,3 +470,31 @@ body,
 #stamina-ring.is-exhausted .stamina-arc {
   stroke: var(--accent-coral);
 }
+
+/* Portrait phone top HUD breathing room (< 480px) */
+@media (max-width: 480px) {
+  #compass-bar {
+    width: min(148px, 39vw);
+  }
+
+  .compass-track {
+    height: 22px;
+  }
+
+  .compass-meta {
+    font-size: 10px;
+    gap: 4px;
+  }
+
+  #shard-counter,
+  #stats-badge {
+    min-height: 30px;
+    padding: 4px 9px;
+    font-size: 10.5px;
+    gap: 4px;
+  }
+
+  .shard-star {
+    font-size: 12px;
+  }
+}

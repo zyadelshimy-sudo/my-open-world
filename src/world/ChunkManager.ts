@@ -189,7 +189,7 @@ export class ChunkManager {
       this.createInstancedPool(createTreeCanopyGeometry(), canopyMat, this.treeCountTotal, true, true),
     ];
     this.boulderPools = [
-      this.createInstancedPool(createBoulderGeometry(), rockMat, this.boulderCountTotal, true, true),
+      this.createInstancedPool(createBoulderGeometry(), rockMat, this.boulderCountTotal, false, true),
     ];
     this.bushPools = [
       this.createInstancedPool(createBushGeometry(), canopyMat, this.bushCountTotal, false, true),

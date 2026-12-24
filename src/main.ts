@@ -78,7 +78,7 @@ async function loadSculptedAssets(): Promise<void> {
 
   if (rockRes.status === 'fulfilled') {
     const parts = extractInstancedParts(rockRes.value, 1.45, { isFoliage: false });
-    chunkManager.applySculptedPool('boulder', parts, true, true);
+    chunkManager.applySculptedPool('boulder', parts, false, true);
   } else {
     console.warn('Using fallback boulder mesh:', rockRes.reason);
   }
@@ -111,7 +111,7 @@ engine.start((dt, elapsed) => {
   chunkManager.update(player.position, elapsed);
   watchtower.update(elapsed);
   atmosphere.update(player.position, dt, elapsed);
-  windShards.update(player.position, dt, elapsed);
+  windShards.update(player.position, orbitCamera.yaw, dt, elapsed);
 
   const hasShard = windShards.getNearestUncollected(player.position, nearestShardPos);
 

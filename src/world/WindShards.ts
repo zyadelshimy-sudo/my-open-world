@@ -94,7 +94,7 @@ export class WindShards {
     const pillarMat = new THREE.MeshBasicMaterial({
       color: 0x9ef7ea,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.13,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
@@ -198,8 +198,14 @@ export class WindShards {
     return found;
   }
 
-  public update(playerPos: THREE.Vector3, dt: number, elapsedTime: number): void {
-    let dirty = false;
+  public update(playerPos: THREE.Vector3, cameraYaw: number, dt: number, elapsedTime: number): void {
+    let crystalsDirty = false;
+    let pillarsDirty = false;
+
+    // Camera horizontal forward vector = (-sin(yaw), -cos(yaw))
+    const fwdX = -Math.sin(cameraYaw);
+    const fwdZ = -Math.cos(cameraYaw);
+    const maxPillarDistSq = 140 * 140;
 
     for (let i = 0; i < this.total; i++) {
       if (this.collected[i]) continue;
@@ -209,11 +215,29 @@ export class WindShards {
       const dx = playerPos.x - p.x;
       const dy = playerPos.y + 1.0 - (p.y + 1.5);
       const dz = playerPos.z - p.z;
-      if (dx * dx + dz * dz < PICKUP_RADIUS * PICKUP_RADIUS && Math.abs(dy) < 3.4) {
+      const distSq = dx * dx + dz * dz;
+      if (distSq < PICKUP_RADIUS * PICKUP_RADIUS && Math.abs(dy) < 3.4) {
         this.collectShard(i, p);
-        dirty = true;
+        crystalsDirty = true;
+        pillarsDirty = true;
         continue;
       }
+
+      // Cull translucent light pillars beyond 140m or behind camera (zero allocations)
+      const toX = p.x - playerPos.x;
+      const toZ = p.z - playerPos.z;
+      const inFront = toX * fwdX + toZ * fwdZ > -10;
+      const showPillar = distSq <= maxPillarDistSq && inFront;
+      if (showPillar) {
+        this.dummy.position.set(p.x, p.y + 0.1, p.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        this.pillars.setMatrixAt(i, this.dummy.matrix);
+      } else {
+        this.pillars.setMatrixAt(i, this.zeroMatrix);
+      }
+      pillarsDirty = true;
 
       // Gentle floating spin animation
       const bob = Math.sin(elapsedTime * 2.1 + i * 0.9) * 0.32;
@@ -222,11 +246,14 @@ export class WindShards {
       this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
       this.crystals.setMatrixAt(i, this.dummy.matrix);
-      dirty = true;
+      crystalsDirty = true;
     }
 
-    if (dirty) {
+    if (crystalsDirty) {
       this.crystals.instanceMatrix.needsUpdate = true;
+    }
+    if (pillarsDirty) {
+      this.pillars.instanceMatrix.needsUpdate = true;
     }
 
     // Update pooled burst particles if active

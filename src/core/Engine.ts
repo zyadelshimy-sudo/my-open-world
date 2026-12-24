@@ -35,6 +35,10 @@ export class Engine {
   private rafId = 0;
   private lastTime = 0;
   private elapsedTime = 0;
+  private currentPixelRatio = 1;
+  private fpsSampleFrames = 0;
+  private fpsSampleTime = 0;
+  private lowFpsTimer = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -45,7 +49,8 @@ export class Engine {
     });
 
     // Cap pixel ratio to 1.25 on touch devices (1.5 desktop) for locked 60 FPS on mobile
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getMaxPixelRatio()));
+    this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, getMaxPixelRatio());
+    this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -112,7 +117,8 @@ export class Engine {
     const h = Math.max(window.innerHeight, 1);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, getMaxPixelRatio()));
+    this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, getMaxPixelRatio(), this.currentPixelRatio);
+    this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setSize(w, h, false);
   };
 
@@ -149,6 +155,28 @@ export class Engine {
       // Clamp dt to prevent physics tunneling on tab switch
       const dt = rawDt > 0.05 ? 0.05 : rawDt < 0.0001 ? 0.016 : rawDt;
       this.elapsedTime += dt;
+
+      // Dynamic resolution guard: step pixelRatio down if rolling FPS < 50 for 2s (floor 0.85)
+      if (rawDt > 0 && rawDt < 0.25 && this.currentPixelRatio > 0.85) {
+        this.fpsSampleFrames++;
+        this.fpsSampleTime += rawDt;
+        if (this.fpsSampleTime >= 0.5) {
+          const avgFps = this.fpsSampleFrames / this.fpsSampleTime;
+          this.fpsSampleFrames = 0;
+          this.fpsSampleTime = 0;
+          if (avgFps < 50) {
+            this.lowFpsTimer += 0.5;
+            if (this.lowFpsTimer >= 2.0) {
+              this.lowFpsTimer = 0;
+              this.currentPixelRatio = Math.max(0.85, Math.round((this.currentPixelRatio - 0.15) * 100) / 100);
+              this.renderer.setPixelRatio(this.currentPixelRatio);
+              this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+            }
+          } else {
+            this.lowFpsTimer = 0;
+          }
+        }
+      }
 
       this.skyUniforms.uTime.value = this.elapsedTime;
       this.waterUniforms.uTime.value = this.elapsedTime;

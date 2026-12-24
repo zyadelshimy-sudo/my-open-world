@@ -1,5 +1,16 @@
 import * as THREE from 'three';
-import { getTerrainHeight, LANDMARK_X, LANDMARK_Z, WATER_LEVEL } from '../world/TerrainNoise';
+import {
+  FROSTPEAK_X,
+  FROSTPEAK_Z,
+  getBiomeWeights,
+  getTerrainHeight,
+  LANDMARK_X,
+  LANDMARK_Z,
+  SUNSTONE_X,
+  SUNSTONE_Z,
+  WATER_LEVEL,
+  type BiomeId,
+} from '../world/TerrainNoise';
 import { WindShards } from '../world/WindShards';
 import { CampNPCs } from '../world/CampNPCs';
 import { AudioManager } from '../audio/AudioManager';
@@ -10,17 +21,20 @@ interface MapLandmark {
   x: number;
   y: number;
   z: number;
+  biomeRequired?: BiomeId;
+  color: string;
 }
 
-const MAP_WORLD_MIN_X = -105;
-const MAP_WORLD_MAX_X = 115;
-const MAP_WORLD_MIN_Z = -125;
-const MAP_WORLD_MAX_Z = 75;
+const MAP_WORLD_MIN_X = -195;
+const MAP_WORLD_MAX_X = 215;
+const MAP_WORLD_MIN_Z = -245;
+const MAP_WORLD_MAX_Z = 215;
 const MAP_SIZE = 280;
 
 /**
- * Toggleable stylized World Map modal with Fast Travel.
- * Renders the terrain onto a 2D canvas **once** at startup so normal gameplay pays 0 FPS cost.
+ * Toggleable stylized World Map modal showing all 3 biomes color-coded
+ * (Emerald Coast, Sunstone Canyon, Frostpeak Summit) with discoverable Fast Travel pins.
+ * Renders terrain onto an offscreen 2D canvas **once** at startup (0 FPS impact in gameplay).
  */
 export class WorldMap {
   private readonly modalEl: HTMLElement;
@@ -35,6 +49,7 @@ export class WorldMap {
 
   private readonly windShards: WindShards;
   private readonly audio: AudioManager;
+  private readonly isDiscovered: (b: BiomeId) => boolean;
   private readonly onTeleport: (x: number, y: number, z: number) => void;
 
   private readonly landmarks: MapLandmark[];
@@ -45,10 +60,12 @@ export class WorldMap {
     windShards: WindShards,
     campNpcs: CampNPCs,
     audio: AudioManager,
+    isDiscovered: (b: BiomeId) => boolean,
     onTeleport: (x: number, y: number, z: number) => void
   ) {
     this.windShards = windShards;
     this.audio = audio;
+    this.isDiscovered = isDiscovered;
     this.onTeleport = onTeleport;
 
     this.modalEl = document.getElementById('world-map-modal')!;
@@ -77,6 +94,7 @@ export class WorldMap {
         x: towerBaseX,
         y: getTerrainHeight(towerBaseX, towerBaseZ),
         z: towerBaseZ,
+        color: '#e46a46',
       },
       {
         id: 'tower-summit',
@@ -84,6 +102,7 @@ export class WorldMap {
         x: LANDMARK_X - 1.5,
         y: towerGroundY + 2.05,
         z: LANDMARK_Z + 4.3,
+        color: '#e46a46',
       },
       {
         id: 'coastal-camp',
@@ -91,10 +110,28 @@ export class WorldMap {
         x: coastalX,
         y: getTerrainHeight(coastalX, coastalZ),
         z: coastalZ,
+        color: '#f2b84b',
+      },
+      {
+        id: 'sunstone-ruins',
+        label: 'Sunstone Ruins',
+        x: SUNSTONE_X - 2.0,
+        y: getTerrainHeight(SUNSTONE_X - 2.0, SUNSTONE_Z + 8.5),
+        z: SUNSTONE_Z + 8.5,
+        biomeRequired: 'sunstone',
+        color: '#ff9d42',
+      },
+      {
+        id: 'frostpeak-summit',
+        label: 'Frostpeak Summit',
+        x: FROSTPEAK_X + 2.5,
+        y: getTerrainHeight(FROSTPEAK_X + 2.5, FROSTPEAK_Z + 7.2),
+        z: FROSTPEAK_Z + 7.2,
+        biomeRequired: 'frostpeak',
+        color: '#88e8ff',
       },
     ];
 
-    // Pre-bake stylized terrain map once
     this.terrainImg = this.bakeTerrainCanvas();
 
     this.toggleBtn.addEventListener('click', (e) => {
@@ -137,6 +174,7 @@ export class WorldMap {
     const octx = off.getContext('2d')!;
     const img = octx.createImageData(MAP_SIZE, MAP_SIZE);
     const data = img.data;
+    const w = { emerald: 1, sunstone: 0, frostpeak: 0 };
 
     for (let py = 0; py < MAP_SIZE; py++) {
       const tz = py / (MAP_SIZE - 1);
@@ -145,24 +183,35 @@ export class WorldMap {
         const tx = px / (MAP_SIZE - 1);
         const wx = MAP_WORLD_MIN_X + tx * (MAP_WORLD_MAX_X - MAP_WORLD_MIN_X);
         const h = getTerrainHeight(wx, wz);
+        getBiomeWeights(wx, wz, w);
 
-        let r = 64, g = 148, b = 172; // Deep water
+        let r = 56, g = 138, b = 166;
         if (h < WATER_LEVEL - 1.5) {
-          r = 46; g = 118; b = 146;
+          r = 44; g = 110; b = 140;
         } else if (h < WATER_LEVEL + 0.15) {
-          r = 68; g = 174; b = 188; // Shallow turquoise
-        } else if (h < WATER_LEVEL + 2.2) {
-          r = 226; g = 202; b = 152; // Sandy shore
-        } else if (h < 10.5) {
-          r = 112; g = 166; b = 82; // Sunlit meadow
-        } else if (h < 16.5) {
-          r = 92; g = 138; b = 74; // Highland ridge
+          r = 68; g = 172; b = 186;
         } else {
-          r = 156; g = 142; b = 128; // Rocky peaks
+          // Base Emerald Coast
+          let er = 108, eg = 162, eb = 80;
+          if (h < WATER_LEVEL + 2.2) { er = 224; eg = 200; eb = 152; }
+          else if (h > 14) { er = 138; eg = 128; eb = 114; }
+
+          // Sunstone Canyon terracotta/ochre
+          const sr = h > 12 ? 179 : 214;
+          const sg = h > 12 ? 92 : 142;
+          const sb = h > 12 ? 56 : 86;
+
+          // Frostpeak Summit snow/slate
+          const fr = h > 19 ? 222 : h > 11 ? 162 : 112;
+          const fg = h > 19 ? 232 : h > 11 ? 182 : 128;
+          const fb = h > 19 ? 242 : h > 11 ? 202 : 144;
+
+          r = er * w.emerald + sr * w.sunstone + fr * w.frostpeak;
+          g = eg * w.emerald + sg * w.sunstone + fg * w.frostpeak;
+          b = eb * w.emerald + sb * w.sunstone + fb * w.frostpeak;
         }
 
-        // Subtle topographic contour rings
-        if (h > WATER_LEVEL + 0.5 && Math.abs((h % 4) - 0.1) < 0.18) {
+        if (h > WATER_LEVEL + 0.5 && Math.abs((h % 5) - 0.1) < 0.22) {
           r = Math.max(0, r - 18);
           g = Math.max(0, g - 16);
           b = Math.max(0, b - 14);
@@ -195,6 +244,7 @@ export class WorldMap {
     let best: MapLandmark | null = null;
     let bestDist = 26;
     for (const lm of this.landmarks) {
+      if (lm.biomeRequired && !this.isDiscovered(lm.biomeRequired)) continue;
       const [lx, ly] = this.worldToMap(lm.x, lm.z);
       const d = Math.hypot(cx - lx, cy - ly);
       if (d < bestDist) {
@@ -234,31 +284,27 @@ export class WorldMap {
     const ctx = this.ctx;
     ctx.drawImage(this.terrainImg, 0, 0);
 
-    // Draw Wind Shard pins (dimmed once collected)
+    // Draw Wind Shard pins
     const spots = this.windShards.getSpots();
     for (let i = 0; i < spots.length; i++) {
       const [sx, sy] = this.worldToMap(spots[i].x, spots[i].z);
       const done = this.windShards.isCollected(i);
       ctx.beginPath();
-      ctx.arc(sx, sy, done ? 2.6 : 4.2, 0, Math.PI * 2);
+      ctx.arc(sx, sy, done ? 2.2 : 3.6, 0, Math.PI * 2);
       ctx.fillStyle = done ? 'rgba(200,220,220,0.42)' : '#6efcf0';
       ctx.fill();
-      if (!done) {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
-      }
     }
 
-    // Draw landmark pins
+    // Draw landmark pins (biome pins appear once discovered)
     for (const lm of this.landmarks) {
+      if (lm.biomeRequired && !this.isDiscovered(lm.biomeRequired)) continue;
       const [lx, ly] = this.worldToMap(lm.x, lm.z);
       const isSelected = this.selectedLandmark?.id === lm.id;
       ctx.save();
       ctx.translate(lx, ly);
       ctx.rotate(Math.PI / 4);
       const sz = isSelected ? 10 : 7.5;
-      ctx.fillStyle = lm.id === 'coastal-camp' ? '#f2b84b' : '#e46a46';
+      ctx.fillStyle = lm.color;
       ctx.strokeStyle = isSelected ? '#ffffff' : 'rgba(255,250,238,0.9)';
       ctx.lineWidth = isSelected ? 2.5 : 1.5;
       ctx.fillRect(-sz / 2, -sz / 2, sz, sz);
@@ -272,14 +318,14 @@ export class WorldMap {
     ctx.translate(px, py);
     ctx.rotate(-cameraYaw);
     ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(5.5, 6);
-    ctx.lineTo(0, 3);
-    ctx.lineTo(-5.5, 6);
+    ctx.moveTo(0, -7.5);
+    ctx.lineTo(5, 5.5);
+    ctx.lineTo(0, 2.5);
+    ctx.lineTo(-5, 5.5);
     ctx.closePath();
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#1e2c38';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.5;
     ctx.fill();
     ctx.stroke();
     ctx.restore();

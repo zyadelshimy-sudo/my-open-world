@@ -129,14 +129,23 @@ export class AudioManager {
    * Smoothly modulates ambient wind & glide rush based on altitude, gliding state,
    * and proximity to the Watchtower beacon.
    */
-  public updateAmbience(elevation: number, isGliding: boolean, nearTowerFactor: number, elapsedTime: number): void {
+  public updateAmbience(
+    elevation: number,
+    isGliding: boolean,
+    nearTowerFactor: number,
+    elapsedTime: number,
+    biomeFreqOffset = 0
+  ): void {
     if (!this.ctx || !this.windGain || !this.windFilter || !this.glideGain || !this.glideFilter) return;
     const now = this.ctx.currentTime;
 
     const altFactor = Math.max(0, Math.min(1, (elevation - 2) / 22));
     const gust = 0.85 + 0.15 * Math.sin(elapsedTime * 0.45);
     const targetWindGain = (0.045 + altFactor * 0.075 + nearTowerFactor * 0.05) * gust;
-    const targetWindFreq = 260 + altFactor * 260 + nearTowerFactor * 220 + Math.sin(elapsedTime * 0.3) * 45;
+    const targetWindFreq = Math.max(
+      140,
+      260 + altFactor * 260 + nearTowerFactor * 220 + biomeFreqOffset + Math.sin(elapsedTime * 0.3) * 45
+    );
 
     this.windGain.gain.setTargetAtTime(targetWindGain, now, 0.15);
     this.windFilter.frequency.setTargetAtTime(targetWindFreq, now, 0.18);

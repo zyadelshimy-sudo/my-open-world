@@ -852,3 +852,40 @@ body,
 #fade-overlay.is-active {
   opacity: 1;
 }
+
+/* Subtle Region Discovery Banner */
+#region-banner {
+  position: fixed;
+  top: max(76px, calc(env(safe-area-inset-top, 12px) + 64px));
+  left: 50%;
+  transform: translateX(-50%) translateY(-8px);
+  z-index: 28;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+
+#region-banner.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+#region-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #fffaf0;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+}
+
+#region-subtitle {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(255, 245, 224, 0.85);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
+}

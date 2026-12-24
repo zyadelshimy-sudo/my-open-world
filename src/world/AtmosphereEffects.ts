@@ -17,9 +17,13 @@ export class AtmosphereEffects {
   private readonly pollenPhases: Float32Array;
   private readonly dayPollenColor = new THREE.Color(0xffe8a6);
   private readonly nightFireflyColor = new THREE.Color(0xc8ff68);
+  private readonly snowColor = new THREE.Color(0xeef6ff);
+  private readonly desertDustColor = new THREE.Color(0xf2ba82);
   private readonly dayCloudColor = new THREE.Color(0xfff8eb);
   private readonly nightCloudColor = new THREE.Color(0x283555);
   private nightFactor = 0;
+  private isFrost = false;
+  private isDesert = false;
 
   constructor(scene: THREE.Scene, pollenTexture: THREE.Texture) {
     // 1. Drifting stylized low-poly clouds (merged per cloud puff cluster via shared material)
@@ -58,14 +62,14 @@ export class AtmosphereEffects {
     }
     scene.add(this.cloudGroup);
 
-    // 2. Floating sunlit pollen motes -> glowing fireflies at night (single draw call)
+    // 2. Floating sunlit pollen motes -> fireflies at night -> snowflakes in Frostpeak
     const positions = new Float32Array(this.pollenCount * 3);
     this.pollenBaseOffsets = new Float32Array(this.pollenCount * 3);
     this.pollenPhases = new Float32Array(this.pollenCount);
 
     for (let i = 0; i < this.pollenCount; i++) {
       const ox = (Math.random() - 0.5) * 46;
-      const oy = 0.6 + Math.random() * 8.2;
+      const oy = 0.6 + Math.random() * 9.5;
       const oz = (Math.random() - 0.5) * 46;
       this.pollenBaseOffsets[i * 3] = ox;
       this.pollenBaseOffsets[i * 3 + 1] = oy;
@@ -95,16 +99,27 @@ export class AtmosphereEffects {
     scene.add(this.pollenPoints);
   }
 
-  public setNightFactor(nightFactor: number): void {
+  public setEnvironment(nightFactor: number, biome: 'emerald' | 'sunstone' | 'frostpeak'): void {
     this.nightFactor = nightFactor;
+    this.isFrost = biome === 'frostpeak';
+    this.isDesert = biome === 'sunstone';
+
     this.cloudMat.color.copy(this.dayCloudColor).lerp(this.nightCloudColor, nightFactor * 0.88);
     this.cloudMat.emissiveIntensity = 0.22 * (1 - nightFactor * 0.85);
-    this.pollenMat.color.copy(this.dayPollenColor).lerp(this.nightFireflyColor, nightFactor);
-    this.pollenMat.size = 0.28 + nightFactor * 0.16;
+
+    if (this.isFrost) {
+      this.pollenMat.color.copy(this.snowColor);
+      this.pollenMat.size = 0.34;
+    } else if (this.isDesert) {
+      this.pollenMat.color.copy(this.desertDustColor).lerp(this.nightFireflyColor, nightFactor * 0.5);
+      this.pollenMat.size = 0.26 + nightFactor * 0.12;
+    } else {
+      this.pollenMat.color.copy(this.dayPollenColor).lerp(this.nightFireflyColor, nightFactor);
+      this.pollenMat.size = 0.28 + nightFactor * 0.16;
+    }
   }
 
   public update(playerPos: THREE.Vector3, dt: number, elapsedTime: number): void {
-    // Keep clouds anchored horizontally near the player's sky dome
     this.cloudGroup.position.set(playerPos.x, 0, playerPos.z);
 
     for (let i = 0; i < this.clouds.length; i++) {
@@ -115,14 +130,13 @@ export class AtmosphereEffects {
       }
     }
 
-    // Pulse gently like fireflies at night
-    this.pollenMat.opacity =
-      this.nightFactor > 0.25
+    this.pollenMat.opacity = this.isFrost
+      ? 0.86
+      : this.nightFactor > 0.25
         ? 0.65 + this.nightFactor * 0.28 * (0.65 + 0.35 * Math.sin(elapsedTime * 2.8))
         : 0.7;
 
-    // Lower particles closer to the grass at night for cozy firefly drift
-    const yScale = 1 - this.nightFactor * 0.45;
+    const yScale = this.isFrost ? 1.15 : 1 - this.nightFactor * 0.45;
     const posAttr = this.pollenPoints.geometry.attributes.position as THREE.BufferAttribute;
     const arr = posAttr.array as Float32Array;
     for (let i = 0; i < this.pollenCount; i++) {
@@ -132,9 +146,17 @@ export class AtmosphereEffects {
       const baseY = this.pollenBaseOffsets[idx + 1] * yScale;
       const baseZ = this.pollenBaseOffsets[idx + 2];
 
-      arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.45 + ph) * 2.2;
-      arr[idx + 1] = playerPos.y + baseY + Math.cos(elapsedTime * 0.65 + ph * 1.3) * 0.9;
-      arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.38 + ph * 0.8) * 2.0;
+      if (this.isFrost) {
+        // Gentle downward drifting snowflakes
+        const fall = ((elapsedTime * 1.9 + ph * 3.0) % 10.5);
+        arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.8 + ph) * 2.6;
+        arr[idx + 1] = playerPos.y + 10.0 - fall;
+        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.7 + ph * 1.2) * 2.2;
+      } else {
+        arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.45 + ph) * 2.2;
+        arr[idx + 1] = playerPos.y + baseY + Math.cos(elapsedTime * 0.65 + ph * 1.3) * 0.9;
+        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.38 + ph * 0.8) * 2.0;
+      }
     }
     posAttr.needsUpdate = true;
   }

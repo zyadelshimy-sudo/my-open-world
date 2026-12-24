@@ -5,6 +5,7 @@ import { getTerrainHeight, SPAWN_X, SPAWN_Z, WATER_LEVEL } from '../world/Terrai
 import { Watchtower } from '../world/Watchtower';
 import { ChunkManager } from '../world/ChunkManager';
 import { CampNPCs } from '../world/CampNPCs';
+import { BiomeLandmarks } from '../world/BiomeLandmarks';
 import { WaterEffects } from '../world/WaterEffects';
 import { AudioManager, type SurfaceType } from '../audio/AudioManager';
 import { CharacterMesh } from './CharacterMesh';
@@ -23,8 +24,8 @@ const JUMP_VELOCITY = 10.6;
 const PLAYER_RADIUS = 0.45;
 
 /**
- * Handles player locomotion, solid collisions (including camp NPCs),
- * stamina, glide duration tracking, teleporting for Fast Travel,
+ * Handles player locomotion, solid collisions (including camp NPCs & biome landmarks),
+ * thermal updraft lift, stamina, glide duration tracking, teleporting for Fast Travel,
  * water wading ripples/splashes, Web Audio cues, and backpack wing glider animations.
  */
 export class PlayerController {
@@ -81,6 +82,7 @@ export class PlayerController {
     watchtower: Watchtower,
     chunkManager: ChunkManager,
     campNpcs: CampNPCs,
+    biomeLandmarks: BiomeLandmarks,
     waterEffects: WaterEffects,
     audio: AudioManager,
     dt: number,
@@ -140,7 +142,6 @@ export class PlayerController {
       audio.playGliderOpen();
     }
 
-    // Track continuous glide duration for Scout Rowan's quest
     if (this.isGliding) {
       this.currentGlideDuration += dt;
     } else {
@@ -190,7 +191,12 @@ export class PlayerController {
     this.velocity.x = damp(this.velocity.x, targetVx, accel, dt);
     this.velocity.z = damp(this.velocity.z, targetVz, accel, dt);
 
-    if (this.isGliding) {
+    // Thermal updraft lift ascending Frostpeak Summit
+    const updraft = biomeLandmarks.getUpdraftLift(this.position);
+    if (updraft > 0) {
+      this.velocity.y = damp(this.velocity.y, this.isGliding ? updraft : updraft * 0.55, 6.5, dt);
+      this.isGrounded = false;
+    } else if (this.isGliding) {
       this.velocity.y = Math.max(GLIDE_MAX_FALL, this.velocity.y + GLIDE_GRAVITY * dt);
     } else {
       this.velocity.y += GRAVITY * dt;
@@ -200,10 +206,11 @@ export class PlayerController {
     this.position.y += this.velocity.y * dt;
     this.position.z += this.velocity.z * dt;
 
-    // Smooth circle-vs-circle pushback against world props, tower walls, and camp NPCs
+    // Smooth circle-vs-circle pushback against world props, tower walls, NPCs, and biome landmarks
     chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
     watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
     campNpcs.resolveCollisions(this.position, PLAYER_RADIUS);
+    biomeLandmarks.resolveCollisions(this.position, PLAYER_RADIUS);
 
     const terrainY = getTerrainHeight(this.position.x, this.position.z);
     const towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z);

@@ -110,6 +110,8 @@ export class TouchControls {
         if (e.changedTouches[i].identifier === this.stickTouchId) {
           this.stickTouchId = null;
           this.joystickBase.classList.remove('is-active');
+          this.joystickBase.style.left = '';
+          this.joystickBase.style.top = '';
           this.sprintRing.classList.remove('is-sprinting');
           this.joystickKnob.style.transform = 'translate3d(0px, 0px, 0px)';
           this.input.setTouchMove(0, 0, false);

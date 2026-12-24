@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import { createSkyDome } from '../shaders/skyShader';
 import { createWaterPlane } from '../shaders/waterShader';
 
-export const FOG_COLOR = new THREE.Color(0xe7dfc7);
-export const FOG_DENSITY = 0.0056;
-export const SUN_DIRECTION = new THREE.Vector3(0.58, 0.56, -0.59).normalize();
+export const FOG_COLOR = new THREE.Color(0xefe1c4);
+export const FOG_DENSITY = 0.0052;
+export const SUN_DIRECTION = new THREE.Vector3(0.64, 0.42, -0.64).normalize();
 
 export class Engine {
   public readonly renderer: THREE.WebGLRenderer;
@@ -43,7 +43,7 @@ export class Engine {
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -58,8 +58,8 @@ export class Engine {
       360
     );
 
-    // Warm directional sunlight with player-following shadow frustum
-    this.sunLight = new THREE.DirectionalLight(0xfff1d2, 2.2);
+    // Warm golden-hour directional sunlight with player-following shadow frustum
+    this.sunLight = new THREE.DirectionalLight(0xffdfb0, 2.35);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     const shadowExtent = 52;
@@ -69,16 +69,21 @@ export class Engine {
     this.sunLight.shadow.camera.bottom = -shadowExtent;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 170;
-    this.sunLight.shadow.bias = -0.0006;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
     this.sunOffset.copy(SUN_DIRECTION).multiplyScalar(82);
 
-    // Soft hemisphere ambient fill (cool sky + warm ochre/terracotta ground bounce)
-    const hemiLight = new THREE.HemisphereLight(0x8ecdf2, 0xc79b6b, 1.1);
+    // Soft cool blue-tinted sky ambient + warm ochre bounce keeps shadows luminous, never black
+    const hemiLight = new THREE.HemisphereLight(0x90c8f5, 0xc9a072, 1.48);
     this.scene.add(hemiLight);
+
+    // Subtle cool sky back/rim light so character & props pop cleanly against the horizon
+    const rimLight = new THREE.DirectionalLight(0xb8dcff, 0.55);
+    rimLight.position.set(-45, 28, 52);
+    this.scene.add(rimLight);
 
     // Stylized gradient sky dome
     const sky = createSkyDome(SUN_DIRECTION);

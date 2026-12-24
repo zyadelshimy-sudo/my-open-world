@@ -220,30 +220,37 @@ body,
   }
 }
 
-/* Floating Virtual Thumbstick */
+/* Floating Virtual Thumbstick — subtle idle hint ring so mobile players know where to touch */
 .joystick-base {
   position: fixed;
-  left: 92px;
-  bottom: 92px;
+  left: max(82px, calc(env(safe-area-inset-left, 0px) + 78px));
+  bottom: max(86px, calc(env(safe-area-inset-bottom, 0px) + 82px));
   width: 112px;
   height: 112px;
   margin-left: -56px;
   margin-top: -56px;
   border-radius: 50%;
-  background: rgba(24, 30, 36, 0.26);
-  border: 1.5px solid rgba(255, 248, 232, 0.34);
+  background: rgba(24, 30, 36, 0.16);
+  border: 1.5px solid rgba(255, 248, 232, 0.36);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
-  opacity: 0;
+  opacity: 0.34;
   pointer-events: none;
-  transition: opacity 0.14s ease;
+  transition: opacity 0.16s ease, background-color 0.16s ease;
 }
 
 .joystick-base.is-active {
   opacity: 1;
+  background: rgba(24, 30, 36, 0.3);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .joystick-base:not(.is-active) {
+    opacity: 0;
+  }
 }
 
 .joystick-knob {

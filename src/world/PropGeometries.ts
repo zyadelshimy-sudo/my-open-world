@@ -248,3 +248,26 @@ export function createGrassTuftGeometry(): THREE.BufferGeometry {
   geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   return geom;
 }
+
+/**
+ * Stylized low-poly wildflower cluster (tiny stems + 3 blossom cups, ~18 triangles).
+ */
+export function createWildflowerGeometry(): THREE.BufferGeometry {
+  const f1 = new THREE.OctahedronGeometry(0.11, 0);
+  f1.scale(1.2, 0.65, 1.2);
+  f1.translate(0.0, 0.36, 0.0);
+
+  const f2 = new THREE.OctahedronGeometry(0.085, 0);
+  f2.scale(1.15, 0.65, 1.15);
+  f2.translate(0.24, 0.29, 0.14);
+
+  const f3 = new THREE.OctahedronGeometry(0.09, 0);
+  f3.scale(1.15, 0.65, 1.15);
+  f3.translate(-0.2, 0.31, -0.18);
+
+  const merged = mergeSimpleGeometries([f1, f2, f3]);
+  f1.dispose();
+  f2.dispose();
+  f3.dispose();
+  return merged;
+}

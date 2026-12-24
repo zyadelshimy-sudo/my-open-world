@@ -64,21 +64,21 @@ export function createSkyDome(sunDirection: THREE.Vector3): {
         vec3 dir = normalize(vWorldDir);
         float h = clamp(dir.y, -0.2, 1.0);
 
-        // Cohesive stylized sky gradient matching horizon fog (#e7dfc7)
-        vec3 nadirColor   = vec3(0.76, 0.78, 0.72);
-        vec3 horizonColor = vec3(0.906, 0.875, 0.780); // #e7dfc7
-        vec3 midSkyColor  = vec3(0.455, 0.745, 0.895); // Breezy cerulean
-        vec3 zenithColor  = vec3(0.205, 0.475, 0.780); // Deep painterly blue
+        // Cohesive golden-hour sky gradient matching horizon fog (#efe1c4)
+        vec3 nadirColor   = vec3(0.79, 0.78, 0.71);
+        vec3 horizonColor = vec3(0.937, 0.882, 0.769); // #efe1c4
+        vec3 midSkyColor  = vec3(0.495, 0.765, 0.905); // Breezy sunlit cerulean
+        vec3 zenithColor  = vec3(0.220, 0.485, 0.790); // Rich azure
 
-        vec3 sky = mix(horizonColor, midSkyColor, smoothstep(0.0, 0.28, h));
-        sky = mix(sky, zenithColor, smoothstep(0.22, 0.85, h));
+        vec3 sky = mix(horizonColor, midSkyColor, smoothstep(0.0, 0.30, h));
+        sky = mix(sky, zenithColor, smoothstep(0.24, 0.86, h));
         sky = mix(nadirColor, sky, smoothstep(-0.15, 0.02, h));
 
-        // Warm atmospheric scattering around sun
+        // Warm golden-hour atmospheric scattering around sun
         float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        vec3 sunGlowColor = vec3(1.0, 0.90, 0.68);
-        sky += sunGlowColor * pow(sunDot, 5.0) * 0.24;
-        sky += vec3(1.0, 0.96, 0.86) * pow(sunDot, 48.0) * 0.45;
+        vec3 sunGlowColor = vec3(1.0, 0.85, 0.56);
+        sky += sunGlowColor * pow(sunDot, 4.5) * 0.30;
+        sky += vec3(1.0, 0.95, 0.82) * pow(sunDot, 44.0) * 0.48;
 
         // Crisp stylized sun disc
         float sunDisc = smoothstep(0.9965, 0.9985, sunDot);

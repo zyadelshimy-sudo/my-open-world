@@ -1,7 +1,9 @@
 import './style.css';
 import { Engine } from './core/Engine';
+import { createProceduralTextures } from './core/ProceduralTextures';
 import { ChunkManager } from './world/ChunkManager';
 import { Watchtower } from './world/Watchtower';
+import { AtmosphereEffects } from './world/AtmosphereEffects';
 import { PlayerController } from './player/PlayerController';
 import { InputManager } from './controls/InputManager';
 import { TouchControls } from './controls/TouchControls';
@@ -14,10 +16,12 @@ const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 // Prevent iOS Safari pinch/gesture zoom on the game surface
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
 
+const textures = createProceduralTextures();
 const engine = new Engine(canvas);
-const chunkManager = new ChunkManager(engine.scene);
-const watchtower = new Watchtower(engine.scene);
-const player = new PlayerController(engine.scene);
+const chunkManager = new ChunkManager(engine.scene, textures);
+const watchtower = new Watchtower(engine.scene, textures);
+const atmosphere = new AtmosphereEffects(engine.scene, textures.pollenMap);
+const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
 const input = new InputManager(canvas);
 const touchControls = new TouchControls(input);
@@ -39,12 +43,13 @@ engine.start((dt, elapsed) => {
     orbitCamera.applyLookDelta(lookDelta.x, lookDelta.y);
   }
 
-  player.update(input, orbitCamera.yaw, dt, elapsed);
+  player.update(input, orbitCamera.yaw, watchtower, dt, elapsed);
   orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
   engine.followTarget(player.position);
 
   chunkManager.update(player.position, elapsed);
   watchtower.update(elapsed);
+  atmosphere.update(player.position, dt, elapsed);
 
   touchControls.syncActionState(!player.isGrounded, player.isGliding);
   compass.update(player.position, watchtower.worldPosition, orbitCamera.yaw, dt);

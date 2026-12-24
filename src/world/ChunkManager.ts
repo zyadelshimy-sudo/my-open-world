@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createSeededRng } from '../core/MathUtils';
+import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { createGrassMaterial } from '../shaders/grassShader';
 import { FOG_COLOR, FOG_DENSITY, SUN_DIRECTION } from '../core/Engine';
 import {
@@ -20,6 +21,7 @@ import {
   createRuinGeometry,
   createTreeCanopyGeometry,
   createTreeTrunkGeometry,
+  createWildflowerGeometry,
 } from './PropGeometries';
 
 export const CHUNK_SIZE = 64;
@@ -28,11 +30,12 @@ const MAX_ACTIVE_CHUNKS = (CHUNK_GRID_RADIUS * 2 + 1) ** 2; // 25
 const TERRAIN_SEGMENTS = 24; // 24x24 quads = 1,152 tris per chunk (~28.8k tris total)
 
 // Per-chunk instance caps (global pool size = cap * 25 chunks)
-const MAX_TREES_PER_CHUNK = 14;
-const MAX_BOULDERS_PER_CHUNK = 7;
-const MAX_BUSHES_PER_CHUNK = 10;
+const MAX_TREES_PER_CHUNK = 16;
+const MAX_BOULDERS_PER_CHUNK = 8;
+const MAX_BUSHES_PER_CHUNK = 12;
 const MAX_RUINS_PER_CHUNK = 2;
-const MAX_GRASS_PER_CHUNK = 150;
+const MAX_GRASS_PER_CHUNK = 160;
+const MAX_FLOWERS_PER_CHUNK = 28;
 
 interface ActiveChunk {
   key: string;
@@ -52,7 +55,7 @@ interface PendingCoord {
 /**
  * Streams 64×64-unit terrain chunks in a 5×5 grid around the player.
  * Enforces max 1 chunk generated per frame, pools terrain BufferGeometries,
- * and uses global slot-pooled InstancedMeshes so all 25 chunks render props in 6 draw calls.
+ * and uses global slot-pooled InstancedMeshes so all 25 chunks render props in 7 draw calls.
  */
 export class ChunkManager {
   private readonly scene: THREE.Scene;
@@ -64,13 +67,14 @@ export class ChunkManager {
   private readonly pendingQueue: PendingCoord[] = [];
   private readonly desiredKeys = new Set<string>();
 
-  // Global instanced prop pools (6 draw calls total across entire 5x5 world!)
+  // Global instanced prop pools (7 draw calls total across entire 5x5 world!)
   private readonly treeTrunks: THREE.InstancedMesh;
   private readonly treeCanopies: THREE.InstancedMesh;
   private readonly boulders: THREE.InstancedMesh;
   private readonly bushes: THREE.InstancedMesh;
   private readonly ruins: THREE.InstancedMesh;
   private readonly grass: THREE.InstancedMesh;
+  private readonly wildflowers: THREE.InstancedMesh;
   private readonly grassUniforms: {
     uTime: { value: number };
     uPlayerPos: { value: THREE.Vector3 };
@@ -88,7 +92,7 @@ export class ChunkManager {
     new THREE.Color(0x74b247),
     new THREE.Color(0x88b849),
     new THREE.Color(0x4f9246),
-    new THREE.Color(0xc59a45), // Occasional warm golden-amber autumn tree
+    new THREE.Color(0xcfa046), // Warm golden-hour amber tree accent
   ];
   private readonly bushPalette = [
     new THREE.Color(0x559642),
@@ -103,18 +107,27 @@ export class ChunkManager {
   ];
   private readonly boulderPalette = [
     new THREE.Color(0xb9a892),
-    new THREE.Color(0xa6947f),
+    new THREE.Color(0x9da085), // Subtle mossy boulder tint
     new THREE.Color(0xc8b9a2),
+  ];
+  private readonly flowerPalette = [
+    new THREE.Color(0xfce36d), // Sunlit buttercup
+    new THREE.Color(0xf7f1e3), // Meadow daisy
+    new THREE.Color(0xf28b66), // Warm poppy
+    new THREE.Color(0xb8a3e8), // Soft lavender
   ];
 
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
     this.scene = scene;
 
     this.terrainMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      map: textures.terrainDetailMap,
+      bumpMap: textures.terrainBump,
+      bumpScale: 0.08,
       roughness: 0.92,
       metalness: 0.0,
       flatShading: false,
@@ -132,20 +145,31 @@ export class ChunkManager {
     });
     const canopyMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.85,
+      roughness: 0.84,
       metalness: 0,
       flatShading: true,
     });
     const rockMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      map: textures.stoneMap,
+      bumpMap: textures.stoneBump,
+      bumpScale: 0.08,
       roughness: 0.92,
       metalness: 0,
       flatShading: true,
     });
     const ruinMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      map: textures.stoneMap,
+      bumpMap: textures.stoneBump,
+      bumpScale: 0.12,
       roughness: 0.9,
       metalness: 0.04,
+      flatShading: true,
+    });
+    const flowerMat = new THREE.MeshStandardMaterial({
+      roughness: 0.72,
+      metalness: 0,
       flatShading: true,
     });
 
@@ -194,6 +218,13 @@ export class ChunkManager {
       false,
       false
     );
+    this.wildflowers = this.createInstancedPool(
+      createWildflowerGeometry(),
+      flowerMat,
+      MAX_ACTIVE_CHUNKS * MAX_FLOWERS_PER_CHUNK,
+      false,
+      false
+    );
 
     this.scene.add(
       this.treeTrunks,
@@ -201,7 +232,8 @@ export class ChunkManager {
       this.boulders,
       this.bushes,
       this.ruins,
-      this.grass
+      this.grass,
+      this.wildflowers
     );
   }
 
@@ -531,6 +563,34 @@ export class ChunkManager {
       this.grass.setMatrixAt(grassBase + i, this.zeroMatrix);
     }
 
+    // 6. Colorful Wildflower Patches
+    const flowerBase = slot * MAX_FLOWERS_PER_CHUNK;
+    let flowerCount = 0;
+    for (let attempt = 0; attempt < MAX_FLOWERS_PER_CHUNK * 2 && flowerCount < MAX_FLOWERS_PER_CHUNK; attempt++) {
+      const wx = originX + rng() * CHUNK_SIZE;
+      const wz = originZ + rng() * CHUNK_SIZE;
+      if (isClearZone(wx, wz, 3.2)) continue;
+
+      const h = getTerrainHeight(wx, wz);
+      if (h < WATER_LEVEL + 1.8 || h > 18.5) continue;
+      if (getTerrainSlope(wx, wz) > 0.28) continue;
+      if (getTrailFactor(wx, wz) > 0.18) continue;
+
+      const s = 0.85 + rng() * 0.7;
+      this.dummyObj.position.set(wx, h - 0.03, wz);
+      this.dummyObj.rotation.set(0, rng() * Math.PI * 2, 0);
+      this.dummyObj.scale.set(s, s * (0.9 + rng() * 0.35), s);
+      this.dummyObj.updateMatrix();
+
+      const idx = flowerBase + flowerCount;
+      this.wildflowers.setMatrixAt(idx, this.dummyObj.matrix);
+      this.wildflowers.setColorAt(idx, this.flowerPalette[Math.floor(rng() * this.flowerPalette.length)]);
+      flowerCount++;
+    }
+    for (let i = flowerCount; i < MAX_FLOWERS_PER_CHUNK; i++) {
+      this.wildflowers.setMatrixAt(flowerBase + i, this.zeroMatrix);
+    }
+
     this.flagAllPoolsDirty();
   }
 
@@ -546,6 +606,7 @@ export class ChunkManager {
     this.clearSlot(this.bushes, slot, MAX_BUSHES_PER_CHUNK);
     this.clearSlot(this.ruins, slot, MAX_RUINS_PER_CHUNK);
     this.clearSlot(this.grass, slot, MAX_GRASS_PER_CHUNK);
+    this.clearSlot(this.wildflowers, slot, MAX_FLOWERS_PER_CHUNK);
     this.flagAllPoolsDirty();
 
     this.freeSlots.push(slot);
@@ -569,6 +630,8 @@ export class ChunkManager {
     this.ruins.instanceMatrix.needsUpdate = true;
     this.grass.instanceMatrix.needsUpdate = true;
     if (this.grass.instanceColor) this.grass.instanceColor.needsUpdate = true;
+    this.wildflowers.instanceMatrix.needsUpdate = true;
+    if (this.wildflowers.instanceColor) this.wildflowers.instanceColor.needsUpdate = true;
   }
 
   public getActiveChunkCount(): number {
@@ -592,6 +655,7 @@ export class ChunkManager {
       this.bushes,
       this.ruins,
       this.grass,
+      this.wildflowers,
     ]) {
       this.scene.remove(pool);
       pool.geometry.dispose();

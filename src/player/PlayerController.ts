@@ -3,6 +3,7 @@ import { clamp, damp, lerpAngle } from '../core/MathUtils';
 import { InputManager } from '../controls/InputManager';
 import { getTerrainHeight, SPAWN_X, SPAWN_Z, WATER_LEVEL } from '../world/TerrainNoise';
 import { Watchtower } from '../world/Watchtower';
+import { ChunkManager } from '../world/ChunkManager';
 import { CharacterMesh } from './CharacterMesh';
 
 const WALK_SPEED = 5.4;
@@ -16,10 +17,11 @@ const GRAVITY = -23.0;
 const GLIDE_GRAVITY = -3.4;
 const GLIDE_MAX_FALL = -2.6;
 const JUMP_VELOCITY = 10.6;
+const PLAYER_RADIUS = 0.45;
 
 /**
- * Handles player locomotion, solid watchtower base/stair/wall collisions,
- * soft contact shadow grounding, jump/glide/dash physics, and procedural animations.
+ * Handles player locomotion, solid circle collisions against trees/rocks/ruins/watchtower,
+ * walkable stone base/stairs, soft contact shadow grounding, and rigged AnimationMixer updates.
  */
 export class PlayerController {
   public readonly mesh: CharacterMesh;
@@ -51,8 +53,9 @@ export class PlayerController {
     input: InputManager,
     cameraYaw: number,
     watchtower: Watchtower,
+    chunkManager: ChunkManager,
     dt: number,
-    elapsedTime: number
+    _elapsedTime: number
   ): void {
     const jumpPressed = input.consumeJump();
     const glideDashPressed = input.consumeGlideOrDash();
@@ -128,10 +131,11 @@ export class PlayerController {
     this.position.y += this.velocity.y * dt;
     this.position.z += this.velocity.z * dt;
 
-    // Resolve horizontal wall collision against Watchtower shaft & plinth side walls
-    watchtower.resolveHorizontalCollision(this.position, 0.45);
+    // Smooth circle-vs-circle pushback against tree trunks, boulders, ruins, and watchtower walls
+    chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
+    watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
 
-    // Ground, water, and solid Watchtower base/stairs surface clamping
+    // Solid grounding on terrain, water surface, and watchtower base/stairs
     const terrainY = getTerrainHeight(this.position.x, this.position.z);
     const towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z);
     const floorY = Math.max(terrainY, towerFloorY, WATER_LEVEL - 0.55);
@@ -152,7 +156,7 @@ export class PlayerController {
       }
     }
 
-    // Update soft contact shadow directly beneath the player on the ground surface
+    // Update soft contact shadow directly beneath the explorer on the ground surface
     const heightAboveFloor = Math.max(0, this.position.y - floorY);
     const shadowScale = clamp(1.0 - heightAboveFloor * 0.08, 0.35, 1.0);
     this.mesh.contactShadow.position.set(this.position.x, floorY + 0.055, this.position.z);
@@ -170,93 +174,19 @@ export class PlayerController {
     this.mesh.root.position.copy(this.position);
     this.mesh.root.rotation.y = this.facingYaw;
 
-    this.updateProceduralAnimation(horizSpeed, dt, elapsedTime);
-  }
-
-  private updateProceduralAnimation(horizSpeed: number, dt: number, elapsedTime: number): void {
-    const m = this.mesh;
-
+    // Smooth glider deploy / fold scale
     const targetGlider = this.isGliding ? 1 : 0;
     this.gliderScale = damp(this.gliderScale, targetGlider, 14, dt);
-    m.gliderGroup.visible = this.gliderScale > 0.03;
-    if (m.gliderGroup.visible) {
-      m.gliderGroup.scale.set(this.gliderScale, this.gliderScale, this.gliderScale);
+    this.mesh.gliderGroup.visible = this.gliderScale > 0.03;
+    if (this.mesh.gliderGroup.visible) {
+      this.mesh.gliderGroup.scale.set(this.gliderScale, this.gliderScale, this.gliderScale);
     }
 
-    if (this.isGliding) {
-      m.bodyPivot.position.y = damp(m.bodyPivot.position.y, Math.sin(elapsedTime * 3.0) * 0.05, 8, dt);
-      m.bodyPivot.rotation.x = damp(m.bodyPivot.rotation.x, 0.24, 8, dt);
-      m.leftArmPivot.rotation.x = damp(m.leftArmPivot.rotation.x, -2.65, 12, dt);
-      m.rightArmPivot.rotation.x = damp(m.rightArmPivot.rotation.x, -2.65, 12, dt);
-      m.leftArmPivot.rotation.z = damp(m.leftArmPivot.rotation.z, -0.35, 10, dt);
-      m.rightArmPivot.rotation.z = damp(m.rightArmPivot.rotation.z, 0.35, 10, dt);
-      m.leftLegPivot.rotation.x = damp(m.leftLegPivot.rotation.x, 0.32 + Math.sin(elapsedTime * 4) * 0.06, 8, dt);
-      m.rightLegPivot.rotation.x = damp(m.rightLegPivot.rotation.x, 0.22 - Math.sin(elapsedTime * 4) * 0.06, 8, dt);
-      m.scarfPivot.rotation.x = damp(m.scarfPivot.rotation.x, 1.05 + Math.sin(elapsedTime * 11) * 0.14, 12, dt);
-      m.scarfTipPivot.rotation.x = damp(m.scarfTipPivot.rotation.x, Math.sin(elapsedTime * 13 + 0.8) * 0.28, 12, dt);
-      return;
+    if (horizSpeed > 0.1) {
+      this.animPhase += dt * (6.5 + clamp(horizSpeed / SPRINT_SPEED, 0, 1.2) * 6.0);
     }
 
-    if (!this.isGrounded) {
-      const rise = clamp(this.velocity.y / 10, -1, 1);
-      m.bodyPivot.position.y = damp(m.bodyPivot.position.y, 0, 10, dt);
-      m.bodyPivot.rotation.x = damp(m.bodyPivot.rotation.x, 0.12 - rise * 0.08, 10, dt);
-      m.leftArmPivot.rotation.x = damp(m.leftArmPivot.rotation.x, -0.75 - rise * 0.35, 10, dt);
-      m.rightArmPivot.rotation.x = damp(m.rightArmPivot.rotation.x, -0.55 - rise * 0.35, 10, dt);
-      m.leftArmPivot.rotation.z = damp(m.leftArmPivot.rotation.z, -0.25, 10, dt);
-      m.rightArmPivot.rotation.z = damp(m.rightArmPivot.rotation.z, 0.25, 10, dt);
-      m.leftLegPivot.rotation.x = damp(m.leftLegPivot.rotation.x, -0.35, 10, dt);
-      m.rightLegPivot.rotation.x = damp(m.rightLegPivot.rotation.x, 0.45, 10, dt);
-      m.scarfPivot.rotation.x = damp(m.scarfPivot.rotation.x, 0.65 - rise * 0.4 + Math.sin(elapsedTime * 9) * 0.1, 10, dt);
-      m.scarfTipPivot.rotation.x = damp(m.scarfTipPivot.rotation.x, Math.sin(elapsedTime * 10 + 0.6) * 0.24, 10, dt);
-      return;
-    }
-
-    const speedNorm = clamp(horizSpeed / SPRINT_SPEED, 0, 1.3);
-    if (speedNorm > 0.05) {
-      const strideFreq = 6.5 + speedNorm * 6.0;
-      this.animPhase += dt * strideFreq;
-      const swing = Math.sin(this.animPhase);
-      const bounce = Math.abs(Math.cos(this.animPhase)) * 0.085 * Math.min(speedNorm, 1);
-      const limbAmp = 0.32 + Math.min(speedNorm, 1.1) * 0.5;
-
-      m.bodyPivot.position.y = damp(m.bodyPivot.position.y, bounce, 18, dt);
-      m.bodyPivot.rotation.x = damp(
-        m.bodyPivot.rotation.x,
-        this.isDashing ? 0.36 : 0.06 + speedNorm * 0.16,
-        12,
-        dt
-      );
-      m.leftLegPivot.rotation.x = swing * limbAmp;
-      m.rightLegPivot.rotation.x = -swing * limbAmp;
-      m.leftArmPivot.rotation.x = -swing * limbAmp * 0.85;
-      m.rightArmPivot.rotation.x = swing * limbAmp * 0.85;
-      m.leftArmPivot.rotation.z = damp(m.leftArmPivot.rotation.z, -0.08, 10, dt);
-      m.rightArmPivot.rotation.z = damp(m.rightArmPivot.rotation.z, 0.08, 10, dt);
-      m.scarfPivot.rotation.x = damp(
-        m.scarfPivot.rotation.x,
-        0.26 + speedNorm * 0.68 + Math.sin(elapsedTime * 10) * 0.1,
-        10,
-        dt
-      );
-      m.scarfTipPivot.rotation.x = damp(
-        m.scarfTipPivot.rotation.x,
-        Math.sin(elapsedTime * 12 + 0.9) * 0.25 * speedNorm,
-        12,
-        dt
-      );
-    } else {
-      const breath = Math.sin(elapsedTime * 2.3) * 0.025;
-      m.bodyPivot.position.y = damp(m.bodyPivot.position.y, breath, 8, dt);
-      m.bodyPivot.rotation.x = damp(m.bodyPivot.rotation.x, 0, 8, dt);
-      m.leftLegPivot.rotation.x = damp(m.leftLegPivot.rotation.x, 0, 10, dt);
-      m.rightLegPivot.rotation.x = damp(m.rightLegPivot.rotation.x, 0, 10, dt);
-      m.leftArmPivot.rotation.x = damp(m.leftArmPivot.rotation.x, 0.04, 10, dt);
-      m.rightArmPivot.rotation.x = damp(m.rightArmPivot.rotation.x, -0.04, 10, dt);
-      m.leftArmPivot.rotation.z = damp(m.leftArmPivot.rotation.z, -0.06, 10, dt);
-      m.rightArmPivot.rotation.z = damp(m.rightArmPivot.rotation.z, 0.06, 10, dt);
-      m.scarfPivot.rotation.x = damp(m.scarfPivot.rotation.x, 0.16 + Math.sin(elapsedTime * 2.6) * 0.08, 8, dt);
-      m.scarfTipPivot.rotation.x = damp(m.scarfTipPivot.rotation.x, Math.sin(elapsedTime * 2.8 + 0.7) * 0.12, 8, dt);
-    }
+    // Drive rigged skeletal AnimationMixer (or fallback swing while loading)
+    this.mesh.updateAnimation(horizSpeed, this.isGrounded, this.isGliding, this.isDashing, dt, this.animPhase);
   }
 }

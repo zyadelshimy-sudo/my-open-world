@@ -1,65 +1,43 @@
 import * as THREE from 'three';
 
 /**
- * Refined stylized explorer character inspired by Breath of the Wild and Sable:
- * Sleeker silhouette, clearly separated legs & cuffed leather boots, flared cobalt tunic,
- * leather adventurer pack, brass belt buckle, expressive head/hair, flowing two-segment
- * terracotta scarf/cape, and deployable cloth-and-wood wind glider.
+ * Rigged stylized explorer character powered by CC0 Quaternius `adventurer.glb`
+ * with GLTFLoader + THREE.AnimationMixer smooth crossfaded skeletal animations
+ * (Idle, Walk, Run, Roll/Dash, Jump/Glide lean), plus a sleek procedural fallback
+ * that stays hidden once the `.glb` finishes loading.
  */
 export class CharacterMesh {
   public readonly root = new THREE.Group();
-  public readonly bodyPivot = new THREE.Group();
-  public readonly headPivot = new THREE.Group();
-  public readonly leftArmPivot = new THREE.Group();
-  public readonly rightArmPivot = new THREE.Group();
-  public readonly leftLegPivot = new THREE.Group();
-  public readonly rightLegPivot = new THREE.Group();
-  public readonly scarfPivot = new THREE.Group();
-  public readonly scarfTipPivot = new THREE.Group();
+  public readonly modelContainer = new THREE.Group();
+  public readonly fallbackPivot = new THREE.Group();
   public readonly gliderGroup = new THREE.Group();
   public readonly contactShadow: THREE.Mesh;
 
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions: {
+    idle?: THREE.AnimationAction;
+    walk?: THREE.AnimationAction;
+    run?: THREE.AnimationAction;
+    roll?: THREE.AnimationAction;
+  } = {};
+  private currentAction: THREE.AnimationAction | null = null;
+  private currentState = '';
+  public isLoaded = false;
+
+  // Fallback limb refs (used only if GLB fails or while streaming in)
+  private readonly fbLeftArm = new THREE.Group();
+  private readonly fbRightArm = new THREE.Group();
+  private readonly fbLeftLeg = new THREE.Group();
+  private readonly fbRightLeg = new THREE.Group();
+
   constructor(contactShadowTexture: THREE.Texture) {
-    const tunicMat = new THREE.MeshStandardMaterial({
-      color: 0x2f7ca1,
-      roughness: 0.72,
-      metalness: 0.04,
-      flatShading: true,
-    });
-    const tunicTrimMat = new THREE.MeshStandardMaterial({
-      color: 0x1f5670,
-      roughness: 0.78,
-      flatShading: true,
-    });
-    const scarfMat = new THREE.MeshStandardMaterial({
-      color: 0xd95a38,
-      roughness: 0.8,
-      side: THREE.DoubleSide,
-      flatShading: true,
-    });
-    const skinMat = new THREE.MeshStandardMaterial({
-      color: 0xf2caa4,
-      roughness: 0.72,
-    });
-    const hairMat = new THREE.MeshStandardMaterial({
-      color: 0x543b2a,
-      roughness: 0.86,
-      flatShading: true,
-    });
-    const pantsMat = new THREE.MeshStandardMaterial({
-      color: 0xe6dac4,
-      roughness: 0.86,
-    });
-    const leatherMat = new THREE.MeshStandardMaterial({
-      color: 0x69452e,
-      roughness: 0.88,
-      flatShading: true,
-    });
-    const brassMat = new THREE.MeshStandardMaterial({
-      color: 0xe8be62,
-      roughness: 0.38,
-      metalness: 0.65,
-    });
+    this.root.add(this.modelContainer);
+    this.buildFallback();
+    this.modelContainer.add(this.fallbackPivot);
+
+    // Deployable Stylized Paraglider (mounted above explorer's head)
+    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x69452e, roughness: 0.88, flatShading: true });
+    const scarfMat = new THREE.MeshStandardMaterial({ color: 0xd95a38, roughness: 0.8, side: THREE.DoubleSide, flatShading: true });
     const gliderClothMat = new THREE.MeshStandardMaterial({
       color: 0xf7ecd4,
       roughness: 0.7,
@@ -67,156 +45,7 @@ export class CharacterMesh {
       flatShading: true,
     });
 
-    this.root.add(this.bodyPivot);
-
-    // Sleeker upper torso + flared lower tunic skirt
-    const chest = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.19, 0.44, 8), tunicMat);
-    chest.position.y = 1.24;
-    chest.castShadow = true;
-    this.bodyPivot.add(chest);
-
-    const tunicSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.31, 0.36, 8), tunicMat);
-    tunicSkirt.position.y = 0.88;
-    tunicSkirt.castShadow = true;
-    this.bodyPivot.add(tunicSkirt);
-
-    const skirtHem = new THREE.Mesh(new THREE.CylinderGeometry(0.305, 0.32, 0.06, 8), tunicTrimMat);
-    skirtHem.position.y = 0.72;
-    this.bodyPivot.add(skirtHem);
-
-    // Leather belt + brass buckle
-    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.225, 0.09, 8), leatherMat);
-    belt.position.y = 1.03;
-    this.bodyPivot.add(belt);
-
-    const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.06), brassMat);
-    buckle.position.set(0, 1.03, 0.21);
-    this.bodyPivot.add(buckle);
-
-    // Sleek adventurer backpack with bedroll & brass clasp
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 0.18), leatherMat);
-    pack.position.set(0, 1.23, -0.22);
-    pack.castShadow = true;
-    this.bodyPivot.add(pack);
-
-    const packFlap = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.12, 0.2), tunicTrimMat);
-    packFlap.position.set(0, 1.38, -0.22);
-    this.bodyPivot.add(packFlap);
-
-    const bedroll = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.38, 7), scarfMat);
-    bedroll.rotation.z = Math.PI / 2;
-    bedroll.position.set(0, 1.48, -0.21);
-    this.bodyPivot.add(bedroll);
-
-    const packStrap = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.06), brassMat);
-    packStrap.position.set(0, 1.24, -0.32);
-    this.bodyPivot.add(packStrap);
-
-    // Draped terracotta shoulder mantle + 2-segment flowing scarf/cape
-    const mantle = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 0.15, 8), scarfMat);
-    mantle.position.y = 1.45;
-    mantle.castShadow = true;
-    this.bodyPivot.add(mantle);
-
-    this.scarfPivot.position.set(0, 1.43, -0.17);
-    const scarfUpper = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.38, 0.04), scarfMat);
-    scarfUpper.position.set(0, -0.19, -0.04);
-    scarfUpper.castShadow = true;
-    this.scarfPivot.add(scarfUpper);
-
-    this.scarfTipPivot.position.set(0, -0.36, -0.04);
-    const scarfLower = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.38, 0.035), scarfMat);
-    scarfLower.position.set(0, -0.19, 0);
-    scarfLower.castShadow = true;
-    this.scarfTipPivot.add(scarfLower);
-    this.scarfPivot.add(this.scarfTipPivot);
-    this.bodyPivot.add(this.scarfPivot);
-
-    // Better-proportioned head + layered stylized hair
-    this.headPivot.position.set(0, 1.54, 0);
-    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.195, 1), skinMat);
-    head.scale.set(0.96, 1.05, 0.96);
-    head.position.y = 0.18;
-    head.castShadow = true;
-    this.headPivot.add(head);
-
-    const hairCrown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 0), hairMat);
-    hairCrown.scale.set(1.02, 0.85, 1.08);
-    hairCrown.position.set(0, 0.25, -0.03);
-    this.headPivot.add(hairCrown);
-
-    const hairBack = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.26, 6), hairMat);
-    hairBack.rotation.x = -0.55;
-    hairBack.position.set(0, 0.16, -0.16);
-    this.headPivot.add(hairBack);
-
-    this.bodyPivot.add(this.headPivot);
-
-    // Slimmer articulated Arms with sleeves & wrist cuffs
-    const upperArmGeom = new THREE.CylinderGeometry(0.068, 0.056, 0.48, 6);
-    const cuffGeom = new THREE.CylinderGeometry(0.065, 0.062, 0.09, 6);
-    const handGeom = new THREE.SphereGeometry(0.056, 6, 5);
-
-    this.leftArmPivot.position.set(-0.27, 1.37, 0);
-    const lArm = new THREE.Mesh(upperArmGeom, tunicMat);
-    lArm.position.y = -0.22;
-    lArm.castShadow = true;
-    const lCuff = new THREE.Mesh(cuffGeom, leatherMat);
-    lCuff.position.y = -0.45;
-    const lHand = new THREE.Mesh(handGeom, skinMat);
-    lHand.position.y = -0.52;
-    this.leftArmPivot.add(lArm, lCuff, lHand);
-    this.bodyPivot.add(this.leftArmPivot);
-
-    this.rightArmPivot.position.set(0.27, 1.37, 0);
-    const rArm = new THREE.Mesh(upperArmGeom, tunicMat);
-    rArm.position.y = -0.22;
-    rArm.castShadow = true;
-    const rCuff = new THREE.Mesh(cuffGeom, leatherMat);
-    rCuff.position.y = -0.45;
-    const rHand = new THREE.Mesh(handGeom, skinMat);
-    rHand.position.y = -0.52;
-    this.rightArmPivot.add(rArm, rCuff, rHand);
-    this.bodyPivot.add(this.rightArmPivot);
-
-    // Clearly separated Legs with cuffed explorer boots
-    const legGeom = new THREE.CylinderGeometry(0.082, 0.068, 0.44, 6);
-    const bootShaftGeom = new THREE.CylinderGeometry(0.078, 0.074, 0.24, 6);
-    const bootFootGeom = new THREE.BoxGeometry(0.14, 0.12, 0.24);
-    const bootCuffGeom = new THREE.CylinderGeometry(0.088, 0.084, 0.06, 6);
-
-    this.leftLegPivot.position.set(-0.14, 0.74, 0);
-    const lLeg = new THREE.Mesh(legGeom, pantsMat);
-    lLeg.position.y = -0.2;
-    lLeg.castShadow = true;
-    const lBootShaft = new THREE.Mesh(bootShaftGeom, leatherMat);
-    lBootShaft.position.y = -0.52;
-    lBootShaft.castShadow = true;
-    const lBootCuff = new THREE.Mesh(bootCuffGeom, tunicTrimMat);
-    lBootCuff.position.y = -0.4;
-    const lBootFoot = new THREE.Mesh(bootFootGeom, leatherMat);
-    lBootFoot.position.set(0, -0.66, 0.045);
-    lBootFoot.castShadow = true;
-    this.leftLegPivot.add(lLeg, lBootShaft, lBootCuff, lBootFoot);
-    this.bodyPivot.add(this.leftLegPivot);
-
-    this.rightLegPivot.position.set(0.14, 0.74, 0);
-    const rLeg = new THREE.Mesh(legGeom, pantsMat);
-    rLeg.position.y = -0.2;
-    rLeg.castShadow = true;
-    const rBootShaft = new THREE.Mesh(bootShaftGeom, leatherMat);
-    rBootShaft.position.y = -0.52;
-    rBootShaft.castShadow = true;
-    const rBootCuff = new THREE.Mesh(bootCuffGeom, tunicTrimMat);
-    rBootCuff.position.y = -0.4;
-    const rBootFoot = new THREE.Mesh(bootFootGeom, leatherMat);
-    rBootFoot.position.set(0, -0.66, 0.045);
-    rBootFoot.castShadow = true;
-    this.rightLegPivot.add(rLeg, rBootShaft, rBootCuff, rBootFoot);
-    this.bodyPivot.add(this.rightLegPivot);
-
-    // Deployable Stylized Paraglider
-    this.gliderGroup.position.set(0, 2.02, 0.02);
+    this.gliderGroup.position.set(0, 2.08, 0.02);
     const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.4, 6), leatherMat);
     crossbar.rotation.z = Math.PI / 2;
     this.gliderGroup.add(crossbar);
@@ -243,9 +72,9 @@ export class CharacterMesh {
 
     this.gliderGroup.visible = false;
     this.gliderGroup.scale.set(0.01, 0.01, 0.01);
-    this.bodyPivot.add(this.gliderGroup);
+    this.root.add(this.gliderGroup);
 
-    // Soft dark contact shadow blob placed on the terrain directly beneath the explorer
+    // Soft dark contact shadow blob placed directly on the terrain beneath the explorer
     const shadowGeom = new THREE.PlaneGeometry(1.55, 1.55);
     shadowGeom.rotateX(-Math.PI / 2);
     const shadowMat = new THREE.MeshBasicMaterial({
@@ -256,5 +85,175 @@ export class CharacterMesh {
     });
     this.contactShadow = new THREE.Mesh(shadowGeom, shadowMat);
     this.contactShadow.renderOrder = 1;
+  }
+
+  private buildFallback(): void {
+    const tunicMat = new THREE.MeshStandardMaterial({ color: 0x2f7ca1, roughness: 0.75, flatShading: true });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf2caa4, roughness: 0.75 });
+    const bootMat = new THREE.MeshStandardMaterial({ color: 0x69452e, roughness: 0.88, flatShading: true });
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.75, 7), tunicMat);
+    torso.position.y = 1.08;
+    torso.castShadow = true;
+    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 1), skinMat);
+    head.position.y = 1.68;
+    head.castShadow = true;
+
+    const armG = new THREE.CylinderGeometry(0.06, 0.055, 0.5, 6);
+    this.fbLeftArm.position.set(-0.27, 1.32, 0);
+    const la = new THREE.Mesh(armG, tunicMat);
+    la.position.y = -0.24;
+    this.fbLeftArm.add(la);
+    this.fbRightArm.position.set(0.27, 1.32, 0);
+    const ra = new THREE.Mesh(armG, tunicMat);
+    ra.position.y = -0.24;
+    this.fbRightArm.add(ra);
+
+    const legG = new THREE.CylinderGeometry(0.08, 0.07, 0.65, 6);
+    this.fbLeftLeg.position.set(-0.13, 0.72, 0);
+    const ll = new THREE.Mesh(legG, bootMat);
+    ll.position.y = -0.32;
+    this.fbLeftLeg.add(ll);
+    this.fbRightLeg.position.set(0.13, 0.72, 0);
+    const rl = new THREE.Mesh(legG, bootMat);
+    rl.position.y = -0.32;
+    this.fbRightLeg.add(rl);
+
+    this.fallbackPivot.add(torso, head, this.fbLeftArm, this.fbRightArm, this.fbLeftLeg, this.fbRightLeg);
+  }
+
+  /**
+   * Attaches the loaded Quaternius `adventurer.glb` rig, normalizes feet to y = 0,
+   * sets shadow flags, and configures crossfading skeletal animations.
+   */
+  public applyLoadedModel(
+    scene: THREE.Object3D,
+    animations: THREE.AnimationClip[]
+  ): void {
+    // Normalize height to ~1.88 units and ground feet accurately at y = 0
+    scene.updateMatrixWorld(true);
+    const bbox = new THREE.Box3().setFromObject(scene);
+    const size = new THREE.Vector3();
+    bbox.getSize(size);
+    const targetHeight = 1.88;
+    const scale = size.y > 0.01 ? targetHeight / size.y : 1;
+    scene.scale.setScalar(scale);
+
+    scene.updateMatrixWorld(true);
+    const scaledBox = new THREE.Box3().setFromObject(scene);
+    scene.position.y -= scaledBox.min.y;
+
+    scene.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        // Disable frustum culling on skinned mesh to prevent pop-out during animation
+        mesh.frustumCulled = false;
+      }
+    });
+
+    this.fallbackPivot.visible = false;
+    this.modelContainer.add(scene);
+
+    // Setup skeletal AnimationMixer
+    this.mixer = new THREE.AnimationMixer(scene);
+    const findClip = (...candidates: string[]): THREE.AnimationClip | undefined => {
+      for (const name of candidates) {
+        const exact = animations.find((c) => c.name === name);
+        if (exact) return exact;
+      }
+      for (const name of candidates) {
+        const partial = animations.find((c) => c.name.toLowerCase().includes(name.toLowerCase()));
+        if (partial) return partial;
+      }
+      return undefined;
+    };
+
+    const idleClip = findClip('CharacterArmature|Idle', 'Idle_Neutral', 'Idle');
+    const walkClip = findClip('CharacterArmature|Walk', 'Walk');
+    const runClip = findClip('CharacterArmature|Run', 'Run');
+    const rollClip = findClip('CharacterArmature|Roll', 'Roll');
+
+    if (idleClip) this.actions.idle = this.mixer.clipAction(idleClip);
+    if (walkClip) this.actions.walk = this.mixer.clipAction(walkClip);
+    if (runClip) this.actions.run = this.mixer.clipAction(runClip);
+    if (rollClip) {
+      this.actions.roll = this.mixer.clipAction(rollClip);
+      this.actions.roll.setLoop(THREE.LoopRepeat, Infinity);
+    }
+
+    if (this.actions.idle) {
+      this.currentAction = this.actions.idle;
+      this.currentState = 'idle';
+      this.currentAction.play();
+    }
+
+    this.isLoaded = true;
+  }
+
+  private transitionTo(state: 'idle' | 'walk' | 'run' | 'roll', fadeDuration = 0.22): void {
+    const next = this.actions[state] ?? this.actions.idle;
+    if (!next || next === this.currentAction) return;
+    next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).fadeIn(fadeDuration).play();
+    if (this.currentAction) {
+      this.currentAction.fadeOut(fadeDuration);
+    }
+    this.currentAction = next;
+    this.currentState = state;
+  }
+
+  /**
+   * Advances skeletal AnimationMixer with smooth state crossfades (or fallback swing while loading).
+   */
+  public updateAnimation(
+    horizSpeed: number,
+    isGrounded: boolean,
+    isGliding: boolean,
+    isDashing: boolean,
+    dt: number,
+    animPhase: number
+  ): void {
+    if (this.isLoaded && this.mixer) {
+      if (isDashing && this.actions.roll) {
+        this.transitionTo('roll', 0.12);
+        this.actions.roll.setEffectiveTimeScale(1.45);
+      } else if (isGliding) {
+        this.transitionTo('idle', 0.2);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.28, 1 - Math.exp(-8 * dt));
+      } else if (!isGrounded) {
+        this.transitionTo('run', 0.18);
+        if (this.actions.run) this.actions.run.setEffectiveTimeScale(0.45);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.1, 1 - Math.exp(-8 * dt));
+      } else if (horizSpeed > 6.2) {
+        this.transitionTo('run', 0.2);
+        if (this.actions.run) {
+          this.actions.run.setEffectiveTimeScale(Math.max(0.85, Math.min(1.4, horizSpeed / 8.5)));
+        }
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.06, 1 - Math.exp(-10 * dt));
+      } else if (horizSpeed > 0.35) {
+        this.transitionTo('walk', 0.2);
+        if (this.actions.walk) {
+          this.actions.walk.setEffectiveTimeScale(Math.max(0.75, Math.min(1.35, horizSpeed / 4.8)));
+        }
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0, 1 - Math.exp(-10 * dt));
+      } else {
+        this.transitionTo('idle', 0.24);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0, 1 - Math.exp(-10 * dt));
+      }
+
+      if (this.currentState === 'idle' || this.currentState === 'walk') {
+        void this.currentState;
+      }
+      this.mixer.update(dt);
+      return;
+    }
+
+    // Minimal procedural fallback while `.glb` is loading
+    const swing = horizSpeed > 0.2 ? Math.sin(animPhase) * 0.65 : 0;
+    this.fbLeftLeg.rotation.x = swing;
+    this.fbRightLeg.rotation.x = -swing;
+    this.fbLeftArm.rotation.x = -swing * 0.8;
+    this.fbRightArm.rotation.x = swing * 0.8;
   }
 }

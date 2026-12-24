@@ -1,6 +1,7 @@
 import './style.css';
 import { Engine } from './core/Engine';
 import { createProceduralTextures } from './core/ProceduralTextures';
+import { assetLoader, extractInstancedParts } from './core/AssetLoader';
 import { ChunkManager } from './world/ChunkManager';
 import { Watchtower } from './world/Watchtower';
 import { AtmosphereEffects } from './world/AtmosphereEffects';
@@ -33,6 +34,45 @@ const statsBadge = new StatsBadge();
 // Pre-warm immediate 3x3 chunks around spawn for an instant playable first frame
 chunkManager.prewarmAround(player.position.x, player.position.z);
 
+// Load optimized CC0 Quaternius .glb assets in parallel (paths honor Vite base './')
+async function loadSculptedAssets(): Promise<void> {
+  const [adventurerRes, pineRes, rockRes, bushRes] = await Promise.allSettled([
+    assetLoader.loadGLB('adventurer.glb'),
+    assetLoader.loadGLB('pine.glb'),
+    assetLoader.loadGLB('rock.glb'),
+    assetLoader.loadGLB('bush.glb'),
+  ]);
+
+  if (adventurerRes.status === 'fulfilled') {
+    player.mesh.applyLoadedModel(adventurerRes.value.scene, adventurerRes.value.animations);
+  } else {
+    console.warn('Using fallback explorer mesh:', adventurerRes.reason);
+  }
+
+  if (pineRes.status === 'fulfilled') {
+    const parts = extractInstancedParts(pineRes.value, 6.2, { isFoliage: false });
+    chunkManager.applySculptedPool('tree', parts, true, true);
+  } else {
+    console.warn('Using fallback tree mesh:', pineRes.reason);
+  }
+
+  if (rockRes.status === 'fulfilled') {
+    const parts = extractInstancedParts(rockRes.value, 1.45, { isFoliage: false });
+    chunkManager.applySculptedPool('boulder', parts, true, true);
+  } else {
+    console.warn('Using fallback boulder mesh:', rockRes.reason);
+  }
+
+  if (bushRes.status === 'fulfilled') {
+    const parts = extractInstancedParts(bushRes.value, 1.25, { isFoliage: true });
+    chunkManager.applySculptedPool('bush', parts, false, true);
+  } else {
+    console.warn('Using fallback bush mesh:', bushRes.reason);
+  }
+}
+
+void loadSculptedAssets();
+
 // Pre-allocated scratch object for camera look delta (zero allocations in animation loop)
 const lookDelta = { x: 0, y: 0 };
 
@@ -43,7 +83,7 @@ engine.start((dt, elapsed) => {
     orbitCamera.applyLookDelta(lookDelta.x, lookDelta.y);
   }
 
-  player.update(input, orbitCamera.yaw, watchtower, dt, elapsed);
+  player.update(input, orbitCamera.yaw, watchtower, chunkManager, dt, elapsed);
   orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
   engine.followTarget(player.position);
 

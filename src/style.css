@@ -1,0 +1,360 @@
+:root {
+  --hud-bg: rgba(24, 30, 36, 0.44);
+  --hud-border: rgba(255, 248, 232, 0.24);
+  --hud-text: #faf4e6;
+  --hud-muted: rgba(250, 244, 230, 0.72);
+  --accent-gold: #f2c464;
+  --accent-teal: #4ef2e0;
+  --accent-coral: #e46a46;
+  --target-size: 44px;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+  background: #7ec4e8;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+  color: var(--hud-text);
+}
+
+#game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* Minimalist Top Compass */
+#compass-bar {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top, 12px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(240px, 56vw);
+  pointer-events: none;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.compass-track {
+  position: relative;
+  width: 100%;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  overflow: hidden;
+  box-shadow: 0 4px 16px rgba(15, 23, 30, 0.18);
+}
+
+.compass-ticks {
+  position: absolute;
+  inset: 0;
+  opacity: 0.35;
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 22px,
+    rgba(255, 248, 232, 0.9) 22px,
+    rgba(255, 248, 232, 0.9) 24px
+  );
+  background-size: 24px 8px;
+  background-repeat: repeat-x;
+  background-position: 0 center;
+}
+
+.compass-center-notch {
+  position: absolute;
+  left: 50%;
+  top: 2px;
+  transform: translateX(-50%);
+  width: 2px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--hud-text);
+  opacity: 0.85;
+}
+
+.compass-landmark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.2s ease;
+}
+
+.compass-landmark.is-behind {
+  opacity: 0.45;
+}
+
+.landmark-diamond {
+  display: block;
+  width: 10px;
+  height: 10px;
+  background: var(--accent-teal);
+  border: 1.5px solid #ffffff;
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px rgba(78, 242, 224, 0.85);
+}
+
+.compass-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.compass-sep {
+  opacity: 0.6;
+}
+
+/* Toggleable FPS & Draw-Call Badge */
+#stats-badge {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top, 12px));
+  right: max(12px, env(safe-area-inset-right, 12px));
+  z-index: 30;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--hud-text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
+}
+
+.stats-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6ee79c;
+  box-shadow: 0 0 6px rgba(110, 231, 156, 0.75);
+}
+
+#stats-badge.is-warn .stats-dot {
+  background: var(--accent-gold);
+  box-shadow: 0 0 6px rgba(242, 196, 100, 0.8);
+}
+
+.stats-details {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 248, 232, 0.25);
+  color: var(--hud-muted);
+}
+
+.stats-details[hidden] {
+  display: none;
+}
+
+/* Touch Controls Layer */
+#touch-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  touch-action: none;
+}
+
+#joystick-zone {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 48%;
+  height: 100%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#look-zone {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 52%;
+  height: 100%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+/* On fine pointer (mouse) devices, let mouse drags reach the canvas directly */
+@media (hover: hover) and (pointer: fine) {
+  #joystick-zone,
+  #look-zone {
+    pointer-events: none;
+  }
+}
+
+/* Floating Virtual Thumbstick */
+.joystick-base {
+  position: fixed;
+  left: 92px;
+  bottom: 92px;
+  width: 112px;
+  height: 112px;
+  margin-left: -56px;
+  margin-top: -56px;
+  border-radius: 50%;
+  background: rgba(24, 30, 36, 0.26);
+  border: 1.5px solid rgba(255, 248, 232, 0.34);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+.joystick-base.is-active {
+  opacity: 1;
+}
+
+.joystick-knob {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: rgba(250, 244, 230, 0.85);
+  border: 2px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  will-change: transform;
+}
+
+.sprint-ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-gold);
+  opacity: 0;
+  transform: scale(0.95);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.sprint-ring.is-sprinting {
+  opacity: 0.95;
+  transform: scale(1.03);
+  box-shadow: 0 0 14px rgba(242, 196, 100, 0.55);
+}
+
+/* Bottom-Right Jump & Glide/Dash Buttons */
+#action-buttons {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right, 18px));
+  bottom: max(22px, env(safe-area-inset-bottom, 22px));
+  z-index: 25;
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.action-btn {
+  min-width: 62px;
+  min-height: 62px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 248, 232, 0.42);
+  background: var(--hud-bg);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--hud-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: none;
+  box-shadow: 0 6px 18px rgba(15, 23, 30, 0.26);
+  transition: transform 0.08s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.action-btn--primary {
+  width: 72px;
+  height: 72px;
+  background: rgba(45, 116, 150, 0.62);
+  border-color: rgba(255, 248, 232, 0.58);
+}
+
+.action-btn--secondary {
+  width: 60px;
+  height: 60px;
+  margin-bottom: 18px;
+  background: rgba(212, 87, 54, 0.56);
+}
+
+.action-btn.is-gliding {
+  background: rgba(42, 168, 162, 0.72);
+  border-color: var(--accent-teal);
+  box-shadow: 0 0 16px rgba(78, 242, 224, 0.45);
+}
+
+.action-btn.is-pressed {
+  transform: scale(0.91);
+}
+
+.btn-icon {
+  width: 22px;
+  height: 22px;
+}
+
+/* Subtle Desktop Controls Hint */
+#desktop-hint {
+  position: fixed;
+  left: max(16px, env(safe-area-inset-left, 16px));
+  bottom: max(14px, env(safe-area-inset-bottom, 14px));
+  z-index: 20;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--hud-muted);
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  #desktop-hint {
+    display: none;
+  }
+}

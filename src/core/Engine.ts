@@ -1,0 +1,156 @@
+import * as THREE from 'three';
+import { createSkyDome } from '../shaders/skyShader';
+import { createWaterPlane } from '../shaders/waterShader';
+
+export const FOG_COLOR = new THREE.Color(0xe7dfc7);
+export const FOG_DENSITY = 0.0056;
+export const SUN_DIRECTION = new THREE.Vector3(0.58, 0.56, -0.59).normalize();
+
+export class Engine {
+  public readonly renderer: THREE.WebGLRenderer;
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly sunLight: THREE.DirectionalLight;
+
+  private readonly skyDome: THREE.Mesh;
+  private readonly skyUniforms: {
+    uSunDir: { value: THREE.Vector3 };
+    uTime: { value: number };
+  };
+  private readonly waterMesh: THREE.Mesh;
+  private readonly waterUniforms: {
+    uTime: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uFogColor: { value: THREE.Color };
+    uFogDensity: { value: number };
+  };
+
+  private readonly sunOffset = new THREE.Vector3();
+  private rafId = 0;
+  private lastTime = 0;
+  private elapsedTime = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+
+    // Permanent Rule: cap pixel ratio to 1.5 for locked 60 FPS on mid-range smartphones
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = FOG_COLOR;
+    this.scene.fog = new THREE.FogExp2(FOG_COLOR.getHex(), FOG_DENSITY);
+
+    this.camera = new THREE.PerspectiveCamera(
+      58,
+      window.innerWidth / Math.max(window.innerHeight, 1),
+      0.25,
+      360
+    );
+
+    // Warm directional sunlight with player-following shadow frustum
+    this.sunLight = new THREE.DirectionalLight(0xfff1d2, 2.2);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    const shadowExtent = 52;
+    this.sunLight.shadow.camera.left = -shadowExtent;
+    this.sunLight.shadow.camera.right = shadowExtent;
+    this.sunLight.shadow.camera.top = shadowExtent;
+    this.sunLight.shadow.camera.bottom = -shadowExtent;
+    this.sunLight.shadow.camera.near = 5;
+    this.sunLight.shadow.camera.far = 170;
+    this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.normalBias = 0.04;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.sunOffset.copy(SUN_DIRECTION).multiplyScalar(82);
+
+    // Soft hemisphere ambient fill (cool sky + warm ochre/terracotta ground bounce)
+    const hemiLight = new THREE.HemisphereLight(0x8ecdf2, 0xc79b6b, 1.1);
+    this.scene.add(hemiLight);
+
+    // Stylized gradient sky dome
+    const sky = createSkyDome(SUN_DIRECTION);
+    this.skyDome = sky.mesh;
+    this.skyUniforms = sky.uniforms;
+    this.scene.add(this.skyDome);
+
+    // Stylized translucent water plane
+    const water = createWaterPlane(SUN_DIRECTION, FOG_COLOR, FOG_DENSITY);
+    this.waterMesh = water.mesh;
+    this.waterUniforms = water.uniforms;
+    this.waterMesh.position.y = 0;
+    this.scene.add(this.waterMesh);
+
+    window.addEventListener('resize', this.handleResize, { passive: true });
+  }
+
+  private readonly handleResize = (): void => {
+    const w = window.innerWidth;
+    const h = Math.max(window.innerHeight, 1);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(w, h, false);
+  };
+
+  /**
+   * Keeps shadow frustum, sky dome, and water plane centered on the player
+   * without any per-frame allocations.
+   */
+  public followTarget(targetPos: THREE.Vector3): void {
+    // Snap shadow center to 1-unit increments to avoid shadow-edge shimmering
+    const snapX = Math.round(targetPos.x);
+    const snapY = Math.round(targetPos.y);
+    const snapZ = Math.round(targetPos.z);
+
+    this.sunLight.target.position.set(snapX, snapY, snapZ);
+    this.sunLight.position.set(
+      snapX + this.sunOffset.x,
+      snapY + this.sunOffset.y,
+      snapZ + this.sunOffset.z
+    );
+
+    this.skyDome.position.copy(this.camera.position);
+
+    // Snap water plane to 8-unit grid so waves remain world-locked
+    this.waterMesh.position.x = Math.floor(targetPos.x / 8) * 8;
+    this.waterMesh.position.z = Math.floor(targetPos.z / 8) * 8;
+  }
+
+  public start(onFrame: (dt: number, elapsed: number) => void): void {
+    this.lastTime = performance.now();
+    const tick = (now: number): void => {
+      this.rafId = requestAnimationFrame(tick);
+      const rawDt = (now - this.lastTime) * 0.001;
+      this.lastTime = now;
+      // Clamp dt to prevent physics tunneling on tab switch
+      const dt = rawDt > 0.05 ? 0.05 : rawDt < 0.0001 ? 0.016 : rawDt;
+      this.elapsedTime += dt;
+
+      this.skyUniforms.uTime.value = this.elapsedTime;
+      this.waterUniforms.uTime.value = this.elapsedTime;
+
+      onFrame(dt, this.elapsedTime);
+      this.renderer.render(this.scene, this.camera);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    this.renderer.dispose();
+  }
+}

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#7ec4e8" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232d7496'/%3E%3Cpolygon points='16,5 25,16 16,27 7,16' fill='%234ef2e0' stroke='%23faf4e6' stroke-width='2'/%3E%3C/svg%3E"
+    />
+    <title>Windcrest — Open World Explorer</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="3D Open World"></canvas>
+
+      <!-- Minimalist Top Compass -->
+      <header id="compass-bar" aria-label="Compass">
+        <div class="compass-track">
+          <div class="compass-ticks" id="compass-ticks"></div>
+          <div class="compass-landmark" id="compass-landmark" title="Watchtower Landmark">
+            <span class="landmark-diamond"></span>
+          </div>
+          <div class="compass-center-notch"></div>
+        </div>
+        <div class="compass-meta">
+          <span id="compass-heading">N</span>
+          <span class="compass-sep">•</span>
+          <span id="landmark-distance">Tower 0m</span>
+        </div>
+      </header>
+
+      <!-- Toggleable Performance Badge -->
+      <button
+        id="stats-badge"
+        type="button"
+        aria-label="Toggle performance stats"
+        aria-expanded="false"
+        title="Tap to toggle FPS & draw calls"
+      >
+        <span class="stats-dot"></span>
+        <span id="stats-compact">60 FPS</span>
+        <span id="stats-expanded" class="stats-details" hidden>
+          <span id="stats-calls">0 calls</span>
+          <span id="stats-tris">0k tris</span>
+          <span id="stats-chunks">0 chunks</span>
+        </span>
+      </button>
+
+      <!-- Touch Controls Layer -->
+      <div id="touch-layer">
+        <div id="joystick-zone" aria-hidden="true">
+          <div id="joystick-base" class="joystick-base">
+            <div id="joystick-knob" class="joystick-knob"></div>
+            <div id="sprint-ring" class="sprint-ring"></div>
+          </div>
+        </div>
+
+        <div id="look-zone" aria-hidden="true"></div>
+
+        <div id="action-buttons">
+          <button
+            id="btn-glide"
+            class="action-btn action-btn--secondary"
+            type="button"
+            aria-label="Glide or Dash"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon">
+              <path
+                d="M12 4L3 13l3.5 1.5L12 10l5.5 4.5L21 13 12 4zm0 9l-5 4 2 1 3-2.2L15 18l2-1-5-4z"
+                fill="currentColor"
+              />
+            </svg>
+            <span id="btn-glide-label">DASH</span>
+          </button>
+
+          <button
+            id="btn-jump"
+            class="action-btn action-btn--primary"
+            type="button"
+            aria-label="Jump"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon">
+              <path
+                d="M12 5l7 7h-4.5v7h-5v-7H5l7-7z"
+                fill="currentColor"
+              />
+            </svg>
+            <span>JUMP</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Subtle Desktop Hint (hidden on coarse touch devices) -->
+      <div id="desktop-hint" aria-hidden="true">
+        WASD Move · Shift Sprint · Space Jump/Glide · E Dash · Drag Mouse Look
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -198,9 +198,19 @@ export class WindShards {
     return found;
   }
 
-  public update(playerPos: THREE.Vector3, cameraYaw: number, dt: number, elapsedTime: number): void {
+  public update(
+    playerPos: THREE.Vector3,
+    cameraYaw: number,
+    dt: number,
+    elapsedTime: number,
+    nightFactor = 0
+  ): void {
     let crystalsDirty = false;
     let pillarsDirty = false;
+
+    // Boost shard & pillar visibility cleanly at night
+    (this.crystals.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.55 + nightFactor * 1.6;
+    (this.pillars.material as THREE.MeshBasicMaterial).opacity = 0.13 + nightFactor * 0.11;
 
     // Camera horizontal forward vector = (-sin(yaw), -cos(yaw))
     const fwdX = -Math.sin(cameraYaw);

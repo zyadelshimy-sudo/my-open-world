@@ -17,14 +17,14 @@ export class Engine {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly sunLight: THREE.DirectionalLight;
+  public readonly hemiLight: THREE.HemisphereLight;
+  public readonly fog: THREE.FogExp2;
+  public readonly sunDirection = new THREE.Vector3().copy(SUN_DIRECTION);
 
   private readonly skyDome: THREE.Mesh;
-  private readonly skyUniforms: {
-    uSunDir: { value: THREE.Vector3 };
-    uTime: { value: number };
-  };
+  public readonly skyUniforms: ReturnType<typeof createSkyDome>['uniforms'];
   private readonly waterMesh: THREE.Mesh;
-  private readonly waterUniforms: {
+  public readonly waterUniforms: {
     uTime: { value: number };
     uSunDir: { value: THREE.Vector3 };
     uFogColor: { value: THREE.Color };
@@ -59,8 +59,9 @@ export class Engine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = FOG_COLOR;
-    this.scene.fog = new THREE.FogExp2(FOG_COLOR.getHex(), FOG_DENSITY);
+    this.scene.background = FOG_COLOR.clone();
+    this.fog = new THREE.FogExp2(FOG_COLOR.getHex(), FOG_DENSITY);
+    this.scene.fog = this.fog;
 
     this.camera = new THREE.PerspectiveCamera(
       58,
@@ -88,8 +89,8 @@ export class Engine {
     this.sunOffset.copy(SUN_DIRECTION).multiplyScalar(82);
 
     // Soft cool blue-tinted sky ambient + warm ochre bounce keeps shadows luminous, never black
-    const hemiLight = new THREE.HemisphereLight(0x90c8f5, 0xc9a072, 1.48);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0x90c8f5, 0xc9a072, 1.48);
+    this.scene.add(this.hemiLight);
 
     // Subtle cool sky back/rim light so character & props pop cleanly against the horizon
     const rimLight = new THREE.DirectionalLight(0xb8dcff, 0.55);
@@ -127,17 +128,18 @@ export class Engine {
    * without any per-frame allocations.
    */
   public followTarget(targetPos: THREE.Vector3): void {
-    // Snap shadow center to 1-unit increments to avoid shadow-edge shimmering
     const snapX = Math.round(targetPos.x);
     const snapY = Math.round(targetPos.y);
     const snapZ = Math.round(targetPos.z);
 
+    this.sunOffset.copy(this.sunDirection).multiplyScalar(82);
     this.sunLight.target.position.set(snapX, snapY, snapZ);
     this.sunLight.position.set(
       snapX + this.sunOffset.x,
       snapY + this.sunOffset.y,
       snapZ + this.sunOffset.z
     );
+    this.waterUniforms.uSunDir.value.copy(this.sunDirection);
 
     this.skyDome.position.copy(this.camera.position);
 

@@ -456,10 +456,13 @@ export class Watchtower {
     }
   }
 
-  public update(elapsedTime: number): void {
+  public update(elapsedTime: number, nightFactor = 0): void {
     this.crystal.rotation.y = elapsedTime * 0.9;
     this.crystal.position.y = this.beaconBaseY + 2.8 + Math.sin(elapsedTime * 1.8) * 0.35;
     this.pennant.rotation.y = -0.5 + Math.sin(elapsedTime * 2.6) * 0.24;
-    this.lanternGlowMat.emissiveIntensity = 1.75 + Math.sin(elapsedTime * 4.2) * 0.22;
+    this.lanternGlowMat.emissiveIntensity =
+      1.75 + nightFactor * 1.85 + Math.sin(elapsedTime * 4.2) * 0.22;
+    const cMat = this.crystal.material as THREE.MeshStandardMaterial;
+    cMat.emissiveIntensity = 1.4 + nightFactor * 1.75;
   }
 }

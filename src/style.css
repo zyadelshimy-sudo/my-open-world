@@ -436,6 +436,44 @@ body,
   opacity: 0.72;
 }
 
+#time-toggle {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #ffe294;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
+}
+
+#time-toggle .time-icon {
+  width: 17px;
+  height: 17px;
+}
+
+#time-toggle .time-icon--moon {
+  display: none;
+  color: #cfe0ff;
+}
+
+#time-toggle.is-night .time-icon--sun {
+  display: none;
+}
+
+#time-toggle.is-night .time-icon--moon {
+  display: block;
+}
+
 #shard-counter.is-pulse {
   transform: scale(1.14);
   border-color: var(--accent-teal);

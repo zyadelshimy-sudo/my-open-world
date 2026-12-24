@@ -7,6 +7,7 @@ import { Watchtower } from './world/Watchtower';
 import { AtmosphereEffects } from './world/AtmosphereEffects';
 import { WindShards } from './world/WindShards';
 import { WaterEffects } from './world/WaterEffects';
+import { DayNightCycle } from './world/DayNightCycle';
 import { AudioManager } from './audio/AudioManager';
 import { PlayerController } from './player/PlayerController';
 import { InputManager } from './controls/InputManager';
@@ -20,6 +21,7 @@ import * as THREE from 'three';
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const shardCounterEl = document.getElementById('shard-counter')!;
 const shardCountTextEl = document.getElementById('shard-count-text')!;
+const timeToggleBtn = document.getElementById('time-toggle') as HTMLButtonElement | null;
 
 // Prevent iOS Safari pinch/gesture zoom on the game surface
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
@@ -31,6 +33,7 @@ const watchtower = new Watchtower(engine.scene, textures);
 const atmosphere = new AtmosphereEffects(engine.scene, textures.pollenMap);
 const windShards = new WindShards(engine.scene, textures.pollenMap);
 const waterEffects = new WaterEffects(engine.scene, textures.pollenMap);
+const dayNight = new DayNightCycle(engine.scene);
 const audio = new AudioManager();
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
@@ -41,6 +44,14 @@ const orbitCamera = new OrbitCamera();
 const compass = new Compass();
 const statsBadge = new StatsBadge();
 const staminaRing = new StaminaRing();
+
+// Wire top-right sun/moon time-of-day fast-forward button
+if (timeToggleBtn) {
+  timeToggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    dayNight.advancePhase();
+  });
+}
 
 // Wire Wind Shard HUD counter with subtle pickup pulse + pentatonic chime
 let pulseTimeout = 0;
@@ -103,6 +114,7 @@ void loadSculptedAssets();
 // Pre-allocated scratch objects (zero allocations in animation loop)
 const lookDelta = { x: 0, y: 0 };
 const nearestShardPos = new THREE.Vector3();
+let lastNightIconState = false;
 
 engine.start((dt, elapsed) => {
   input.update();
@@ -113,12 +125,34 @@ engine.start((dt, elapsed) => {
 
   player.update(input, orbitCamera.yaw, watchtower, chunkManager, waterEffects, audio, dt, elapsed);
   orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
-  engine.followTarget(player.position);
 
+  dayNight.update(
+    dt,
+    engine.skyUniforms,
+    engine.sunLight,
+    engine.hemiLight,
+    engine.sunDirection,
+    engine.fog,
+    engine.scene.background as THREE.Color,
+    engine.waterUniforms.uFogColor.value,
+    engine.camera.position
+  );
+  const nf = dayNight.nightFactor;
+
+  if (timeToggleBtn) {
+    const showMoon = nf > 0.45;
+    if (showMoon !== lastNightIconState) {
+      lastNightIconState = showMoon;
+      timeToggleBtn.classList.toggle('is-night', showMoon);
+    }
+  }
+
+  engine.followTarget(player.position);
   chunkManager.update(player.position, elapsed);
-  watchtower.update(elapsed);
+  watchtower.update(elapsed, nf);
+  atmosphere.setNightFactor(nf);
   atmosphere.update(player.position, dt, elapsed);
-  windShards.update(player.position, orbitCamera.yaw, dt, elapsed);
+  windShards.update(player.position, orbitCamera.yaw, dt, elapsed, nf);
   waterEffects.update(dt);
 
   // Subtle swirling wind shimmer near the Watchtower

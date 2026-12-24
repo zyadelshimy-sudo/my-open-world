@@ -2,9 +2,9 @@ import * as THREE from 'three';
 
 /**
  * Rigged stylized explorer character powered by CC0 Quaternius `adventurer.glb`
- * with GLTFLoader + THREE.AnimationMixer smooth crossfaded skeletal animations
- * (Idle, Walk, Run, Roll/Dash, Jump/Glide lean), plus a sleek procedural fallback
- * that stays hidden once the `.glb` finishes loading.
+ * with GLTFLoader + THREE.AnimationMixer smooth crossfaded skeletal animations,
+ * plus a sleek **backpack-mounted wing glider** that unfolds twin swept-back
+ * fabric/wood wings with subtle translucent cyan wind-ribbon trails off each wingtip.
  */
 export class CharacterMesh {
   public readonly root = new THREE.Group();
@@ -12,6 +12,13 @@ export class CharacterMesh {
   public readonly fallbackPivot = new THREE.Group();
   public readonly gliderGroup = new THREE.Group();
   public readonly contactShadow: THREE.Mesh;
+
+  private readonly leftWingPivot = new THREE.Group();
+  private readonly rightWingPivot = new THREE.Group();
+  private readonly leftTrailMat: THREE.MeshBasicMaterial;
+  private readonly rightTrailMat: THREE.MeshBasicMaterial;
+  private readonly leftTrail: THREE.Mesh;
+  private readonly rightTrail: THREE.Mesh;
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions: {
@@ -21,21 +28,16 @@ export class CharacterMesh {
     roll?: THREE.AnimationAction;
   } = {};
   private currentAction: THREE.AnimationAction | null = null;
-  private currentState = '';
   public isLoaded = false;
 
-  // Rigged bone refs for procedural glider grip & leg trail overlay
-  private shoulderL: THREE.Object3D | null = null;
-  private shoulderR: THREE.Object3D | null = null;
+  // Rigged bone refs for graceful soaring arms & trailing leg sway while gliding
   private upperArmL: THREE.Object3D | null = null;
   private upperArmR: THREE.Object3D | null = null;
-  private lowerArmL: THREE.Object3D | null = null;
-  private lowerArmR: THREE.Object3D | null = null;
   private upperLegL: THREE.Object3D | null = null;
   private upperLegR: THREE.Object3D | null = null;
   private gliderBlend = 0;
 
-  // Pre-allocated scratch math objects for zero-allocation bone alignment
+  // Pre-allocated scratch math objects (zero per-frame allocations)
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpTargetDir = new THREE.Vector3();
   private readonly tmpParentQuat = new THREE.Quaternion();
@@ -54,71 +56,103 @@ export class CharacterMesh {
     this.buildFallback();
     this.modelContainer.add(this.fallbackPivot);
 
-    // Deployable Stylized Paraglider (crossbar positioned right at raised hand height)
-    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x69452e, roughness: 0.88, flatShading: true });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8f5f38, roughness: 0.84, flatShading: true });
-    const scarfMat = new THREE.MeshStandardMaterial({ color: 0xd95a38, roughness: 0.8, side: THREE.DoubleSide, flatShading: true });
-    const gliderClothMat = new THREE.MeshStandardMaterial({
+    // Sleek Backpack-Mounted Wing Glider anchored directly to the explorer's backpack
+    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x5c3c28, roughness: 0.86, flatShading: true });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8f5f38, roughness: 0.82, flatShading: true });
+    const wingFabricMat = new THREE.MeshStandardMaterial({
       color: 0xf7ecd4,
       roughness: 0.7,
       side: THREE.DoubleSide,
       flatShading: true,
     });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xd95a38,
+      roughness: 0.78,
+      side: THREE.DoubleSide,
+      flatShading: true,
+    });
 
-    this.gliderGroup.position.set(0, 2.26, 0.14);
+    this.gliderGroup.position.set(0, 1.32, -0.2);
 
-    // Main wing spar
-    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.5, 6), woodMat);
-    crossbar.rotation.z = Math.PI / 2;
-    this.gliderGroup.add(crossbar);
+    // Compact brass/leather wing-pack hinge housing on the back
+    const packMount = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.14), leatherMat);
+    this.gliderGroup.add(packMount);
 
-    // Angled support struts dropping down to the hand grip bar
-    const strutGeom = new THREE.CylinderGeometry(0.022, 0.022, 0.42, 5);
-    const leftStrut = new THREE.Mesh(strutGeom, woodMat);
-    leftStrut.position.set(-0.34, -0.18, 0.0);
-    leftStrut.rotation.z = 0.22;
-    const rightStrut = new THREE.Mesh(strutGeom, woodMat);
-    rightStrut.position.set(0.34, -0.18, 0.0);
-    rightStrut.rotation.z = -0.22;
-    this.gliderGroup.add(leftStrut, rightStrut);
-
-    // Wooden/leather crossbar handle aligned right to the raised hands (world y ~ 1.92)
-    const handleBar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.9, 6), woodMat);
-    handleBar.rotation.z = Math.PI / 2;
-    handleBar.position.set(0, -0.34, 0.0);
-    this.gliderGroup.add(handleBar);
-
-    const gripGeom = new THREE.CylinderGeometry(0.042, 0.042, 0.18, 6);
-    const leftGrip = new THREE.Mesh(gripGeom, leatherMat);
-    leftGrip.rotation.z = Math.PI / 2;
-    leftGrip.position.set(-0.28, -0.34, 0.0);
-    const rightGrip = new THREE.Mesh(gripGeom, leatherMat);
-    rightGrip.rotation.z = Math.PI / 2;
-    rightGrip.position.set(0.28, -0.34, 0.0);
-    this.gliderGroup.add(leftGrip, rightGrip);
-
+    // Swept-back wing panel shape (right wing; mirrored for left wing)
     const wingShape = new THREE.Shape();
-    wingShape.moveTo(-1.45, -0.25);
-    wingShape.lineTo(0, 0.65);
-    wingShape.lineTo(1.45, -0.25);
-    wingShape.lineTo(1.0, -0.72);
-    wingShape.lineTo(0, -0.34);
-    wingShape.lineTo(-1.0, -0.72);
+    wingShape.moveTo(0, 0.14);
+    wingShape.lineTo(1.52, -0.28);
+    wingShape.lineTo(1.24, -0.78);
+    wingShape.lineTo(0.68, -0.58);
+    wingShape.lineTo(0.28, -0.68);
+    wingShape.lineTo(0, -0.24);
     wingShape.closePath();
 
     const wingGeom = new THREE.ShapeGeometry(wingShape);
     wingGeom.rotateX(Math.PI / 2);
-    const wingMesh = new THREE.Mesh(wingGeom, gliderClothMat);
-    wingMesh.position.y = 0.08;
-    wingMesh.castShadow = true;
-    this.gliderGroup.add(wingMesh);
 
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.03, 0.9), scarfMat);
-    stripe.position.set(0, 0.1, 0.07);
-    this.gliderGroup.add(stripe);
+    const sparGeom = new THREE.CylinderGeometry(0.024, 0.016, 1.56, 5);
+    sparGeom.rotateZ(Math.PI / 2);
 
-    this.gliderGroup.visible = false;
-    this.gliderGroup.scale.set(0.01, 0.01, 0.01);
+    const stripeGeom = new THREE.BoxGeometry(0.95, 0.02, 0.12);
+
+    // Right Wing Pivot
+    this.rightWingPivot.position.set(0.12, 0.06, -0.04);
+    const rWing = new THREE.Mesh(wingGeom, wingFabricMat);
+    rWing.castShadow = true;
+    const rSpar = new THREE.Mesh(sparGeom, woodMat);
+    rSpar.position.set(0.75, 0.02, 0.06);
+    rSpar.rotation.y = -0.27;
+    const rStripe = new THREE.Mesh(stripeGeom, trimMat);
+    rStripe.position.set(0.66, 0.025, 0.22);
+    rStripe.rotation.y = -0.27;
+    this.rightWingPivot.add(rWing, rSpar, rStripe);
+
+    // Left Wing Pivot (mirrored horizontally)
+    this.leftWingPivot.position.set(-0.12, 0.06, -0.04);
+    const lWing = new THREE.Mesh(wingGeom, wingFabricMat);
+    lWing.scale.x = -1;
+    lWing.castShadow = true;
+    const lSpar = new THREE.Mesh(sparGeom, woodMat);
+    lSpar.position.set(-0.75, 0.02, 0.06);
+    lSpar.rotation.y = 0.27;
+    const lStripe = new THREE.Mesh(stripeGeom, trimMat);
+    lStripe.position.set(-0.66, 0.025, 0.22);
+    lStripe.rotation.y = 0.27;
+    this.leftWingPivot.add(lWing, lSpar, lStripe);
+
+    // Translucent cyan wind-ribbon trails streaming off each wingtip
+    const trailGeom = new THREE.PlaneGeometry(0.16, 2.2);
+    trailGeom.rotateX(Math.PI / 2);
+    trailGeom.translate(0, 0, -1.1);
+
+    this.leftTrailMat = new THREE.MeshBasicMaterial({
+      color: 0x6ef7ec,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.rightTrailMat = this.leftTrailMat.clone();
+
+    this.leftTrail = new THREE.Mesh(trailGeom, this.leftTrailMat);
+    this.leftTrail.position.set(-1.46, 0.0, 0.26);
+    this.leftTrail.renderOrder = 3;
+    this.leftWingPivot.add(this.leftTrail);
+
+    this.rightTrail = new THREE.Mesh(trailGeom, this.rightTrailMat);
+    this.rightTrail.position.set(1.46, 0.0, 0.26);
+    this.rightTrail.renderOrder = 3;
+    this.rightWingPivot.add(this.rightTrail);
+
+    // Start folded neatly against the backpack
+    this.leftWingPivot.scale.set(0.08, 0.4, 0.45);
+    this.rightWingPivot.scale.set(0.08, 0.4, 0.45);
+    this.leftWingPivot.rotation.z = -1.25;
+    this.rightWingPivot.rotation.z = 1.25;
+    this.gliderGroup.add(this.leftWingPivot, this.rightWingPivot);
+    this.gliderGroup.visible = true; // Pack mount always sits cleanly on back
     this.root.add(this.gliderGroup);
 
     // Soft dark contact shadow blob placed directly on the terrain beneath the explorer
@@ -169,15 +203,10 @@ export class CharacterMesh {
     this.fallbackPivot.add(torso, head, this.fbLeftArm, this.fbRightArm, this.fbLeftLeg, this.fbRightLeg);
   }
 
-  /**
-   * Attaches the loaded Quaternius `adventurer.glb` rig, normalizes feet to y = 0,
-   * sets shadow flags, and configures crossfading skeletal animations.
-   */
   public applyLoadedModel(
     scene: THREE.Object3D,
     animations: THREE.AnimationClip[]
   ): void {
-    // Normalize height to ~1.88 units and ground feet accurately at y = 0
     scene.updateMatrixWorld(true);
     const bbox = new THREE.Box3().setFromObject(scene);
     const size = new THREE.Vector3();
@@ -197,12 +226,8 @@ export class CharacterMesh {
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
       }
-      if (obj.name === 'Shoulder.L') this.shoulderL = obj;
-      else if (obj.name === 'Shoulder.R') this.shoulderR = obj;
-      else if (obj.name === 'UpperArm.L') this.upperArmL = obj;
+      if (obj.name === 'UpperArm.L') this.upperArmL = obj;
       else if (obj.name === 'UpperArm.R') this.upperArmR = obj;
-      else if (obj.name === 'LowerArm.L') this.lowerArmL = obj;
-      else if (obj.name === 'LowerArm.R') this.lowerArmR = obj;
       else if (obj.name === 'UpperLeg.L') this.upperLegL = obj;
       else if (obj.name === 'UpperLeg.R') this.upperLegR = obj;
     });
@@ -210,7 +235,6 @@ export class CharacterMesh {
     this.fallbackPivot.visible = false;
     this.modelContainer.add(scene);
 
-    // Setup skeletal AnimationMixer
     this.mixer = new THREE.AnimationMixer(scene);
     const findClip = (...candidates: string[]): THREE.AnimationClip | undefined => {
       for (const name of candidates) {
@@ -239,17 +263,12 @@ export class CharacterMesh {
 
     if (this.actions.idle) {
       this.currentAction = this.actions.idle;
-      this.currentState = 'idle';
       this.currentAction.play();
     }
 
     this.isLoaded = true;
   }
 
-  /**
-   * Smoothly aims a bone's local +Y axis along a direction defined in `root`'s local frame
-   * (zero allocations). Ensures accurate overhead grip regardless of Blender rest-pose offsets.
-   */
   private aimBoneInRootSpace(
     bone: THREE.Object3D,
     rx: number,
@@ -264,19 +283,14 @@ export class CharacterMesh {
     parent.getWorldQuaternion(this.tmpParentQuat);
     bone.getWorldQuaternion(this.tmpWorldQuat);
 
-    // Current bone +Y axis in world space
     this.tmpDir.copy(this.tmpBoneAxis).applyQuaternion(this.tmpWorldQuat).normalize();
-
-    // Target direction transformed from character root local space into world space
     this.tmpTargetDir.set(rx, ry, rz).normalize();
     this.root.getWorldQuaternion(this.tmpDeltaQuat);
     this.tmpTargetDir.applyQuaternion(this.tmpDeltaQuat).normalize();
 
-    // Shortest-arc delta quaternion from current direction to target direction
     this.tmpDeltaQuat.setFromUnitVectors(this.tmpDir, this.tmpTargetDir);
     this.tmpWorldQuat.premultiply(this.tmpDeltaQuat);
 
-    // Convert desired world rotation back into bone local space and slerp by blend weight
     this.tmpParentQuat.invert();
     this.tmpWorldQuat.premultiply(this.tmpParentQuat);
     bone.quaternion.slerp(this.tmpWorldQuat, weight);
@@ -290,13 +304,8 @@ export class CharacterMesh {
       this.currentAction.fadeOut(fadeDuration);
     }
     this.currentAction = next;
-    this.currentState = state;
   }
 
-  /**
-   * Advances skeletal AnimationMixer with smooth state crossfades and overlays
-   * exact world-space overhead glider grip + turn banking + trailing leg sway when gliding.
-   */
   public updateAnimation(
     horizSpeed: number,
     isGrounded: boolean,
@@ -308,15 +317,31 @@ export class CharacterMesh {
     elapsedTime: number
   ): void {
     const targetGlide = isGliding ? 1 : 0;
-    this.gliderBlend = THREE.MathUtils.lerp(this.gliderBlend, targetGlide, 1 - Math.exp(-12 * dt));
+    this.gliderBlend = THREE.MathUtils.lerp(this.gliderBlend, targetGlide, 1 - Math.exp(-11 * dt));
 
-    // Gentle banking roll into left/right turns while gliding
-    const bankAngle = isGliding ? turnBank : 0;
+    // Unfold/fold twin swept-back wing panels cleanly from the backpack
+    const b = this.gliderBlend;
+    const flutter = isGliding ? Math.sin(elapsedTime * 5.2) * 0.04 : 0;
+    this.leftWingPivot.scale.set(0.08 + b * 0.92, 0.4 + b * 0.6, 0.45 + b * 0.55);
+    this.rightWingPivot.scale.set(0.08 + b * 0.92, 0.4 + b * 0.6, 0.45 + b * 0.55);
+    this.leftWingPivot.rotation.z = THREE.MathUtils.lerp(-1.25, 0.08 + flutter, b);
+    this.rightWingPivot.rotation.z = THREE.MathUtils.lerp(1.25, -0.08 - flutter, b);
+    this.leftWingPivot.visible = b > 0.03;
+    this.rightWingPivot.visible = b > 0.03;
+
+    // Subtle translucent cyan wingtip wind ribbons
+    const trailAlpha = b > 0.15 ? (b - 0.15) * 0.48 * (0.85 + 0.15 * Math.sin(elapsedTime * 9.0)) : 0;
+    this.leftTrailMat.opacity = trailAlpha;
+    this.rightTrailMat.opacity = trailAlpha;
+    this.leftTrail.visible = trailAlpha > 0.01;
+    this.rightTrail.visible = trailAlpha > 0.01;
+
+    // Gentle banking roll into left/right turns while soaring
+    const bankAngle = isGliding ? turnBank * 1.15 : 0;
     this.root.rotation.z = THREE.MathUtils.lerp(this.root.rotation.z, bankAngle, 1 - Math.exp(-10 * dt));
-    this.gliderGroup.rotation.z = this.root.rotation.z * 0.45;
     this.gliderGroup.rotation.x = THREE.MathUtils.lerp(
       this.gliderGroup.rotation.x,
-      isGliding ? -0.08 + Math.sin(elapsedTime * 3.0) * 0.03 : 0,
+      isGliding ? 0.2 + Math.sin(elapsedTime * 2.8) * 0.03 : 0,
       1 - Math.exp(-8 * dt)
     );
 
@@ -326,7 +351,7 @@ export class CharacterMesh {
         this.actions.roll.setEffectiveTimeScale(1.45);
       } else if (isGliding) {
         this.transitionTo('idle', 0.2);
-        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.22, 1 - Math.exp(-8 * dt));
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.34, 1 - Math.exp(-8 * dt));
       } else if (!isGrounded) {
         this.transitionTo('run', 0.18);
         if (this.actions.run) this.actions.run.setEffectiveTimeScale(0.45);
@@ -348,46 +373,33 @@ export class CharacterMesh {
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0, 1 - Math.exp(-10 * dt));
       }
 
-      if (this.currentState === 'idle' || this.currentState === 'walk') {
-        void this.currentState;
-      }
       this.mixer.update(dt);
 
-      // Post-mixer override using exact world-space bone alignment so hands truly reach the glider handle
+      // Graceful soaring pose for backpack wings: arms swept slightly outward & back, legs trailing
       if (this.gliderBlend > 0.02) {
         const w = this.gliderBlend;
-        void this.shoulderL;
-        void this.shoulderR;
         if (this.upperArmL) {
-          this.aimBoneInRootSpace(this.upperArmL, -0.22, 0.94, 0.25, w);
-        }
-        if (this.lowerArmL) {
-          this.aimBoneInRootSpace(this.lowerArmL, -0.04, 0.98, 0.14, w);
+          this.aimBoneInRootSpace(this.upperArmL, -0.78, -0.32, -0.52, w * 0.85);
         }
         if (this.upperArmR) {
-          this.aimBoneInRootSpace(this.upperArmR, 0.22, 0.94, 0.25, w);
+          this.aimBoneInRootSpace(this.upperArmR, 0.78, -0.32, -0.52, w * 0.85);
         }
-        if (this.lowerArmR) {
-          this.aimBoneInRootSpace(this.lowerArmR, 0.04, 0.98, 0.14, w);
-        }
-        // Subtle wind-swept leg trail sway while gliding
         const sway = Math.sin(elapsedTime * 3.8) * 0.09;
         if (this.upperLegL) {
-          this.aimBoneInRootSpace(this.upperLegL, -0.06, -0.92, -0.36 + sway, w * 0.75);
+          this.aimBoneInRootSpace(this.upperLegL, -0.06, -0.88, -0.45 + sway, w * 0.78);
         }
         if (this.upperLegR) {
-          this.aimBoneInRootSpace(this.upperLegR, 0.06, -0.92, -0.28 - sway, w * 0.75);
+          this.aimBoneInRootSpace(this.upperLegR, 0.06, -0.88, -0.38 - sway, w * 0.78);
         }
       }
       return;
     }
 
-    // Minimal procedural fallback while `.glb` is loading
     if (isGliding) {
-      this.fbLeftArm.rotation.x = -2.6;
-      this.fbRightArm.rotation.x = -2.6;
-      this.fbLeftLeg.rotation.x = 0.25 + Math.sin(elapsedTime * 3.8) * 0.08;
-      this.fbRightLeg.rotation.x = 0.18 - Math.sin(elapsedTime * 3.8) * 0.08;
+      this.fbLeftArm.rotation.z = -0.85;
+      this.fbRightArm.rotation.z = 0.85;
+      this.fbLeftLeg.rotation.x = 0.3 + Math.sin(elapsedTime * 3.8) * 0.08;
+      this.fbRightLeg.rotation.x = 0.22 - Math.sin(elapsedTime * 3.8) * 0.08;
       return;
     }
     const swing = horizSpeed > 0.2 ? Math.sin(animPhase) * 0.65 : 0;

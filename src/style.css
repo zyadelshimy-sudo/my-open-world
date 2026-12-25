@@ -1,6 +1,6 @@
 :root {
-  --hud-bg: rgba(24, 30, 36, 0.44);
-  --hud-border: rgba(255, 248, 232, 0.24);
+  --hud-bg: rgba(15, 22, 32, 0.62);
+  --hud-border: rgba(255, 255, 255, 0.16);
   --hud-text: #faf4e6;
   --hud-muted: rgba(250, 244, 230, 0.72);
   --accent-gold: #f2c464;
@@ -61,8 +61,6 @@ body,
   border-radius: 999px;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   overflow: hidden;
   box-shadow: 0 4px 16px rgba(15, 23, 30, 0.18);
 }
@@ -150,8 +148,6 @@ body,
   border-radius: 999px;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   color: var(--hud-text);
   font-size: 11px;
   font-weight: 600;
@@ -237,10 +233,8 @@ body,
   margin-left: -56px;
   margin-top: -56px;
   border-radius: 50%;
-  background: rgba(24, 30, 36, 0.16);
-  border: 1.5px solid rgba(255, 248, 232, 0.36);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -251,7 +245,7 @@ body,
 
 .joystick-base.is-active {
   opacity: 1;
-  background: rgba(24, 30, 36, 0.3);
+  background: rgba(15, 22, 32, 0.72);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -305,8 +299,6 @@ body,
   border-radius: 50%;
   border: 1.5px solid rgba(255, 248, 232, 0.42);
   background: var(--hud-bg);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   color: var(--hud-text);
   display: flex;
   flex-direction: column;
@@ -391,8 +383,6 @@ body,
   border-radius: 999px;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   color: var(--hud-text);
   font-size: 12px;
   font-weight: 700;
@@ -414,8 +404,6 @@ body,
   border-radius: 50%;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   color: var(--hud-text);
   display: inline-flex;
   align-items: center;
@@ -452,8 +440,6 @@ body,
   border-radius: 50%;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   color: #ffe294;
   display: inline-flex;
   align-items: center;
@@ -595,8 +581,6 @@ body,
   border-radius: 999px;
   background: var(--hud-bg);
   border: 1px solid rgba(242, 196, 100, 0.45);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   font-size: 11px;
   font-weight: 600;
   color: #fff3d1;
@@ -628,8 +612,6 @@ body,
   border-radius: 50%;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   color: #b8f2ea;
   display: inline-flex;
   align-items: center;
@@ -904,8 +886,6 @@ body,
   border-radius: 50%;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   color: var(--hud-text);
   display: inline-flex;
   align-items: center;
@@ -954,10 +934,8 @@ body,
   z-index: 42;
   padding: 10px 18px;
   border-radius: 16px;
-  background: rgba(18, 26, 34, 0.82);
+  background: rgba(15, 22, 32, 0.84);
   border: 1px solid rgba(242, 196, 100, 0.55);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   text-align: center;
   pointer-events: none;
   opacity: 0;

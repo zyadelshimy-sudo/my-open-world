@@ -7,12 +7,33 @@ export const FOG_DENSITY = 0.0052;
 export const FOG_DENSITY_PERFORMANCE = 0.0085;
 export const SUN_DIRECTION = new THREE.Vector3(0.64, 0.42, -0.64).normalize();
 
+const SETTINGS_STORAGE_KEY = 'windcrest_settings_v1';
+
 export type GraphicsQuality = 'performance' | 'balanced' | 'high';
+
+export function loadSavedGraphicsQuality(): GraphicsQuality {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { quality?: unknown };
+      if (
+        parsed.quality === 'performance' ||
+        parsed.quality === 'balanced' ||
+        parsed.quality === 'high'
+      ) {
+        return parsed.quality;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'balanced';
+}
 
 function getMaxPixelRatio(quality: GraphicsQuality): number {
   const isTouch =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
-  if (quality === 'performance') return 1.0;
+  if (quality === 'performance') return 0.95;
   if (quality === 'high') return 1.5; // Hard cap from RULES.md
   return isTouch ? 1.25 : 1.5;
 }
@@ -29,6 +50,10 @@ export class Engine {
   private readonly skyDome: THREE.Mesh;
   public readonly skyUniforms: ReturnType<typeof createSkyDome>['uniforms'];
   private readonly waterMesh: THREE.Mesh;
+  private readonly waterStandardMaterial: THREE.ShaderMaterial;
+  private readonly waterLightweightMaterial: THREE.MeshLambertMaterial;
+  private readonly waterStandardGeometry: THREE.BufferGeometry;
+  private readonly waterLightweightGeometry: THREE.BufferGeometry;
   public readonly waterUniforms: {
     uTime: { value: number };
     uSunDir: { value: THREE.Vector3 };
@@ -46,28 +71,33 @@ export class Engine {
   private fpsSampleTime = 0;
   private lowFpsTimer = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, initialQuality: GraphicsQuality = loadSavedGraphicsQuality()) {
+    this.qualityPreset = initialQuality;
+    const isPerformanceInit = initialQuality === 'performance';
+
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
+      antialias: !isPerformanceInit,
+      powerPreference: isPerformanceInit ? 'default' : 'high-performance',
       alpha: false,
     });
 
-    // Cap pixel ratio to 1.25 on touch devices (1.5 desktop) for locked 60 FPS on mobile
+    // Cap pixel ratio (0.95 Performance, 1.25 touch Balanced, 1.5 desktop/High)
     this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, getMaxPixelRatio(this.qualityPreset));
     this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !isPerformanceInit;
     // Balanced default: BasicShadowMap avoids expensive 9-tap PCF filtering on mobile GPUs
-    this.renderer.shadowMap.type = THREE.BasicShadowMap;
+    this.renderer.shadowMap.type =
+      initialQuality === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = FOG_COLOR.clone();
-    this.fog = new THREE.FogExp2(FOG_COLOR.getHex(), FOG_DENSITY);
+    const initialFogDensity = isPerformanceInit ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
+    this.fog = new THREE.FogExp2(FOG_COLOR.getHex(), initialFogDensity);
     this.scene.fog = this.fog;
 
     this.camera = new THREE.PerspectiveCamera(
@@ -79,15 +109,16 @@ export class Engine {
 
     // Warm golden-hour directional sunlight with tight player-following shadow frustum
     this.sunLight = new THREE.DirectionalLight(0xffdfb0, 2.35);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(512, 512);
-    const shadowExtent = 22;
+    this.sunLight.castShadow = !isPerformanceInit;
+    const initShadowMapSize = initialQuality === 'high' ? 1024 : 512;
+    this.sunLight.shadow.mapSize.set(initShadowMapSize, initShadowMapSize);
+    const shadowExtent = initialQuality === 'high' ? 52 : 22;
     this.sunLight.shadow.camera.left = -shadowExtent;
     this.sunLight.shadow.camera.right = shadowExtent;
     this.sunLight.shadow.camera.top = shadowExtent;
     this.sunLight.shadow.camera.bottom = -shadowExtent;
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 140;
+    this.sunLight.shadow.camera.far = initialQuality === 'high' ? 170 : 140;
     this.sunLight.shadow.bias = -0.0008;
     this.sunLight.shadow.normalBias = 0.04;
     this.scene.add(this.sunLight);
@@ -112,10 +143,20 @@ export class Engine {
     this.skyUniforms = sky.uniforms;
     this.scene.add(this.skyDome);
 
-    // Stylized translucent water plane
-    const water = createWaterPlane(SUN_DIRECTION, FOG_COLOR, FOG_DENSITY);
+    // Stylized translucent water plane (lightweight Lambert sheet in Performance mode)
+    const water = createWaterPlane(SUN_DIRECTION, FOG_COLOR, initialFogDensity);
     this.waterMesh = water.mesh;
     this.waterUniforms = water.uniforms;
+    this.waterStandardMaterial = water.standardMaterial;
+    this.waterLightweightMaterial = water.lightweightMaterial;
+    this.waterStandardGeometry = water.standardGeometry;
+    this.waterLightweightGeometry = water.lightweightGeometry;
+    if (isPerformanceInit) {
+      this.waterMesh.material = this.waterLightweightMaterial;
+      this.waterMesh.geometry = this.waterLightweightGeometry;
+    }
+    this.waterMesh.receiveShadow = false;
+    this.waterMesh.castShadow = false;
     this.waterMesh.position.y = 0;
     this.scene.add(this.waterMesh);
 
@@ -133,7 +174,8 @@ export class Engine {
     const prevShadowType = this.renderer.shadowMap.type;
     const prevMapSize = this.sunLight.shadow.mapSize.x;
 
-    const shadowsOn = quality !== 'performance';
+    const isPerformance = quality === 'performance';
+    const shadowsOn = !isPerformance;
     const nextShadowType =
       quality === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
     const nextMapSize = quality === 'high' ? 1024 : 512;
@@ -159,6 +201,15 @@ export class Engine {
       }
     }
 
+    // Swap water plane between lightweight Lambert sheet and painterly ripple shader
+    this.waterMesh.material = isPerformance
+      ? this.waterLightweightMaterial
+      : this.waterStandardMaterial;
+    this.waterMesh.geometry = isPerformance
+      ? this.waterLightweightGeometry
+      : this.waterStandardGeometry;
+    this.waterMesh.receiveShadow = false;
+
     // Recompile scene materials only if shadow pipeline mode actually changed
     if (prevShadowsOn !== shadowsOn || (shadowsOn && prevShadowType !== nextShadowType)) {
       this.scene.traverse((obj) => {
@@ -174,7 +225,7 @@ export class Engine {
       });
     }
 
-    const fogDensity = quality === 'performance' ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
+    const fogDensity = isPerformance ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
     this.fog.density = fogDensity;
     this.waterUniforms.uFogDensity.value = fogDensity;
 
@@ -265,6 +316,10 @@ export class Engine {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.handleResize);
+    this.waterStandardMaterial.dispose();
+    this.waterLightweightMaterial.dispose();
+    this.waterStandardGeometry.dispose();
+    this.waterLightweightGeometry.dispose();
     this.renderer.dispose();
   }
 }

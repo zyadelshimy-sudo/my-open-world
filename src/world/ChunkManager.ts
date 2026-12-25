@@ -68,9 +68,32 @@ interface PendingCoord {
  * - Supports hot-swapping procedural fallback pools for real sculpted CC0 `.glb` submeshes
  *   rendered via `THREE.InstancedMesh` so draw calls stay well under 100.
  */
+function createLambertEquivalent(mat: THREE.Material): THREE.Material {
+  if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
+  return new THREE.MeshLambertMaterial({
+    color: mat.color.clone(),
+    map: mat.map,
+    vertexColors: mat.vertexColors,
+    flatShading: mat.flatShading,
+    side: mat.side,
+    transparent: mat.transparent,
+    opacity: mat.opacity,
+    alphaTest: mat.alphaTest,
+    depthWrite: mat.depthWrite,
+    emissive: mat.emissive.clone(),
+    emissiveIntensity: mat.emissiveIntensity,
+  });
+}
+
 export class ChunkManager {
   private readonly scene: THREE.Scene;
-  private readonly terrainMaterial: THREE.MeshStandardMaterial;
+  private readonly terrainMaterialStandard: THREE.MeshStandardMaterial;
+  private readonly terrainMaterialLambert: THREE.MeshLambertMaterial;
+  private useLightweightMaterials = false;
+  private readonly poolMaterialPairs = new Map<
+    THREE.InstancedMesh,
+    { standard: THREE.Material; lambert: THREE.Material }
+  >();
 
   private readonly activeChunks = new Map<string, ActiveChunk>();
   private readonly freeSlots: number[] = [];
@@ -144,13 +167,17 @@ export class ChunkManager {
   constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
     this.scene = scene;
 
-    this.terrainMaterial = new THREE.MeshStandardMaterial({
+    this.terrainMaterialStandard = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.terrainDetailMap,
       bumpMap: textures.terrainBump,
       bumpScale: 0.08,
       roughness: 0.92,
       metalness: 0.0,
+    });
+    this.terrainMaterialLambert = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      map: textures.terrainDetailMap,
     });
 
     for (let i = MAX_ACTIVE_CHUNKS - 1; i >= 0; i--) {
@@ -194,7 +221,7 @@ export class ChunkManager {
       this.createInstancedPool(createBoulderGeometry(), rockMat, this.boulderCountTotal, false, true),
     ];
     this.bushPools = [
-      this.createInstancedPool(createBushGeometry(), canopyMat, this.bushCountTotal, false, true),
+      this.createInstancedPool(createBushGeometry(), canopyMat.clone(), this.bushCountTotal, false, true),
     ];
     this.ruins = this.createInstancedPool(
       createRuinGeometry(),
@@ -217,6 +244,20 @@ export class ChunkManager {
       false,
       false
     );
+
+    for (const pool of [
+      ...this.treePools,
+      ...this.boulderPools,
+      ...this.bushPools,
+      this.ruins,
+      this.wildflowers,
+    ]) {
+      const stdMat = pool.material as THREE.Material;
+      this.poolMaterialPairs.set(pool, {
+        standard: stdMat,
+        lambert: createLambertEquivalent(stdMat),
+      });
+    }
 
     this.scene.add(
       ...this.treePools,
@@ -247,7 +288,9 @@ export class ChunkManager {
     const count = matrices.length;
 
     const newPools: THREE.InstancedMesh[] = parts.map((part) => {
-      const inst = new THREE.InstancedMesh(part.geometry, part.material, count);
+      const lambertMat = createLambertEquivalent(part.material);
+      const activeMat = this.useLightweightMaterials ? lambertMat : part.material;
+      const inst = new THREE.InstancedMesh(part.geometry, activeMat, count);
       inst.castShadow = castShadow;
       inst.receiveShadow = receiveShadow;
       inst.frustumCulled = false;
@@ -256,6 +299,10 @@ export class ChunkManager {
       }
       inst.instanceMatrix.needsUpdate = true;
       freezeStaticObject(inst);
+      this.poolMaterialPairs.set(inst, {
+        standard: part.material,
+        lambert: lambertMat,
+      });
       this.scene.add(inst);
       return inst;
     });
@@ -263,6 +310,12 @@ export class ChunkManager {
     for (const old of oldPools) {
       this.scene.remove(old);
       old.geometry.dispose();
+      const pair = this.poolMaterialPairs.get(old);
+      if (pair) {
+        pair.standard.dispose();
+        if (pair.lambert !== pair.standard) pair.lambert.dispose();
+        this.poolMaterialPairs.delete(old);
+      }
     }
 
     if (kind === 'tree') this.treePools = newPools;
@@ -434,7 +487,10 @@ export class ChunkManager {
     geom.computeVertexNormals();
     geom.computeBoundingSphere();
 
-    const mesh = new THREE.Mesh(geom, this.terrainMaterial);
+    const activeTerrainMat = this.useLightweightMaterials
+      ? this.terrainMaterialLambert
+      : this.terrainMaterialStandard;
+    const mesh = new THREE.Mesh(geom, activeTerrainMat);
     mesh.position.set(centerX, 0, centerZ);
     mesh.receiveShadow = true;
     mesh.castShadow = false;
@@ -732,12 +788,26 @@ export class ChunkManager {
   }
 
   public setGraphicsQuality(quality: 'performance' | 'balanced' | 'high'): void {
+    const isPerformance = quality === 'performance';
     // Keep terrain & solid props intact; trim decorative wildflowers & drop to 3x3 chunks on Performance
-    this.wildflowers.visible = quality !== 'performance';
+    this.wildflowers.visible = !isPerformance;
     this.grassUniforms.uFogDensity.value =
-      quality === 'performance' ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
+      isPerformance ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
 
-    const nextRadius = quality === 'performance' ? 1 : CHUNK_GRID_RADIUS;
+    if (isPerformance !== this.useLightweightMaterials) {
+      this.useLightweightMaterials = isPerformance;
+      const nextTerrainMat = isPerformance
+        ? this.terrainMaterialLambert
+        : this.terrainMaterialStandard;
+      for (const chunk of this.activeChunks.values()) {
+        chunk.mesh.material = nextTerrainMat;
+      }
+      for (const [pool, pair] of this.poolMaterialPairs) {
+        pool.material = isPerformance ? pair.lambert : pair.standard;
+      }
+    }
+
+    const nextRadius = isPerformance ? 1 : CHUNK_GRID_RADIUS;
     if (nextRadius !== this.activeGridRadius) {
       this.activeGridRadius = nextRadius;
       if (!Number.isNaN(this.lastCenterCx) && !Number.isNaN(this.lastCenterCz)) {
@@ -762,7 +832,8 @@ export class ChunkManager {
     this.activeChunks.clear();
     for (const geom of this.geometryPool) geom.dispose();
     this.geometryPool.length = 0;
-    this.terrainMaterial.dispose();
+    this.terrainMaterialStandard.dispose();
+    this.terrainMaterialLambert.dispose();
 
     const allPools = [
       ...this.treePools,
@@ -775,8 +846,16 @@ export class ChunkManager {
     for (const pool of allPools) {
       this.scene.remove(pool);
       pool.geometry.dispose();
-      if (Array.isArray(pool.material)) pool.material.forEach((m) => m.dispose());
-      else pool.material.dispose();
+      const pair = this.poolMaterialPairs.get(pool);
+      if (pair) {
+        pair.standard.dispose();
+        if (pair.lambert !== pair.standard) pair.lambert.dispose();
+        this.poolMaterialPairs.delete(pool);
+      } else if (Array.isArray(pool.material)) {
+        pool.material.forEach((m) => m.dispose());
+      } else {
+        pool.material.dispose();
+      }
     }
   }
 }

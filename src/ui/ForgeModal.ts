@@ -1,5 +1,6 @@
 import {
   MAX_UPGRADE_TIER,
+  SPIRIT_OWL_COST,
   UPGRADE_DEFINITIONS,
   UpgradeManager,
   type UpgradeStatId,
@@ -11,6 +12,7 @@ export interface ForgeModalCallbacks {
   getEssence: () => number;
   spendEssence: (cost: number) => boolean;
   onUpgraded: (statId: UpgradeStatId, newTier: number) => void;
+  onSpiritOwlUnlocked?: () => void;
 }
 
 /**
@@ -85,8 +87,12 @@ export class ForgeModal {
     this.listEl.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-upgrade]');
       if (!btn || btn.disabled) return;
-      const statId = btn.dataset.upgrade as UpgradeStatId;
-      this.handlePurchase(statId);
+      const key = btn.dataset.upgrade;
+      if (key === 'spiritOwl') {
+        this.handleSpiritOwlPurchase();
+      } else if (key) {
+        this.handlePurchase(key as UpgradeStatId);
+      }
     });
   }
 
@@ -124,11 +130,64 @@ export class ForgeModal {
     this.render();
   }
 
+  private handleSpiritOwlPurchase(): void {
+    const ok = this.upgrades.purchaseSpiritOwl((cost) => this.callbacks.spendEssence(cost));
+    if (!ok) return;
+    this.audio.ensureUnlocked();
+    this.audio.playForgeUpgrade();
+    this.audio.playOwlChime();
+    nativeBridge.hapticSuccess();
+    this.callbacks.onSpiritOwlUnlocked?.();
+    this.render();
+  }
+
   public render(): void {
     const essence = this.callbacks.getEssence();
     this.essenceEl.textContent = String(essence);
 
     const frag = document.createDocumentFragment();
+
+    // Special Unlock Card: Spirit Owl Companion (80 Aether Essence)
+    const owlUnlocked = this.upgrades.isSpiritOwlUnlocked();
+    const canAffordOwl = !owlUnlocked && essence >= SPIRIT_OWL_COST;
+    const owlCard = document.createElement('div');
+    owlCard.className = `forge-card${owlUnlocked ? ' is-max' : ''}`;
+
+    const owlHead = document.createElement('div');
+    owlHead.className = 'forge-card-head';
+    const owlTitle = document.createElement('div');
+    owlTitle.className = 'forge-card-title';
+    owlTitle.textContent = '🦉 Spirit Owl Companion';
+    const owlPips = document.createElement('div');
+    owlPips.className = 'forge-pips';
+    const owlPip = document.createElement('span');
+    owlPip.className = `forge-pip${owlUnlocked ? ' is-filled' : ''}`;
+    owlPips.appendChild(owlPip);
+    owlHead.append(owlTitle, owlPips);
+
+    const owlCurrent = document.createElement('div');
+    owlCurrent.className = 'forge-card-current';
+    owlCurrent.textContent = owlUnlocked
+      ? 'Active · Orbits shoulder with Treasure Sense & Combat Assist'
+      : 'Summon a luminous Spirit Owl ally to guide & protect you';
+
+    const owlFoot = document.createElement('div');
+    owlFoot.className = 'forge-card-foot';
+    const owlNext = document.createElement('div');
+    owlNext.className = 'forge-card-next';
+    owlNext.textContent = '28m Shard/Chest chime + 10s combat swoop stun (1.5s)';
+
+    const owlBtn = document.createElement('button');
+    owlBtn.type = 'button';
+    owlBtn.className = `forge-buy-btn${owlUnlocked ? ' is-maxed' : canAffordOwl ? ' is-ready' : ''}`;
+    owlBtn.dataset.upgrade = 'spiritOwl';
+    owlBtn.disabled = owlUnlocked || !canAffordOwl;
+    owlBtn.textContent = owlUnlocked ? 'ACTIVE' : `◆ ${SPIRIT_OWL_COST}`;
+
+    owlFoot.append(owlNext, owlBtn);
+    owlCard.append(owlHead, owlCurrent, owlFoot);
+    frag.appendChild(owlCard);
+
     for (let i = 0; i < UPGRADE_DEFINITIONS.length; i++) {
       const def = UPGRADE_DEFINITIONS[i];
       const tier = this.upgrades.getTier(def.id);

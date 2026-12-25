@@ -15,6 +15,7 @@ import { WindShards } from '../world/WindShards';
 import { CampNPCs } from '../world/CampNPCs';
 import { TreasureChests } from '../world/TreasureChests';
 import { Watchtower } from '../world/Watchtower';
+import { SKY_BRIDGES, SKY_ISLANDS, SKY_SANCTUARY_INDEX } from '../world/SkyIslands';
 import { AudioManager } from '../audio/AudioManager';
 
 interface MapLandmark {
@@ -142,6 +143,15 @@ export class WorldMap {
         z: FROSTPEAK_Z + 7.2,
         biomeRequired: 'frostpeak',
         color: '#88e8ff',
+      },
+      {
+        id: 'skybound-sanctuary',
+        label: 'Skybound Sanctuary',
+        x: SKY_ISLANDS[SKY_SANCTUARY_INDEX].x,
+        y: SKY_ISLANDS[SKY_SANCTUARY_INDEX].topY + 0.65,
+        z: SKY_ISLANDS[SKY_SANCTUARY_INDEX].z + 5.2,
+        biomeRequired: 'skybound',
+        color: '#7efcf0',
       },
     ];
 
@@ -317,6 +327,33 @@ export class WorldMap {
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
+
+    // Draw Floating Sky Islands ("Skybound Archipelago") & glowing Wind Bridges above the bay
+    ctx.save();
+    ctx.strokeStyle = 'rgba(110, 248, 238, 0.55)';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < SKY_BRIDGES.length; i++) {
+      const b = SKY_BRIDGES[i];
+      const [ax, ay] = this.worldToMap(SKY_ISLANDS[b.fromIdx].x, SKY_ISLANDS[b.fromIdx].z);
+      const [bx, by] = this.worldToMap(SKY_ISLANDS[b.toIdx].x, SKY_ISLANDS[b.toIdx].z);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    }
+    for (let i = 0; i < SKY_ISLANDS.length; i++) {
+      const isl = SKY_ISLANDS[i];
+      const [ix, iy] = this.worldToMap(isl.x, isl.z);
+      const mapR = Math.max(4.5, (isl.radius / (MAP_WORLD_MAX_X - MAP_WORLD_MIN_X)) * MAP_SIZE * 1.15);
+      ctx.beginPath();
+      ctx.arc(ix, iy, mapR, 0, Math.PI * 2);
+      ctx.fillStyle = isl.isSanctuary ? 'rgba(98, 224, 178, 0.78)' : 'rgba(84, 198, 152, 0.72)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 255, 246, 0.85)';
+      ctx.lineWidth = isl.isSanctuary ? 1.6 : 1.1;
+      ctx.stroke();
+    }
+    ctx.restore();
 
     // Draw Wind Shard pins (revealed island-wide once Watchtower Beacon is synced, else nearby/collected)
     const spots = this.windShards.getSpots();

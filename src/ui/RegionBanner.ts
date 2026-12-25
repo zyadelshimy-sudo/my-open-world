@@ -6,6 +6,7 @@ const BIOME_TITLES: Record<BiomeId, { title: string; subtitle: string }> = {
   emerald: { title: 'Emerald Coast', subtitle: 'Windcrest Meadows' },
   sunstone: { title: 'Sunstone Canyon', subtitle: 'Ancient Terracotta Mesas' },
   frostpeak: { title: 'Frostpeak Summit', subtitle: 'Highland Snow Peaks' },
+  skybound: { title: 'Skybound Sanctuary', subtitle: 'Floating Sky Islands' },
 };
 
 /**
@@ -61,7 +62,7 @@ export class RegionBanner {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) {
         for (const item of arr) {
-          if (item === 'emerald' || item === 'sunstone' || item === 'frostpeak') {
+          if (item === 'emerald' || item === 'sunstone' || item === 'frostpeak' || item === 'skybound') {
             this.discovered.add(item);
           }
         }

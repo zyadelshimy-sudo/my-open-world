@@ -15,6 +15,7 @@ import {
   SUNSTONE_Z,
   WATER_LEVEL,
 } from './TerrainNoise';
+import { getSkyIslandDeckY, SKY_ISLANDS } from './SkyIslands';
 
 const CHEST_STORAGE_KEY = 'windcrest_chests_v1';
 const CHEST_INTERACT_DIST = 3.9;
@@ -44,6 +45,7 @@ const RAW_CHEST_DEFS: ReadonlyArray<{
   biome: BiomeId;
   tx: number;
   tz: number;
+  fixedY?: number;
   yaw: number;
   reward: number;
 }> = [
@@ -67,6 +69,58 @@ const RAW_CHEST_DEFS: ReadonlyArray<{
   { id: 12, name: 'Snowpine Hollow Chest', biome: 'frostpeak', tx: -76, tz: -182, yaw: -1.4, reward: 60 },
   { id: 13, name: 'Western Spire Reliquary', biome: 'frostpeak', tx: -162, tz: -214, yaw: 0.9, reward: 60 },
   { id: 14, name: 'Frostpeak Crown Chest', biome: 'frostpeak', tx: FROSTPEAK_X - 10, tz: FROSTPEAK_Z - 14, yaw: -0.45, reward: 65 },
+
+  // --- Skybound Archipelago — 5 Sky Treasure Chests (+65 Aether Essence each) ---
+  {
+    id: 15,
+    name: 'Gale Steps Sky Coffer',
+    biome: 'skybound',
+    tx: SKY_ISLANDS[0].x - 5.2,
+    tz: SKY_ISLANDS[0].z + 3.8,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[0], SKY_ISLANDS[0].x - 5.2, SKY_ISLANDS[0].z + 3.8),
+    yaw: 0.85,
+    reward: 65,
+  },
+  {
+    id: 16,
+    name: 'Mossveil Floating Vault',
+    biome: 'skybound',
+    tx: SKY_ISLANDS[1].x + 3.8,
+    tz: SKY_ISLANDS[1].z - 3.6,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[1], SKY_ISLANDS[1].x + 3.8, SKY_ISLANDS[1].z - 3.6),
+    yaw: -1.35,
+    reward: 65,
+  },
+  {
+    id: 17,
+    name: 'Zephyr Terrace Reliquary',
+    biome: 'skybound',
+    tx: SKY_ISLANDS[2].x - 3.6,
+    tz: SKY_ISLANDS[2].z - 4.0,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[2], SKY_ISLANDS[2].x - 3.6, SKY_ISLANDS[2].z - 4.0),
+    yaw: 0.4,
+    reward: 65,
+  },
+  {
+    id: 18,
+    name: 'Aether Arch Sky Strongbox',
+    biome: 'skybound',
+    tx: SKY_ISLANDS[3].x + 4.4,
+    tz: SKY_ISLANDS[3].z + 4.2,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[3], SKY_ISLANDS[3].x + 4.4, SKY_ISLANDS[3].z + 4.2),
+    yaw: -2.2,
+    reward: 65,
+  },
+  {
+    id: 19,
+    name: 'Skybound Sanctuary Chest',
+    biome: 'skybound',
+    tx: SKY_ISLANDS[4].x + 0.0,
+    tz: SKY_ISLANDS[4].z - 9.8,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[4], SKY_ISLANDS[4].x, SKY_ISLANDS[4].z - 9.8),
+    yaw: 0.0,
+    reward: 65,
+  },
 ];
 
 /**
@@ -107,7 +161,7 @@ function findGroundedChestSite(tx: number, tz: number): { x: number; y: number; 
 }
 
 /**
- * 15 hidden discoverable Treasure Chests (5 per biome) rendered via 2 `THREE.InstancedMesh`
+ * 20 hidden discoverable Treasure Chests (5 per biome) rendered via 2 `THREE.InstancedMesh`
  * draw calls (base + hinged lid) + 1 subtle unopened shimmer + 1 pooled sparkle burst emitter.
  * Distance-culled beyond 110m, zero extra PointLights, zero per-frame allocations.
  */
@@ -153,7 +207,10 @@ export class TreasureChests {
     const openedSet = this.loadOpenedSet();
     for (let i = 0; i < RAW_CHEST_DEFS.length; i++) {
       const def = RAW_CHEST_DEFS[i];
-      const grounded = findGroundedChestSite(def.tx, def.tz);
+      const grounded =
+        def.fixedY !== undefined
+          ? { x: def.tx, y: def.fixedY, z: def.tz }
+          : findGroundedChestSite(def.tx, def.tz);
       const isOpened = openedSet.has(def.id);
       this.chests.push({
         spot: {
@@ -332,12 +389,42 @@ export class TreasureChests {
   }
 
   public getClearZones(): Array<{ x: number; z: number; radius: number }> {
-    return this.chests.map((c) => ({ x: c.spot.x, z: c.spot.z, radius: 3.6 }));
+    return this.chests
+      .filter((c) => c.spot.biome !== 'skybound')
+      .map((c) => ({ x: c.spot.x, z: c.spot.z, radius: 3.6 }));
+  }
+
+  /**
+   * Writes the nearest unopened Treasure Chest within `maxDist` (3D) into `outPos` and returns its ID, or -1.
+   */
+  public getNearestUnopenedWithin(
+    playerPos: THREE.Vector3,
+    maxDist: number,
+    outPos: THREE.Vector3
+  ): number {
+    let bestDistSq = maxDist * maxDist;
+    let bestId = -1;
+    for (let i = 0; i < this.chests.length; i++) {
+      const c = this.chests[i];
+      if (c.opened) continue;
+      const s = c.spot;
+      const dx = s.x - playerPos.x;
+      const dy = (s.y + 0.8) - (playerPos.y + 1.0);
+      const dz = s.z - playerPos.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        outPos.set(s.x, s.y + 1.1, s.z);
+        bestId = s.id;
+      }
+    }
+    return bestId;
   }
 
   public resolveCollisions(position: THREE.Vector3, playerRadius = 0.45): void {
     for (let i = 0; i < this.chests.length; i++) {
       const s = this.chests[i].spot;
+      if (Math.abs(position.y - s.y) > 2.8) continue;
       const dx = position.x - s.x;
       const dz = position.z - s.z;
       const minDist = 0.78 + playerRadius;
@@ -394,14 +481,16 @@ export class TreasureChests {
       const c = this.chests[i];
       const s = c.spot;
       const dx = playerPos.x - s.x;
+      const dy = playerPos.y - s.y;
       const dz = playerPos.z - s.z;
       const distSq = dx * dx + dz * dz;
+      const dist3DSq = distSq + dy * dy;
 
       if (c.opened && c.lidProgress < 1) {
         c.lidProgress = Math.min(1, c.lidProgress + dt * 1.75);
       }
 
-      if (distSq > CHEST_CULL_DIST_SQ) {
+      if (dist3DSq > CHEST_CULL_DIST_SQ) {
         this.baseInst.setMatrixAt(i, this.zeroMatrix);
         this.lidInst.setMatrixAt(i, this.zeroMatrix);
         this.glintInst.setMatrixAt(i, this.zeroMatrix);

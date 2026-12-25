@@ -20,7 +20,9 @@ import { StoryManager } from './world/StoryManager';
 import { UpgradeManager } from './world/UpgradeManager';
 import { StormGuardianBoss } from './world/StormGuardianBoss';
 import { GlideTrials } from './world/GlideTrials';
-import { getBiomeAt, LANDMARK_X, LANDMARK_Z } from './world/TerrainNoise';
+import { SkyIslands } from './world/SkyIslands';
+import { SpiritOwl } from './world/SpiritOwl';
+import { type BiomeId, getBiomeAt, LANDMARK_X, LANDMARK_Z } from './world/TerrainNoise';
 import { AudioManager } from './audio/AudioManager';
 import { PlayerController } from './player/PlayerController';
 import { type GliderTrailStyle } from './player/CharacterMesh';
@@ -106,6 +108,7 @@ const waterEffects = new WaterEffects(engine.scene, textures.pollenMap);
 const dayNight = new DayNightCycle(engine.scene);
 const campNpcs = new CampNPCs(engine.scene, textures.pollenMap);
 const biomeLandmarks = new BiomeLandmarks(engine.scene, textures);
+const skyIslands = new SkyIslands(engine.scene, textures);
 const audio = new AudioManager();
 const landmarkPuzzles = new LandmarkPuzzles(
   engine.scene,
@@ -117,11 +120,12 @@ const enemyManager = new EnemyManager(engine.scene, textures.pollenMap, audio);
 const treasureChests = new TreasureChests(engine.scene, textures.pollenMap, audio);
 const stormBoss = new StormGuardianBoss(engine.scene, textures.pollenMap, audio);
 const glideTrials = new GlideTrials(engine.scene, textures.pollenMap, audio);
+const spiritOwl = new SpiritOwl(engine.scene, textures.pollenMap);
 const storyManager = new StoryManager();
 const upgradeManager = new UpgradeManager();
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
-// Keep trees/boulders clear of all camps, Runic Forge, all 15 Treasure Chests, and 3 Glide Trial Gates
+// Keep trees/boulders clear of all camps, Runic Forge, ground Treasure Chests, and 3 Glide Trial Gates
 chunkManager.setExtraClearZones([
   ...campNpcs.getClearZones(),
   ...treasureChests.getClearZones(),
@@ -174,6 +178,7 @@ const applyForgeUpgrades = (healDelta = false): void => {
     upgradeManager.getGustDamageMultiplier(),
     upgradeManager.getTier('windBlade')
   );
+  spiritOwl.setUnlocked(upgradeManager.isSpiritOwlUnlocked());
   combatHud.syncHearts(player.health, player.maxHealth, healDelta ? 'heal' : 'none');
 };
 
@@ -197,6 +202,16 @@ const forgeModal = new ForgeModal(upgradeManager, audio, {
       gliderWings: `${upgradeManager.getWingTierName()} Wings Forged`,
     };
     combatHud.showBannerToast('Forge Upgrade Complete', labelMap[statId], false);
+  },
+  onSpiritOwlUnlocked: () => {
+    spiritOwl.setUnlocked(true);
+    enemyManager.spawnWindBurst(player.position, 22);
+    combatHud.showBannerToast(
+      'Spirit Owl Companion Awakened',
+      'Treasure Sense (28m Chime) & Combat Assist (1.5s Stun) Active!',
+      false
+    );
+    if (journalModal.isOpen()) journalModal.render();
   },
 });
 
@@ -1000,6 +1015,7 @@ const sideQuestScratch = {
 };
 const sunFogTint = new THREE.Color(0xe6b482);
 const frostFogTint = new THREE.Color(0xc8dce8);
+const skyFogTint = new THREE.Color(0xcff2f7);
 let lastNightIconState = false;
 
 const getTrialGatePos = (
@@ -1042,7 +1058,9 @@ engine.start((dt, elapsed) => {
     simDt = dt * 0.06;
   }
 
-  if (!simPaused) {
+  if (simPaused) {
+    audio.updateHoverboardHum(false, 0, false);
+  } else {
     saveManager.tickPlaytime(dt);
     if (!inVictoryCutscene) {
       input.update();
@@ -1060,6 +1078,7 @@ engine.start((dt, elapsed) => {
         campNpcs,
         biomeLandmarks,
         landmarkPuzzles,
+        skyIslands,
         waterEffects,
         audio,
         simDt,
@@ -1080,7 +1099,9 @@ engine.start((dt, elapsed) => {
       player.isDashing,
       dt,
       player.isSprinting || player.isSliding,
-      player.isDiveAttacking
+      player.isDiveAttacking,
+      player.isMounted,
+      player.isHoverBoosting
     );
   }
 
@@ -1099,8 +1120,12 @@ engine.start((dt, elapsed) => {
   );
   const nf = dayNight.nightFactor;
 
-  // Detect player biome for discovery banner, fog tint, weather, snowfall, and soundtrack mood
-  const biome = onTitle ? 'emerald' : getBiomeAt(player.position.x, player.position.z);
+  // Detect player biome (including 4th Skybound Archipelago biome) for discovery banner, fog tint, weather, and soundtrack
+  const biome: BiomeId = onTitle
+    ? 'emerald'
+    : skyIslands.isInSkyBiome(player.position)
+      ? 'skybound'
+      : getBiomeAt(player.position.x, player.position.z);
   if (!onTitle && !inFlyIn && !inPhoto) {
     regionBanner.update(biome, (discoveredBiome) => {
       audio.playFastTravel();
@@ -1122,6 +1147,8 @@ engine.start((dt, elapsed) => {
       engine.fog.color.lerp(sunFogTint, 0.25 * (1 - nf));
     } else if (biome === 'frostpeak' && nf < 0.7) {
       engine.fog.color.lerp(frostFogTint, 0.35 * (1 - nf));
+    } else if (biome === 'skybound' && nf < 0.7) {
+      engine.fog.color.lerp(skyFogTint, 0.28 * (1 - nf));
     }
     if (weather.fogTintStrength > 0.005 && nf < 0.75) {
       engine.fog.color.lerp(weather.fogTintColor, weather.fogTintStrength * (1 - nf * 0.75));
@@ -1171,9 +1198,21 @@ engine.start((dt, elapsed) => {
   watchtower.update(focusPos, elapsed, nf, atTowerElevator);
   campNpcs.update(focusPos, engine.camera, dt, elapsed, nf);
   biomeLandmarks.update(focusPos, elapsed, nf);
+  skyIslands.update(focusPos, elapsed, nf);
   landmarkPuzzles.update(player.position, dt, elapsed, nf, simPaused);
   treasureChests.update(player.position, dt, elapsed, simPaused || player.isRespawning || stormBoss.isActive());
   enemyManager.update(player.position, player.getFacingYaw(), engine.camera, simDt, elapsed, simPaused);
+  spiritOwl.update(
+    player.position,
+    player.getFacingYaw(),
+    windShards,
+    treasureChests,
+    enemyManager,
+    audio,
+    simDt,
+    elapsed,
+    simPaused || onTitle || inPhoto || player.isRespawning
+  );
   stormBoss.update(player.position, simDt, elapsed, simPaused);
   stormBoss.updateSealPrompt(
     player.position,
@@ -1221,7 +1260,8 @@ engine.start((dt, elapsed) => {
   const tdz = focusPos.z - watchtower.worldPosition.z;
   const towerDist = Math.hypot(tdx, tdz);
   const nearTowerFactor = towerDist < 18 ? 1 - towerDist / 18 : 0;
-  const biomeFreqOffset = biome === 'frostpeak' ? 140 : biome === 'sunstone' ? -55 : 0;
+  const biomeFreqOffset =
+    biome === 'skybound' ? 190 : biome === 'frostpeak' ? 140 : biome === 'sunstone' ? -55 : 0;
   audio.updateAmbience(
     focusPos.y,
     !onTitle && player.isGliding,
@@ -1260,7 +1300,12 @@ engine.start((dt, elapsed) => {
       );
     }
 
-    touchControls.syncActionState(!player.isGrounded, player.isGliding);
+    touchControls.syncActionState(
+      !player.isGrounded,
+      player.isGliding,
+      player.isMounted,
+      player.isHoverBoosting
+    );
     touchControls.syncGustCooldown(player.gustCooldown, player.gustCooldownDuration);
     staminaRing.update(player.stamina, player.isExhausted);
     compass.update(

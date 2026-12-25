@@ -13,7 +13,7 @@ export const SUNSTONE_Z = 148;
 export const FROSTPEAK_X = -112;
 export const FROSTPEAK_Z = -188;
 
-export type BiomeId = 'emerald' | 'sunstone' | 'frostpeak';
+export type BiomeId = 'emerald' | 'sunstone' | 'frostpeak' | 'skybound';
 
 export interface BiomeWeights {
   emerald: number;

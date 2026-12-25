@@ -10,6 +10,7 @@ import {
   SUNSTONE_Z,
   WATER_LEVEL,
 } from './TerrainNoise';
+import { getSkyIslandDeckY, SKY_ISLANDS } from './SkyIslands';
 
 const STORAGE_KEY = 'windcrest_collected_shards_v1';
 const PICKUP_RADIUS = 2.75;
@@ -21,12 +22,13 @@ export interface ShardSpot {
   x: number;
   z: number;
   onTower?: boolean;
+  fixedY?: number;
   yOffset?: number;
   noPedestal?: boolean;
 }
 
-// 24 deterministic scenic Wind Shard vantage points across all 3 biomes:
-// IDs 0..11 preserved verbatim in Emerald Coast so existing localStorage saves remain intact.
+// 30 deterministic scenic Wind Shard vantage points across all 4 biomes:
+// IDs 0..23 preserved verbatim so existing localStorage saves remain 100% intact.
 const SHARD_SPOTS: readonly ShardSpot[] = [
   // --- Emerald Coast (0..11) ---
   { id: 0, x: LANDMARK_X - 1.5, z: LANDMARK_Z + 4.3, onTower: true }, // Watchtower landing by glowing archway
@@ -57,10 +59,49 @@ const SHARD_SPOTS: readonly ShardSpot[] = [
   { id: 21, x: -163, z: -206 }, // Western glacial ridge
   { id: 22, x: -103, z: -230 }, // Northern alpine peak crest
   { id: 23, x: -67, z: -206 }, // Eastern frost ridge overlook
+
+  // --- Skybound Archipelago — 6 Floating Sky Island Shards (24..29) ---
+  {
+    id: 24,
+    x: SKY_ISLANDS[0].x + 2.0,
+    z: SKY_ISLANDS[0].z - 2.5,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[0], SKY_ISLANDS[0].x + 2.0, SKY_ISLANDS[0].z - 2.5),
+  },
+  {
+    id: 25,
+    x: SKY_ISLANDS[1].x - 1.8,
+    z: SKY_ISLANDS[1].z + 2.2,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[1], SKY_ISLANDS[1].x - 1.8, SKY_ISLANDS[1].z + 2.2),
+  },
+  {
+    id: 26,
+    x: SKY_ISLANDS[2].x + 2.4,
+    z: SKY_ISLANDS[2].z + 1.5,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[2], SKY_ISLANDS[2].x + 2.4, SKY_ISLANDS[2].z + 1.5),
+  },
+  {
+    id: 27,
+    x: SKY_ISLANDS[3].x - 2.5,
+    z: SKY_ISLANDS[3].z - 1.8,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[3], SKY_ISLANDS[3].x - 2.5, SKY_ISLANDS[3].z - 1.8),
+  },
+  {
+    id: 28,
+    x: SKY_ISLANDS[4].x,
+    z: SKY_ISLANDS[4].z,
+    fixedY: SKY_ISLANDS[4].topY + 0.72,
+    noPedestal: true,
+  },
+  {
+    id: 29,
+    x: SKY_ISLANDS[5].x - 1.2,
+    z: SKY_ISLANDS[5].z + 1.6,
+    fixedY: getSkyIslandDeckY(SKY_ISLANDS[5], SKY_ISLANDS[5].x - 1.2, SKY_ISLANDS[5].z + 1.6),
+  },
 ];
 
 /**
- * 24 collectible Wind Shards across all 3 biomes rendered with only 4 draw calls total:
+ * 30 collectible Wind Shards across all 4 biomes rendered with only 4 draw calls total:
  * - InstancedMesh crystals
  * - InstancedMesh tall translucent sky pillars
  * - InstancedMesh small stone shrine pedestals
@@ -95,13 +136,13 @@ export class WindShards {
   constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
     this.loadProgress();
 
-    // Precompute grounded positions above terrain (or tower deck / updraft height)
+    // Precompute grounded positions above terrain (or tower deck / sky island / updraft height)
     for (let i = 0; i < SHARD_SPOTS.length; i++) {
       const s = SHARD_SPOTS[i];
-      let y = getTerrainHeight(s.x, s.z);
+      let y = s.fixedY !== undefined ? s.fixedY : getTerrainHeight(s.x, s.z);
       if (s.onTower) {
         y = getTerrainHeight(LANDMARK_X, LANDMARK_Z) + 2.05;
-      } else if (y < WATER_LEVEL + 0.6) {
+      } else if (s.fixedY === undefined && y < WATER_LEVEL + 0.6) {
         y = WATER_LEVEL + 0.6;
       }
       if (s.yOffset) {
@@ -227,8 +268,8 @@ export class WindShards {
   }
 
   /**
-   * Writes the nearest uncollected shard position into `outPos`.
-   * Returns `false` if all 12 shards have been collected.
+   * Writes the nearest uncollected shard position into `outPos` (preferring same altitude tier).
+   * Returns `false` if all 30 shards have been collected.
    */
   public getNearestUncollected(playerPos: THREE.Vector3, outPos: THREE.Vector3): boolean {
     let bestDistSq = Infinity;
@@ -237,8 +278,9 @@ export class WindShards {
       if (this.collected[i]) continue;
       const p = this.basePositions[i];
       const dx = p.x - playerPos.x;
+      const dy = p.y - playerPos.y;
       const dz = p.z - playerPos.z;
-      const dSq = dx * dx + dz * dz;
+      const dSq = dx * dx + dy * dy + dz * dz;
       if (dSq < bestDistSq) {
         bestDistSq = dSq;
         outPos.copy(p);
@@ -246,6 +288,32 @@ export class WindShards {
       }
     }
     return found;
+  }
+
+  /**
+   * Writes the nearest uncollected Wind Shard within `maxDist` (3D) into `outPos` and returns its ID, or -1.
+   */
+  public getNearestUncollectedWithin(
+    playerPos: THREE.Vector3,
+    maxDist: number,
+    outPos: THREE.Vector3
+  ): number {
+    let bestDistSq = maxDist * maxDist;
+    let bestId = -1;
+    for (let i = 0; i < this.total; i++) {
+      if (this.collected[i]) continue;
+      const p = this.basePositions[i];
+      const dx = p.x - playerPos.x;
+      const dy = (p.y + 1.5) - (playerPos.y + 1.0);
+      const dz = p.z - playerPos.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        outPos.set(p.x, p.y + 1.65, p.z);
+        bestId = SHARD_SPOTS[i].id;
+      }
+    }
+    return bestId;
   }
 
   public update(
@@ -270,10 +338,12 @@ export class WindShards {
 
       const dx = playerPos.x - p.x;
       const dz = playerPos.z - p.z;
+      const dyCull = playerPos.y - p.y;
       const distSq = dx * dx + dz * dz;
+      const dist3DSq = distSq + dyCull * dyCull;
 
-      // Distance-cull Wind Shards & light pillars beyond 110m (skip animation & hide)
-      if (distSq > SHARD_CULL_DIST_SQ) {
+      // Distance-cull Wind Shards & light pillars beyond 110m (3D)
+      if (dist3DSq > SHARD_CULL_DIST_SQ) {
         if (this.crystalVisible[i]) {
           this.crystals.setMatrixAt(i, this.zeroMatrix);
           this.crystalVisible[i] = false;

@@ -6,6 +6,7 @@ export interface UpgradeSaveState {
   galeMastery: number; // 0..3 -> +40% Gust Blast damage & 4.0s -> 2.2s cooldown
   endurance: number; // 0..3 -> +25% max stamina & faster recovery
   gliderWings: number; // 0..3 -> +20% glide speed, gentler descent, Emerald/Solar Gold/Storm Violet
+  spiritOwl: boolean; // Unlockable Spirit Owl companion (80 Aether Essence)
 }
 
 export interface UpgradeStatDefinition {
@@ -19,6 +20,7 @@ export interface UpgradeStatDefinition {
 
 const UPGRADE_STORAGE_KEY = 'windcrest_upgrades_v1';
 export const MAX_UPGRADE_TIER = 3;
+export const SPIRIT_OWL_COST = 80;
 
 const GUST_COOLDOWNS = [4.0, 3.4, 2.8, 2.2] as const;
 const GLIDE_FALL_CAPS = [-2.6, -2.2, -1.85, -1.55] as const;
@@ -73,7 +75,7 @@ export const UPGRADE_DEFINITIONS: readonly UpgradeStatDefinition[] = [
 
 /**
  * Persistent RPG upgrade progression for Warden Elowen's Runic Forge.
- * Drives live gameplay stats across PlayerController, CharacterMesh, EnemyManager, and CombatHUD.
+ * Drives live gameplay stats across PlayerController, CharacterMesh, EnemyManager, SpiritOwl, and CombatHUD.
  */
 export class UpgradeManager {
   public readonly state: UpgradeSaveState = {
@@ -82,6 +84,7 @@ export class UpgradeManager {
     galeMastery: 0,
     endurance: 0,
     gliderWings: 0,
+    spiritOwl: false,
   };
 
   private listeners: Array<(state: UpgradeSaveState) => void> = [];
@@ -97,6 +100,21 @@ export class UpgradeManager {
 
   public getTier(id: UpgradeStatId): number {
     return this.state[id];
+  }
+
+  public isSpiritOwlUnlocked(): boolean {
+    return this.state.spiritOwl;
+  }
+
+  public purchaseSpiritOwl(spendEssence: (cost: number) => boolean): boolean {
+    if (this.state.spiritOwl) return false;
+    if (!spendEssence(SPIRIT_OWL_COST)) return false;
+    this.state.spiritOwl = true;
+    this.save();
+    for (let i = 0; i < this.listeners.length; i++) {
+      this.listeners[i](this.state);
+    }
+    return true;
   }
 
   public getNextCost(id: UpgradeStatId): number | null {
@@ -174,12 +192,13 @@ export class UpgradeManager {
       this.state.windBlade +
       this.state.galeMastery +
       this.state.endurance +
-      this.state.gliderWings
+      this.state.gliderWings +
+      (this.state.spiritOwl ? 1 : 0)
     );
   }
 
   public getMaxTotalUpgrades(): number {
-    return UPGRADE_DEFINITIONS.length * MAX_UPGRADE_TIER;
+    return UPGRADE_DEFINITIONS.length * MAX_UPGRADE_TIER + 1;
   }
 
   private load(): void {
@@ -194,6 +213,7 @@ export class UpgradeManager {
       this.state.galeMastery = clampTier(p.galeMastery);
       this.state.endurance = clampTier(p.endurance);
       this.state.gliderWings = clampTier(p.gliderWings);
+      this.state.spiritOwl = Boolean(p.spiritOwl);
     } catch {
       // Ignore storage errors
     }

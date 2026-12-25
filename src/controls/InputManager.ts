@@ -18,6 +18,7 @@ export class InputManager {
   private glideDashQueued = false;
   private attackQueued = false;
   private gustQueued = false;
+  private mountQueued = false;
 
   // Touch inputs written by TouchControls
   private touchMoveX = 0;
@@ -77,6 +78,10 @@ export class InputManager {
     this.gustQueued = true;
   }
 
+  public triggerMountToggle(): void {
+    this.mountQueued = true;
+  }
+
   public consumeJump(): boolean {
     const val = this.jumpQueued;
     this.jumpQueued = false;
@@ -98,6 +103,12 @@ export class InputManager {
   public consumeGustBlast(): boolean {
     const val = this.gustQueued;
     this.gustQueued = false;
+    return val;
+  }
+
+  public consumeMountToggle(): boolean {
+    const val = this.mountQueued;
+    this.mountQueued = false;
     return val;
   }
 
@@ -145,6 +156,8 @@ export class InputManager {
       this.attackQueued = true;
     } else if (e.code === 'KeyQ' || e.code === 'KeyK') {
       this.gustQueued = true;
+    } else if (e.code === 'KeyC') {
+      this.mountQueued = true;
     }
   };
 

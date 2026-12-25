@@ -270,7 +270,9 @@ export class OrbitCamera {
     isDashing: boolean,
     dt: number,
     isFastMove = false,
-    isPlunging = false
+    isPlunging = false,
+    isMounted = false,
+    isHoverBoosting = false
   ): void {
     if (this.titleOrbitActive) {
       this.applyFov(camera, BASE_FOV, dt);
@@ -381,14 +383,18 @@ export class OrbitCamera {
       this.landingDipVel = 0;
     }
 
-    // Dynamic FOV widening (+6° during sprint, slope slide, dash, fast gliding, or plunge)
+    // Dynamic FOV widening (+8° on Wind-Hoverboard, +6° during sprint/slide/dash/glide, +7° plunge)
     const targetFov = this.photoModeActive
       ? BASE_FOV
-      : isPlunging
-        ? BASE_FOV + 7.0
-        : isGliding || isDashing || isFastMove
-          ? BASE_FOV + FAST_FOV_BOOST
-          : BASE_FOV;
+      : isHoverBoosting
+        ? BASE_FOV + 10.0
+        : isMounted
+          ? BASE_FOV + 8.0
+          : isPlunging
+            ? BASE_FOV + 7.0
+            : isGliding || isDashing || isFastMove
+              ? BASE_FOV + FAST_FOV_BOOST
+              : BASE_FOV;
     this.applyFov(camera, targetFov, dt);
 
     // Smoothly damp orientation
@@ -397,20 +403,24 @@ export class OrbitCamera {
 
     // Follow player smoothly with subtle landing dip
     const targetX = playerPos.x;
-    const targetY = playerPos.y + (isGliding ? 1.85 : 1.55) + this.landingDip;
+    const targetY = playerPos.y + (isGliding ? 1.85 : isMounted ? 1.72 : 1.55) + this.landingDip;
     const targetZ = playerPos.z;
     this.smoothedTarget.x = damp(this.smoothedTarget.x, targetX, 12, dt);
     this.smoothedTarget.y = damp(this.smoothedTarget.y, targetY, 12, dt);
     this.smoothedTarget.z = damp(this.smoothedTarget.z, targetZ, 12, dt);
 
-    // Pull back when gliding/dashing/fast-moving, or honor user zoom distance in Photo Mode
+    // Pull back when gliding/hoverboarding/dashing/fast-moving, or honor user zoom distance in Photo Mode
     const desiredDist = this.photoModeActive
       ? this.photoDistance
-      : isGliding
-        ? 9.4
-        : isDashing || isFastMove
-          ? 8.3
-          : this.baseDistance;
+      : isHoverBoosting
+        ? 9.3
+        : isMounted
+          ? 8.7
+          : isGliding
+            ? 9.4
+            : isDashing || isFastMove
+              ? 8.3
+              : this.baseDistance;
     this.currentDistance = damp(this.currentDistance, desiredDist, 7, dt);
 
     this.computeStandardCameraPos(this.smoothedTarget, this.currentDistance, this.desiredPos);

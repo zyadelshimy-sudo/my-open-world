@@ -24,6 +24,8 @@ export class TouchControls {
   private readonly btnAttack: HTMLButtonElement;
   private readonly btnGust: HTMLButtonElement;
   private readonly btnGustLabel: HTMLElement;
+  private readonly btnMount: HTMLButtonElement | null;
+  private readonly btnMountLabel: HTMLElement | null;
   private readonly gustCdArc: SVGCircleElement | null;
 
   private stickTouchId: number | null = null;
@@ -36,6 +38,8 @@ export class TouchControls {
 
   private lastIsAirborne = false;
   private lastIsGliding = false;
+  private lastIsMounted = false;
+  private lastIsBoosting = false;
   private lastGustLabel = 'GUST';
   private lastGustOnCooldown = false;
   private lastGustDashOffset = -1;
@@ -54,6 +58,8 @@ export class TouchControls {
     this.btnAttack = document.getElementById('btn-attack') as HTMLButtonElement;
     this.btnGust = document.getElementById('btn-gust') as HTMLButtonElement;
     this.btnGustLabel = document.getElementById('btn-gust-label')!;
+    this.btnMount = document.getElementById('btn-mount') as HTMLButtonElement | null;
+    this.btnMountLabel = document.getElementById('btn-mount-label');
     this.gustCdArc = document.getElementById('gust-cd-arc') as SVGCircleElement | null;
     if (this.gustCdArc) {
       this.gustCdArc.style.strokeDasharray = `${GUST_RING_CIRCUMFERENCE.toFixed(1)}`;
@@ -221,17 +227,47 @@ export class TouchControls {
     this.bindButton(this.btnGlide, () => this.input.triggerGlideOrDash());
     this.bindButton(this.btnAttack, () => this.input.triggerAttack());
     this.bindButton(this.btnGust, () => this.input.triggerGustBlast());
+    if (this.btnMount) {
+      this.bindButton(this.btnMount, () => this.input.triggerMountToggle());
+    }
   }
 
   /**
-   * Updates the secondary button label only when airborne/gliding state changes (zero DOM thrash).
+   * Updates action button labels only when state changes (zero DOM thrash).
    */
-  public syncActionState(isAirborne: boolean, isGliding: boolean): void {
-    if (isAirborne === this.lastIsAirborne && isGliding === this.lastIsGliding) return;
+  public syncActionState(
+    isAirborne: boolean,
+    isGliding: boolean,
+    isMounted = false,
+    isBoosting = false
+  ): void {
+    if (
+      isAirborne === this.lastIsAirborne &&
+      isGliding === this.lastIsGliding &&
+      isMounted === this.lastIsMounted &&
+      isBoosting === this.lastIsBoosting
+    ) {
+      return;
+    }
     this.lastIsAirborne = isAirborne;
     this.lastIsGliding = isGliding;
-    this.btnGlideLabel.textContent = isAirborne ? (isGliding ? 'DROP' : 'GLIDE') : 'ROLL';
+    this.lastIsMounted = isMounted;
+    this.lastIsBoosting = isBoosting;
+
+    if (isMounted) {
+      this.btnGlideLabel.textContent = isAirborne ? 'GLIDE' : 'BOOST';
+    } else {
+      this.btnGlideLabel.textContent = isAirborne ? (isGliding ? 'DROP' : 'GLIDE') : 'ROLL';
+    }
     this.btnGlide.classList.toggle('is-gliding', isGliding);
+    this.btnGlide.classList.toggle('is-boosting', isMounted && isBoosting);
+    if (this.btnMount) {
+      this.btnMount.classList.toggle('is-mounted', isMounted);
+      this.btnMount.setAttribute('aria-pressed', String(isMounted));
+    }
+    if (this.btnMountLabel) {
+      this.btnMountLabel.textContent = isMounted ? 'OFF' : 'BOARD';
+    }
   }
 
   /**

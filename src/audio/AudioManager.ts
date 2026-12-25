@@ -1,5 +1,5 @@
 export type SurfaceType = 'grass' | 'sand' | 'stone' | 'water';
-export type MusicMood = 'emerald' | 'sunstone' | 'frostpeak' | 'boss';
+export type MusicMood = 'emerald' | 'sunstone' | 'frostpeak' | 'skybound' | 'boss';
 
 const PAD_CHORDS: Record<MusicMood, ReadonlyArray<readonly [number, number]>> = {
   // Warm open Cmaj9 / Gmaj / Am7 / Fmaj7 fifths & ninths
@@ -23,6 +23,13 @@ const PAD_CHORDS: Record<MusicMood, ReadonlyArray<readonly [number, number]>> = 
     [196.0, 293.66],  // G3 + D4
     [220.0, 329.63],  // A3 + E4
   ],
+  // Skybound Archipelago soaring airy Lydian celestial chords
+  skybound: [
+    [196.0, 293.66],  // G3 + D4
+    [220.0, 329.63],  // A3 + E4
+    [246.94, 369.99], // B3 + F#4
+    [196.0, 329.63],  // G3 + E4
+  ],
   // Ancient Storm Guardian dramatic D minor tension
   boss: [
     [73.42, 110.0],   // D2 + A2
@@ -39,6 +46,8 @@ const HARP_SCALES: Record<MusicMood, readonly number[]> = {
   sunstone: [293.66, 329.63, 349.23, 440.0, 523.25, 587.33, 659.25, 698.46],
   // High crystalline alpine D major pentatonic
   frostpeak: [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66, 1318.51, 1479.98],
+  // Luminous G Lydian celestial harp chimes
+  skybound: [587.33, 659.25, 739.99, 783.99, 987.77, 1174.66, 1318.51, 1567.98],
   // Dramatic D minor storm arpeggio
   boss: [293.66, 349.23, 440.0, 466.16, 523.25, 587.33, 698.46, 880.0],
 };
@@ -50,7 +59,7 @@ const HARP_SCALES: Record<MusicMood, readonly number[]> = {
  * - Biome-aware procedural soundtrack (warm synth pad + sparse pentatonic harp/chime phrases
  *   that shift mood per biome and intensify during the Storm Guardian boss fight)
  * - Soft ambient wind scaling with elevation & gliding
- * - Surface-aware footsteps, combat SFX, chimes, and fanfares
+ * - Surface-aware footsteps, hoverboard hum, owl chimes, combat SFX, and fanfares
  */
 export class AudioManager {
   private ctx: AudioContext | null = null;
@@ -63,6 +72,12 @@ export class AudioManager {
   private windFilter: BiquadFilterNode | null = null;
   private glideGain: GainNode | null = null;
   private glideFilter: BiquadFilterNode | null = null;
+
+  // Continuous soft Wind-Hoverboard hum (zero per-frame audio node allocations)
+  private hoverOscA: OscillatorNode | null = null;
+  private hoverOscB: OscillatorNode | null = null;
+  private hoverFilter: BiquadFilterNode | null = null;
+  private hoverGain: GainNode | null = null;
 
   // Procedural soundtrack persistent pad nodes
   private padOscA: OscillatorNode | null = null;
@@ -242,6 +257,35 @@ export class AudioManager {
       this.padFilter = padFilter;
       this.padGain = padGain;
 
+      // Persistent soft Wind-Hoverboard energy hum (zero per-frame allocations)
+      const hoverFilter = ctx.createBiquadFilter();
+      hoverFilter.type = 'lowpass';
+      hoverFilter.frequency.value = 340;
+      hoverFilter.Q.value = 1.8;
+
+      const hoverGain = ctx.createGain();
+      hoverGain.gain.value = 0.0;
+
+      const hoverOscA = ctx.createOscillator();
+      hoverOscA.type = 'triangle';
+      hoverOscA.frequency.value = 118;
+
+      const hoverOscB = ctx.createOscillator();
+      hoverOscB.type = 'sine';
+      hoverOscB.frequency.value = 236;
+      hoverOscB.detune.value = 7;
+
+      hoverOscA.connect(hoverFilter);
+      hoverOscB.connect(hoverFilter);
+      hoverFilter.connect(hoverGain).connect(sfxBus);
+      hoverOscA.start();
+      hoverOscB.start();
+
+      this.hoverOscA = hoverOscA;
+      this.hoverOscB = hoverOscB;
+      this.hoverFilter = hoverFilter;
+      this.hoverGain = hoverGain;
+
       this.initialized = true;
     }
 
@@ -256,7 +300,7 @@ export class AudioManager {
    */
   public updateMusic(
     dt: number,
-    biome: 'emerald' | 'sunstone' | 'frostpeak',
+    biome: 'emerald' | 'sunstone' | 'frostpeak' | 'skybound',
     isBossFight: boolean,
     isTitleScreen: boolean,
     nightFactor: number
@@ -293,8 +337,8 @@ export class AudioManager {
       : 0.0;
     const cutoff = isBossFight
       ? 920
-      : this.currentMood === 'frostpeak'
-        ? 860 - nightFactor * 220
+      : this.currentMood === 'frostpeak' || this.currentMood === 'skybound'
+        ? 880 - nightFactor * 200
         : this.currentMood === 'sunstone'
           ? 560 - nightFactor * 140
           : 680 - nightFactor * 200;
@@ -1545,5 +1589,125 @@ export class AudioManager {
     src.connect(filter).connect(ng).connect(this.masterGain);
     src.start(now);
     src.stop(now + 0.42);
+  }
+
+  /**
+   * Modulates the continuous soft Wind-Hoverboard hum in real time with zero per-frame allocations.
+   */
+  public updateHoverboardHum(active: boolean, speedNorm: number, isBoosting: boolean): void {
+    if (!this.ctx || !this.hoverGain || !this.hoverOscA || !this.hoverOscB || !this.hoverFilter) return;
+    if (this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const targetVol = active && this.sfxEnabled && !this.muted
+      ? 0.055 + speedNorm * 0.045 + (isBoosting ? 0.035 : 0)
+      : 0.0;
+    const baseFreq = 112 + speedNorm * 68 + (isBoosting ? 42 : 0);
+    const cutoff = 320 + speedNorm * 460 + (isBoosting ? 380 : 0);
+    this.hoverGain.gain.setTargetAtTime(targetVol, now, 0.09);
+    this.hoverOscA.frequency.setTargetAtTime(baseFreq, now, 0.08);
+    this.hoverOscB.frequency.setTargetAtTime(baseFreq * 1.98, now, 0.08);
+    this.hoverFilter.frequency.setTargetAtTime(cutoff, now, 0.09);
+  }
+
+  /**
+   * Crisp cyan energy ripple chime when summoning or dismissing the Wind-Hoverboard.
+   */
+  public playHoverMount(mounting: boolean): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    if (mounting) {
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.exponentialRampToValueAtTime(620, now + 0.16);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.28);
+    } else {
+      osc.frequency.setValueAtTime(480, now);
+      osc.frequency.exponentialRampToValueAtTime(210, now + 0.2);
+    }
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.32);
+  }
+
+  /**
+   * High-speed turbine surge whoosh when triggering Wind-Hoverboard Boost.
+   */
+  public playHoverBoost(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.24);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.14, now + 0.03);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.34);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.4;
+    filter.frequency.setValueAtTime(640, now);
+    filter.frequency.exponentialRampToValueAtTime(1850, now + 0.26);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.18, now + 0.03);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.38);
+  }
+
+  /**
+   * Soft bell-like Spirit Owl Treasure Sense chime when a Shard or Chest is within 28m.
+   */
+  public playOwlChime(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = [1046.5, 1318.51, 1567.98]; // C6 - E6 - G6 airy crystal bell
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.095;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      g.gain.setValueAtTime(0.0008, start);
+      g.gain.linearRampToValueAtTime(0.11, start + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, start + 0.58);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.62);
+    }
+  }
+
+  /**
+   * Crisp ethereal Spirit Owl swoop & stun impact chime during Combat Assist.
+   */
+  public playOwlSwoop(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(1480, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(660, now + 0.26);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.3);
   }
 }

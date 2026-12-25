@@ -98,6 +98,14 @@ export class CharacterMesh {
   private readonly windVaultRing: THREE.Mesh;
   private readonly windVaultMat: THREE.MeshBasicMaterial;
   private windVaultTimer = 0;
+
+  // Stylized Rideable Wind-Hoverboard (0 draw calls when unmounted, 2–3 draw calls when riding!)
+  private readonly hoverboardGroup = new THREE.Group();
+  private readonly hoverGlowMat: THREE.MeshBasicMaterial;
+  private readonly hoverTrailMat: THREE.MeshBasicMaterial;
+  private readonly hoverTrails: THREE.Mesh;
+  private hoverBlend = 0;
+
   private readonly plungeAura: THREE.Mesh;
   private readonly plungeAuraMat: THREE.MeshBasicMaterial;
   public readonly plungeShockwave: THREE.Mesh;
@@ -408,6 +416,97 @@ export class CharacterMesh {
     this.plungeShockwave = new THREE.Mesh(shockGeom, this.plungeShockwaveMat);
     this.plungeShockwave.renderOrder = 5;
     this.plungeShockwave.visible = false;
+
+    // Stylized Rideable Wind-Hoverboard beneath boots (0 draw calls when hidden, 2-3 when mounted)
+    const hbDeckG = new THREE.BoxGeometry(0.56, 0.08, 1.48);
+    const hbNoseG = new THREE.ConeGeometry(0.32, 0.56, 4);
+    hbNoseG.rotateX(Math.PI / 2);
+    hbNoseG.rotateZ(Math.PI / 4);
+    const hbTailG = new THREE.BoxGeometry(0.42, 0.07, 0.34);
+    const hbFinG = new THREE.BoxGeometry(0.32, 0.05, 0.52);
+
+    const bakeHb = (px: number, py: number, pz: number, rx = 0, ry = 0, rz = 0): THREE.Matrix4 => {
+      dummy.position.set(px, py, pz);
+      dummy.rotation.set(rx, ry, rz);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      return dummy.matrix.clone();
+    };
+
+    const mergedBoardGeom = mergeStaticGeometries([
+      { geometry: hbDeckG, matrix: bakeHb(0, 0, 0) },
+      { geometry: hbNoseG, matrix: bakeHb(0, 0.01, 0.92, -0.06, 0, 0) },
+      { geometry: hbTailG, matrix: bakeHb(0, 0.03, -0.82, 0.16, 0, 0) },
+      { geometry: hbFinG, matrix: bakeHb(-0.36, 0.02, -0.34, 0, 0.28, -0.18) },
+      { geometry: hbFinG, matrix: bakeHb(0.36, 0.02, -0.34, 0, -0.28, 0.18) },
+    ]);
+    hbDeckG.dispose();
+    hbNoseG.dispose();
+    hbTailG.dispose();
+    hbFinG.dispose();
+
+    const hbDeckMat = new THREE.MeshStandardMaterial({
+      color: 0xe8f4f5,
+      emissive: 0x165e6b,
+      emissiveIntensity: 0.32,
+      roughness: 0.34,
+      metalness: 0.28,
+      flatShading: true,
+    });
+    applyFresnelRim(hbDeckMat, 1.0);
+    const hbDeckMesh = new THREE.Mesh(mergedBoardGeom, hbDeckMat);
+    hbDeckMesh.castShadow = true;
+    hbDeckMesh.receiveShadow = false;
+
+    // Glowing cyan energy core strips + underside hover thruster ring (1 merged draw call)
+    const hbStripG = new THREE.BoxGeometry(0.11, 0.095, 1.32);
+    const hbRingG = new THREE.TorusGeometry(0.38, 0.04, 5, 18);
+    hbRingG.rotateX(Math.PI / 2);
+    const hbSideGlowG = new THREE.BoxGeometry(0.06, 0.06, 0.48);
+    const mergedGlowGeom = mergeStaticGeometries([
+      { geometry: hbStripG, matrix: bakeHb(0, 0.005, 0.06) },
+      { geometry: hbRingG, matrix: bakeHb(0, -0.08, -0.05) },
+      { geometry: hbSideGlowG, matrix: bakeHb(-0.48, 0.03, -0.36, 0, 0.28, 0) },
+      { geometry: hbSideGlowG, matrix: bakeHb(0.48, 0.03, -0.36, 0, -0.28, 0) },
+    ]);
+    hbStripG.dispose();
+    hbRingG.dispose();
+    hbSideGlowG.dispose();
+
+    this.hoverGlowMat = new THREE.MeshBasicMaterial({
+      color: 0x5efcff,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    });
+    const hbGlowMesh = new THREE.Mesh(mergedGlowGeom, this.hoverGlowMat);
+
+    // Twin glowing additive wing-trails streaming off the rear fin tips (1 merged draw call!)
+    const hbTrailHalf = new THREE.PlaneGeometry(0.22, 2.8);
+    hbTrailHalf.rotateX(Math.PI / 2);
+    hbTrailHalf.translate(0, 0, -1.4);
+    const mergedTrailGeom = mergeStaticGeometries([
+      { geometry: hbTrailHalf, matrix: bakeHb(-0.46, 0.03, -0.58) },
+      { geometry: hbTrailHalf, matrix: bakeHb(0.46, 0.03, -0.58) },
+    ]);
+    hbTrailHalf.dispose();
+
+    this.hoverTrailMat = new THREE.MeshBasicMaterial({
+      color: 0x62fbff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.hoverTrails = new THREE.Mesh(mergedTrailGeom, this.hoverTrailMat);
+    this.hoverTrails.renderOrder = 4;
+    this.hoverTrails.visible = false;
+
+    this.hoverboardGroup.position.set(0, 0.06, 0);
+    this.hoverboardGroup.add(hbDeckMesh, hbGlowMesh, this.hoverTrails);
+    this.hoverboardGroup.visible = false;
+    this.root.add(this.hoverboardGroup);
   }
 
   private buildFallback(): void {
@@ -810,7 +909,10 @@ export class CharacterMesh {
     isSliding = false,
     isClimbing = false,
     isMantling = false,
-    climbPhase = 0
+    climbPhase = 0,
+    isMounted = false,
+    isHoverBoosting = false,
+    boardPitch = 0
   ): void {
     // Animate pooled Wind Vault swirling boot ring
     if (this.windVaultTimer > 0) {
@@ -823,6 +925,41 @@ export class CharacterMesh {
       this.windVaultMat.opacity = (1 - p) * (1 - p) * 0.92;
       if (this.windVaultTimer <= 0) {
         this.windVaultRing.visible = false;
+      }
+    }
+
+    // Animate Wind-Hoverboard summon scale, glow pulse, and twin boost wing-trails
+    const targetHover = isMounted ? 1 : 0;
+    this.hoverBlend = THREE.MathUtils.lerp(this.hoverBlend, targetHover, 1 - Math.exp(-15 * dt));
+    const hbVis = this.hoverBlend > 0.02;
+    this.hoverboardGroup.visible = hbVis;
+    if (hbVis) {
+      const s = 0.4 + this.hoverBlend * 0.6;
+      const bob = Math.sin(elapsedTime * 5.6) * 0.045;
+      this.hoverboardGroup.scale.set(s, s, s);
+      this.hoverboardGroup.position.y = 0.06 + bob;
+      this.hoverboardGroup.rotation.x = THREE.MathUtils.lerp(
+        this.hoverboardGroup.rotation.x,
+        boardPitch + (isHoverBoosting ? -0.1 : 0),
+        1 - Math.exp(-10 * dt)
+      );
+      this.hoverGlowMat.color.setHex(isHoverBoosting ? 0xb8ffff : 0x5efcff);
+      this.hoverGlowMat.opacity = isHoverBoosting
+        ? 0.98
+        : 0.78 + Math.sin(elapsedTime * 7.5) * 0.14;
+
+      const speedRatio = Math.min(1, horizSpeed / 15.0);
+      const trailAlpha = isHoverBoosting
+        ? 0.88 * (0.85 + 0.15 * Math.sin(elapsedTime * 20))
+        : speedRatio > 0.25
+          ? (speedRatio - 0.25) * 0.52
+          : 0;
+      this.hoverTrails.visible = trailAlpha > 0.02;
+      if (this.hoverTrails.visible) {
+        this.hoverTrailMat.opacity = trailAlpha * this.hoverBlend;
+        this.hoverTrailMat.color.setHex(isHoverBoosting ? 0xa6ffff : 0x58f4ee);
+        const lenScale = isHoverBoosting ? 1.55 : 0.65 + speedRatio * 0.55;
+        this.hoverTrails.scale.set(isHoverBoosting ? 1.35 : 1.0, 1, lenScale);
       }
     }
 
@@ -939,8 +1076,14 @@ export class CharacterMesh {
       this.rightTrail.visible = trailAlpha > 0.01;
     }
 
-    // Smooth lean-into-turns while gliding, running, sprinting, and slope-sliding!
-    const bankAngle = isGliding ? turnBank * 1.15 : isClimbing || isMantling ? 0 : turnBank;
+    // Smooth lean-into-turns while hoverboarding, gliding, running, sprinting, and slope-sliding!
+    const bankAngle = isMounted
+      ? turnBank * 1.25
+      : isGliding
+        ? turnBank * 1.15
+        : isClimbing || isMantling
+          ? 0
+          : turnBank;
     this.root.rotation.z = THREE.MathUtils.lerp(this.root.rotation.z, bankAngle, 1 - Math.exp(-11 * dt));
     this.gliderGroup.rotation.x = THREE.MathUtils.lerp(
       this.gliderGroup.rotation.x,
@@ -948,12 +1091,22 @@ export class CharacterMesh {
       1 - Math.exp(-8 * dt)
     );
 
-    // Subtle crouch drop during downhill Slope Slide
-    const targetModelY = isSliding ? -0.26 : 0;
+    // Lift explorer onto hoverboard deck with cool sideways surfer stance; crouch during Slope Slide
+    const targetModelY = isMounted
+      ? 0.1 + Math.sin(elapsedTime * 5.6) * 0.045
+      : isSliding
+        ? -0.26
+        : 0;
     this.modelContainer.position.y = THREE.MathUtils.lerp(
       this.modelContainer.position.y,
       targetModelY,
       1 - Math.exp(-14 * dt)
+    );
+    const targetSurferYaw = isMounted && !isAttacking ? 0.46 : 0;
+    this.modelContainer.rotation.y = THREE.MathUtils.lerp(
+      this.modelContainer.rotation.y,
+      targetSurferYaw,
+      1 - Math.exp(-12 * dt)
     );
 
     if (this.isLoaded && this.mixer) {
@@ -966,6 +1119,10 @@ export class CharacterMesh {
       } else if (isClimbing) {
         this.transitionTo('idle', 0.14);
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.14, 1 - Math.exp(-12 * dt));
+      } else if (isMounted) {
+        this.transitionTo('idle', 0.14);
+        const riderTilt = isHoverBoosting ? 0.24 : horizSpeed > 3 ? 0.14 : 0.04;
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, riderTilt, 1 - Math.exp(-12 * dt));
       } else if (isSliding) {
         this.transitionTo('idle', 0.12);
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, -0.34, 1 - Math.exp(-14 * dt));
@@ -1003,7 +1160,7 @@ export class CharacterMesh {
 
       this.mixer.update(dt);
 
-      // Procedural climbing limb reach over the skeletal rig
+      // Procedural climbing / hoverboard balance / soaring pose over the skeletal rig
       if (isClimbing) {
         const reach = Math.sin(climbPhase);
         if (this.upperArmL) {
@@ -1017,6 +1174,16 @@ export class CharacterMesh {
         }
         if (this.upperLegR) {
           this.aimBoneInRootSpace(this.upperLegR, 0.14, -0.58 + reach * 0.25, 0.45, 0.72);
+        }
+      } else if (this.hoverBlend > 0.08 && !isAttacking) {
+        // Athletic hover-surf balance arms
+        const hw = this.hoverBlend * 0.72;
+        const armSway = Math.sin(elapsedTime * 4.2) * 0.08;
+        if (this.upperArmL) {
+          this.aimBoneInRootSpace(this.upperArmL, -0.74, -0.22 + armSway, -0.25, hw);
+        }
+        if (this.upperArmR) {
+          this.aimBoneInRootSpace(this.upperArmR, 0.74, -0.22 - armSway, 0.2, hw);
         }
       } else if (this.gliderBlend > 0.02) {
         // Graceful soaring pose for backpack wings: arms swept slightly outward & back, legs trailing
@@ -1044,6 +1211,13 @@ export class CharacterMesh {
       this.fbRightArm.rotation.x = -2.2 - reach;
       this.fbLeftLeg.rotation.x = -0.35 - reach * 0.6;
       this.fbRightLeg.rotation.x = -0.35 + reach * 0.6;
+      return;
+    }
+    if (isMounted) {
+      this.fbLeftArm.rotation.z = -0.68;
+      this.fbRightArm.rotation.z = 0.68;
+      this.fbLeftLeg.rotation.x = 0.14;
+      this.fbRightLeg.rotation.x = -0.14;
       return;
     }
     if (isGliding) {

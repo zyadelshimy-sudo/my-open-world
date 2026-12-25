@@ -32,7 +32,7 @@
         <div class="hud-counters-row">
           <div id="shard-counter" aria-label="Wind Shards collected">
             <span class="shard-star" aria-hidden="true">✦</span>
-            <span id="shard-count-text">0 / 24</span>
+            <span id="shard-count-text">0 / 30</span>
           </div>
           <div id="essence-counter" aria-label="Aether Essence collected" title="Aether Essence">
             <span class="essence-gem" aria-hidden="true">◆</span>
@@ -558,6 +558,27 @@
           </button>
 
           <button
+            id="btn-mount"
+            class="action-btn action-btn--mount"
+            type="button"
+            aria-label="Summon or dismount Wind-Hoverboard"
+            aria-pressed="false"
+            title="Wind-Hoverboard Mount (C)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon btn-icon--sm">
+              <path
+                d="M3 14.5c2.2-2.4 5.5-3.5 9-3.5s6.8 1.1 9 3.5l-2.1 2c-1.8-1.4-4.2-2.1-6.9-2.1s-5.1.7-6.9 2.1L3 14.5zm4.5 4.2h9M9 7.5l3-2.5 3 2.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span id="btn-mount-label">BOARD</span>
+          </button>
+
+          <button
             id="btn-attack"
             class="action-btn action-btn--attack"
             type="button"
@@ -576,7 +597,7 @@
 
       <!-- Subtle Desktop Hint (hidden on coarse touch devices) -->
       <div id="desktop-hint" aria-hidden="true">
-        WASD Move · Click/J Attack · Right-Click/Q Gust · E Roll · Space Jump/Glide · F Chest · I Journal · R Rest · Drag Look
+        WASD Move · C Hoverboard · Click/J Attack · Right-Click/Q Gust · E Roll/Boost · Space Jump/Glide · F Chest · I Journal · Drag Look
       </div>
     </div>
 

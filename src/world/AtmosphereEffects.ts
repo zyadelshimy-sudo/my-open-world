@@ -135,18 +135,21 @@ export class AtmosphereEffects {
     scene.add(this.pollenPoints);
   }
 
+  private isSky = false;
+  private readonly skyMoteColor = new THREE.Color(0xa6fff6);
   private weatherSpeed = 1.0;
   private weatherOpacityBoost = 0.0;
 
   public setEnvironment(
     nightFactor: number,
-    biome: 'emerald' | 'sunstone' | 'frostpeak',
+    biome: 'emerald' | 'sunstone' | 'frostpeak' | 'skybound',
     weatherSpeed = 1.0,
     weatherOpacityBoost = 0.0
   ): void {
     this.nightFactor = nightFactor;
     this.isFrost = biome === 'frostpeak';
     this.isDesert = biome === 'sunstone';
+    this.isSky = biome === 'skybound';
     this.weatherSpeed = weatherSpeed;
     this.weatherOpacityBoost = weatherOpacityBoost;
 
@@ -156,6 +159,9 @@ export class AtmosphereEffects {
     if (this.isFrost) {
       this.pollenMat.color.copy(this.snowColor);
       this.pollenMat.size = 0.34 + weatherOpacityBoost * 0.24;
+    } else if (this.isSky) {
+      this.pollenMat.color.copy(this.skyMoteColor).lerp(this.dayPollenColor, 0.25);
+      this.pollenMat.size = 0.34 + nightFactor * 0.14;
     } else if (this.isDesert) {
       this.pollenMat.color.copy(this.desertDustColor).lerp(this.nightFireflyColor, nightFactor * 0.5);
       this.pollenMat.size = 0.26 + nightFactor * 0.12 + weatherOpacityBoost * 0.14;

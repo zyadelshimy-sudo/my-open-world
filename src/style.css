@@ -389,6 +389,25 @@ body,
   border-color: rgba(114, 242, 236, 0.66);
 }
 
+.action-btn--mount {
+  right: 152px;
+  bottom: 10px;
+  width: 52px;
+  height: 52px;
+  min-width: 52px;
+  min-height: 52px;
+  font-size: 8.5px;
+  background: rgba(20, 66, 86, 0.78);
+  border-color: rgba(110, 247, 236, 0.68);
+}
+
+.action-btn--mount.is-mounted {
+  background: rgba(40, 178, 176, 0.88);
+  border-color: #ffffff;
+  color: #071e24;
+  box-shadow: 0 0 18px rgba(78, 242, 224, 0.65);
+}
+
 .action-btn--gust.is-cooldown {
   opacity: 0.72;
   background: rgba(18, 28, 40, 0.8);
@@ -426,6 +445,12 @@ body,
   background: rgba(42, 168, 162, 0.78);
   border-color: var(--accent-teal);
   box-shadow: 0 0 16px rgba(78, 242, 224, 0.45);
+}
+
+.action-btn.is-boosting {
+  background: rgba(46, 198, 206, 0.88);
+  border-color: #e6ffff;
+  box-shadow: 0 0 18px rgba(96, 252, 255, 0.62);
 }
 
 .action-btn.is-pressed {

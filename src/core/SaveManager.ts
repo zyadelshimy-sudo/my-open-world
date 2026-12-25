@@ -274,7 +274,7 @@ export class SaveManager {
           isActive: slotId === this.activeSlot,
           actLabel: 'Empty Slot',
           shardsCollected: 0,
-          shardsTotal: 24,
+          shardsTotal: 30,
           hearts: 5,
           playtimeSeconds: 0,
           playtimeLabel: '0s',
@@ -305,7 +305,7 @@ export class SaveManager {
         // Use default
       }
 
-      // Parse Shards (X/24)
+      // Parse Shards (X/30)
       let shardsCollected = 0;
       try {
         const shardsRaw = data['windcrest_collected_shards_v1'];
@@ -337,7 +337,7 @@ export class SaveManager {
         isActive: slotId === this.activeSlot,
         actLabel,
         shardsCollected,
-        shardsTotal: 24,
+        shardsTotal: 30,
         hearts,
         playtimeSeconds: playtime,
         playtimeLabel: formatPlaytime(playtime),

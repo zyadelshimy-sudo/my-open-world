@@ -61,7 +61,7 @@ export class QuestSystem {
     | 'claim_sol' = 'none';
 
   private currentShards = 0;
-  private totalShards = 24;
+  private totalShards = 30;
   private bestGlideSeconds = 0;
   private litBraziers = 0;
   private lastPillText = '';

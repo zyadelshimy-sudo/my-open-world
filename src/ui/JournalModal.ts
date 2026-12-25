@@ -457,6 +457,13 @@ export class JournalModal {
     const gearRows: Array<[string, string]> = [
       ['⚔ Weapon', `${this.upgrades.getBladeTierName()} (${Math.round(this.upgrades.getMeleeDamageMultiplier() * 100)}% DMG)`],
       ['🪽 Glider Wings', wingDisplay],
+      ['🛹 Mount', 'Wind-Hoverboard · Land & Ocean'],
+      [
+        '🦉 Companion',
+        this.upgrades.isSpiritOwlUnlocked()
+          ? 'Spirit Owl · Treasure Sense & Combat Assist'
+          : 'Locked · Elowen’s Forge (80 ◆)',
+      ],
       ['♥ Vitality', `${this.upgrades.getMaxHearts()} / 8 Max Hearts`],
       ['🌀 Gale Mastery', `${Math.round(this.upgrades.getGustDamageMultiplier() * 100)}% DMG · ${this.upgrades.getGustCooldown().toFixed(1)}s CD`],
       ['⚡ Endurance', `${Math.round((1 + this.upgrades.getTier('endurance') * 0.25) * 100)}% Stamina Pool`],

@@ -89,6 +89,9 @@ export class WeatherSystem {
         } else if (biome === 'sunstone') {
           this.targetWeather = 'desert_breeze';
           this.cycleTimer = 50;
+        } else if (biome === 'skybound') {
+          this.targetWeather = 'clear';
+          this.cycleTimer = 60;
         } else if (this.targetWeather === 'frost_snow' || this.targetWeather === 'desert_breeze') {
           this.targetWeather = 'coastal_mist';
           this.cycleTimer = 42;
@@ -102,6 +105,8 @@ export class WeatherSystem {
           this.targetWeather = this.targetWeather === 'clear' ? 'coastal_mist' : 'clear';
         } else if (biome === 'sunstone') {
           this.targetWeather = this.targetWeather === 'clear' ? 'desert_breeze' : 'clear';
+        } else if (biome === 'skybound') {
+          this.targetWeather = 'clear';
         } else {
           this.targetWeather = this.targetWeather === 'frost_snow' ? 'clear' : 'frost_snow';
         }

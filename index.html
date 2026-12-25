@@ -62,10 +62,36 @@
         </div>
         <div class="compass-meta">
           <span id="compass-heading">N</span>
-          <span class="compass-sep">•</span>
-          <span id="landmark-distance">Tower 0m</span>
+          <span class="compass-sep" aria-hidden="true">•</span>
+          <span id="landmark-distance">
+            <span id="landmark-label">Tower</span>
+            <span id="landmark-meters">0m</span>
+          </span>
         </div>
       </header>
+
+      <!-- Act IV Boss Health Bar with Phase Markers (65% & 30%) -->
+      <section id="boss-hud" aria-label="Boss Health" hidden>
+        <div class="boss-hud-header">
+          <span class="boss-hud-name">ANCIENT STORM GUARDIAN</span>
+          <span id="boss-phase-label" class="boss-hud-phase">PHASE I · TEMPEST AWAKENS</span>
+        </div>
+        <div class="boss-hp-track">
+          <div id="boss-hp-fill" class="boss-hp-fill"></div>
+          <span class="boss-phase-tick boss-phase-tick--p2" aria-hidden="true"></span>
+          <span class="boss-phase-tick boss-phase-tick--p3" aria-hidden="true"></span>
+        </div>
+      </section>
+
+      <!-- Active Aerial Sky-Ring Glide Trial Live Timer HUD -->
+      <section id="trial-hud" aria-label="Glide Trial Progress" hidden>
+        <div class="trial-hud-row">
+          <span id="trial-hud-name" class="trial-hud-name">Watchtower Plunge</span>
+          <span id="trial-hud-rings" class="trial-hud-rings">0 / 8</span>
+          <span id="trial-hud-timer" class="trial-hud-timer">0.0s</span>
+          <button id="trial-hud-cancel" type="button" class="trial-cancel-btn" aria-label="Cancel Glide Trial">✕</button>
+        </div>
+      </section>
 
       <!-- Region Discovery Banner -->
       <div id="region-banner" aria-live="polite" aria-hidden="true">
@@ -180,6 +206,8 @@
             ☀ Time
           </button>
         </div>
+        <button id="btn-boss-challenge" type="button" hidden>⚡ Challenge Storm Guardian</button>
+        <button id="btn-start-trial" type="button" hidden>🪽 Start Glide Trial</button>
         <button id="btn-forge" type="button" hidden>⚒ Runic Forge</button>
         <button id="btn-open-chest" type="button" hidden>🧰 Open Chest</button>
         <button id="btn-talk" type="button" hidden>Talk</button>
@@ -319,6 +347,10 @@
               <span class="settings-label">Frost-Wing Glider</span>
               <input id="settings-frost-wing" type="checkbox" class="settings-switch" />
             </label>
+            <label id="settings-storm-crown-row" class="settings-toggle-row" for="settings-storm-crown" hidden>
+              <span class="settings-label">👑 Storm-Crown Glider</span>
+              <input id="settings-storm-crown" type="checkbox" class="settings-switch" />
+            </label>
           </div>
 
           <div class="settings-danger">
@@ -356,6 +388,39 @@
               Exit App
             </button>
           </div>
+        </div>
+      </dialog>
+
+      <!-- Windcrest Restored — Victory Summary Modal (Native <dialog>, zero CSS blur) -->
+      <dialog id="victory-modal" closedby="any" aria-labelledby="victory-title">
+        <div class="victory-panel">
+          <div class="victory-emblem" aria-hidden="true">👑</div>
+          <h1 id="victory-title" class="victory-title">Windcrest Restored</h1>
+          <p class="victory-subtitle">Victory · The Ancient Storm Guardian Falls</p>
+          <div class="victory-stats-grid">
+            <div class="victory-stat">
+              <span class="victory-stat-label">✦ Wind Shards</span>
+              <span id="victory-shards-val" class="victory-stat-val">0 / 24</span>
+            </div>
+            <div class="victory-stat">
+              <span class="victory-stat-label">🧰 Chests</span>
+              <span id="victory-chests-val" class="victory-stat-val">0 / 15</span>
+            </div>
+            <div class="victory-stat">
+              <span class="victory-stat-label">⚒ Upgrades</span>
+              <span id="victory-upgrades-val" class="victory-stat-val">0 / 15</span>
+            </div>
+            <div class="victory-stat">
+              <span class="victory-stat-label">⏱ Boss Clear</span>
+              <span id="victory-time-val" class="victory-stat-val">0.0s</span>
+            </div>
+          </div>
+          <div id="victory-reward-note" class="victory-reward-note">
+            👑 Legendary Storm-Crown Glider Unlocked · +200 ◆ Aether Essence
+          </div>
+          <button id="victory-continue" type="button" class="victory-continue-btn" autofocus>
+            Continue Exploring
+          </button>
         </div>
       </dialog>
 

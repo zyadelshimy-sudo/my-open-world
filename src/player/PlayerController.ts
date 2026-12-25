@@ -103,6 +103,8 @@ export class PlayerController {
   private stepTimer = 0;
   private rippleTimer = 0;
   private turnBank = 0;
+  private glideBoostTimer = 0;
+  private glideBoostSpeed = 0;
 
   // 3-hit melee combo state
   private attackTimer = 0;
@@ -247,6 +249,54 @@ export class PlayerController {
     this.isRespawning = false;
   }
 
+  /**
+   * Refills stamina by a fraction (e.g. +0.25 per Sky-Ring) and clears exhaustion.
+   */
+  public refillStamina(amount: number): void {
+    this.stamina = Math.min(1.0, this.stamina + amount);
+    if (this.stamina > 0.15) {
+      this.isExhausted = false;
+    }
+  }
+
+  /**
+   * Triggers a forward speed burst + gentle upward glide lift (used when flying through a Sky-Ring).
+   */
+  public triggerGlideBoost(duration: number, boostSpeed: number, upwardLift = 1.8): void {
+    this.glideBoostTimer = Math.max(this.glideBoostTimer, duration);
+    this.glideBoostSpeed = Math.max(this.glideBoostSpeed, boostSpeed);
+    const fx = Math.sin(this.facingYaw);
+    const fz = Math.cos(this.facingYaw);
+    this.velocity.x = fx * boostSpeed;
+    this.velocity.z = fz * boostSpeed;
+    if (!this.isGrounded && this.velocity.y < upwardLift) {
+      this.velocity.y = upwardLift;
+    }
+  }
+
+  /**
+   * Launches the player smoothly into an active glide from a Sky-Ring Trial Gate facing ring #1.
+   */
+  public launchIntoGlide(x: number, y: number, z: number, facingYaw: number): void {
+    this.position.set(x, y, z);
+    this.facingYaw = facingYaw;
+    this.isGrounded = false;
+    this.isGliding = true;
+    this.isDashing = false;
+    this.isDodgeRolling = false;
+    this.isDiveAttacking = false;
+    this.attackTimer = 0;
+    this.attackBuffered = false;
+    this.airTime = 0.5;
+    this.stamina = 1.0;
+    this.isExhausted = false;
+    this.glideBoostTimer = 1.2;
+    this.glideBoostSpeed = 16.0;
+    this.velocity.set(Math.sin(facingYaw) * 15.5, 1.5, Math.cos(facingYaw) * 15.5);
+    this.mesh.root.position.copy(this.position);
+    this.mesh.root.rotation.y = this.facingYaw;
+  }
+
   private performMeleeSwing(audio: AudioManager): void {
     const step = this.comboStep;
     this.attackTimer = ATTACK_DURATIONS[step];
@@ -293,7 +343,8 @@ export class PlayerController {
     audio: AudioManager,
     dt: number,
     elapsedTime: number,
-    resolveEnemyCollisions?: (pos: THREE.Vector3, radius: number) => void
+    resolveEnemyCollisions?: (pos: THREE.Vector3, radius: number) => void,
+    extraUpdraftLift = 0
   ): void {
     const jumpPressed = input.consumeJump();
     const glideDashPressed = input.consumeGlideOrDash();
@@ -310,6 +361,7 @@ export class PlayerController {
     if (this.hurtIframeTimer > 0) this.hurtIframeTimer = Math.max(0, this.hurtIframeTimer - dt);
     if (this.gustCooldown > 0) this.gustCooldown = Math.max(0, this.gustCooldown - dt);
     if (this.diveHitCooldown > 0) this.diveHitCooldown = Math.max(0, this.diveHitCooldown - dt);
+    if (this.glideBoostTimer > 0) this.glideBoostTimer = Math.max(0, this.glideBoostTimer - dt);
 
     if (this.dashTimer > 0) {
       this.dashTimer = Math.max(0, this.dashTimer - dt);
@@ -510,7 +562,8 @@ export class PlayerController {
       targetSpeed = moveMag > 0.15 ? 2.2 : 0;
     } else if (this.isGliding) {
       const baseGlide = GLIDE_SPEED * this.glideSpeedMultiplier * this.upgradeGlideSpeedMultiplier;
-      targetSpeed = moveMag > 0.08 ? baseGlide * (0.65 + 0.35 * moveMag) : baseGlide * 0.6;
+      const effGlide = this.glideBoostTimer > 0 ? Math.max(baseGlide, this.glideBoostSpeed) : baseGlide;
+      targetSpeed = moveMag > 0.08 ? effGlide * (0.65 + 0.35 * moveMag) : effGlide * 0.72;
     } else if (moveMag > 0.05) {
       targetSpeed = wantsSprint ? SPRINT_SPEED : WALK_SPEED * (0.4 + 0.6 * moveMag);
     }
@@ -525,8 +578,8 @@ export class PlayerController {
     this.velocity.x = damp(this.velocity.x, targetVx, accel, dt);
     this.velocity.z = damp(this.velocity.z, targetVz, accel, dt);
 
-    // Thermal updraft lift ascending Frostpeak Summit
-    const updraft = biomeLandmarks.getUpdraftLift(this.position);
+    // Thermal updraft lift ascending Frostpeak Summit + Watchtower Boss Arena Updrafts
+    const updraft = Math.max(biomeLandmarks.getUpdraftLift(this.position), extraUpdraftLift);
     const inUpdraft = updraft > 0 && !this.isDiveAttacking;
     if (inUpdraft && !this.wasInUpdraft) {
       nativeBridge.hapticMedium();

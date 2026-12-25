@@ -102,6 +102,7 @@ export interface EnemyCombatHooks {
   onHitStop: (seconds: number, shake: number) => void;
   onEssenceCollected: (amount: number) => void;
   onEnemyDefeated?: (type: EnemyType, x: number, z: number) => void;
+  onCheckExternalGustHit?: (x: number, y: number, z: number, gustMultiplier: number) => boolean;
 }
 
 const ENEMY_CULL_DIST_SQ = 75 * 75;
@@ -1582,6 +1583,14 @@ export class EnemyManager {
       if (p.y < groundY + 0.15) {
         p.active = false;
         this.spawnParticles(p.x, groundY + 0.25, p.z, 10, 0.45, 0.98, 0.95, 4.2);
+        this.gustMesh.setMatrixAt(i, this.zeroMatrix);
+        continue;
+      }
+
+      // External combat target check (e.g. Ancient Storm Guardian & Phase 2 Shield Crystals)
+      if (this.hooks?.onCheckExternalGustHit?.(p.x, p.y, p.z, this.gustDamageMultiplier)) {
+        this.spawnParticles(p.x, p.y, p.z, 14, 0.48, 1.0, 0.95, 5.8);
+        p.active = false;
         this.gustMesh.setMatrixAt(i, this.zeroMatrix);
         continue;
       }

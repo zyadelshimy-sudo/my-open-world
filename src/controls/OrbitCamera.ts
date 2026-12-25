@@ -26,9 +26,44 @@ export class OrbitCamera {
   private shakeIntensity = 0;
   private shakePhase = 0;
 
+  // Cinematic Watchtower victory orbit state
+  private victoryOrbitActive = false;
+  private victoryAngle = 0;
+  private readonly victoryCenter = new THREE.Vector3();
+
   public applyLookDelta(dx: number, dy: number): void {
+    if (this.victoryOrbitActive) return;
     this.targetYaw -= dx * this.sensitivity;
     this.targetPitch = clamp(this.targetPitch + dy * this.sensitivity, this.minPitch, this.maxPitch);
+  }
+
+  /**
+   * Aligns camera behind a heading yaw (used when launching a Sky-Ring Glide Trial).
+   */
+  public alignBehindYaw(facingYaw: number, pitch = 0.16): void {
+    // Camera looks in (-sin(yaw), -cos(yaw)), so behind facingYaw is facingYaw + PI
+    const behind = facingYaw + Math.PI;
+    this.targetYaw = behind;
+    this.yaw = behind;
+    this.targetPitch = clamp(pitch, this.minPitch, this.maxPitch);
+    this.pitch = this.targetPitch;
+  }
+
+  /**
+   * Smoothly orbits the camera around the Watchtower during the post-boss golden sunrise victory cutscene.
+   */
+  public startVictoryOrbit(centerX: number, centerY: number, centerZ: number): void {
+    this.victoryOrbitActive = true;
+    this.victoryCenter.set(centerX, centerY + 11.5, centerZ);
+    this.victoryAngle = this.yaw;
+  }
+
+  public stopVictoryOrbit(): void {
+    this.victoryOrbitActive = false;
+  }
+
+  public isVictoryOrbitActive(): boolean {
+    return this.victoryOrbitActive;
   }
 
   /**
@@ -47,6 +82,19 @@ export class OrbitCamera {
     isDashing: boolean,
     dt: number
   ): void {
+    if (this.victoryOrbitActive) {
+      this.victoryAngle += dt * 0.48;
+      const radius = 26.5;
+      const camX = this.victoryCenter.x + Math.sin(this.victoryAngle) * radius;
+      const camZ = this.victoryCenter.z + Math.cos(this.victoryAngle) * radius;
+      const camY = this.victoryCenter.y + 5.5 + Math.sin(this.victoryAngle * 0.7) * 1.4;
+      this.desiredPos.set(camX, camY, camZ);
+      camera.position.lerp(this.desiredPos, 1 - Math.exp(-3.2 * dt));
+      this.lookTarget.set(this.victoryCenter.x, this.victoryCenter.y - 1.5, this.victoryCenter.z);
+      camera.lookAt(this.lookTarget);
+      return;
+    }
+
     if (!this.initialized) {
       this.smoothedTarget.set(playerPos.x, playerPos.y + 1.55, playerPos.z);
       this.initialized = true;

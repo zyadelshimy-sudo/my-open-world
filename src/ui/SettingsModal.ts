@@ -14,6 +14,7 @@ const PROGRESS_KEYS = [
   'windcrest_story_v1',
   'windcrest_upgrades_v1',
   'windcrest_chests_v1',
+  'windcrest_glide_trials_v1',
 ];
 
 export interface SettingsState {
@@ -27,14 +28,17 @@ export interface CosmeticUnlocks {
   goldenTrail: boolean;
   solarTrail: boolean;
   frostWing: boolean;
+  stormCrown: boolean;
   activeTrail: GliderTrailStyle;
   frostWingEnabled: boolean;
+  stormCrownEnabled: boolean;
 }
 
 export interface SettingsCallbacks {
   onSettingsChanged: (settings: SettingsState) => void;
   onTrailSelected: (style: GliderTrailStyle) => void;
   onFrostWingToggled: (enabled: boolean) => void;
+  onStormCrownToggled: (enabled: boolean) => void;
 }
 
 /**
@@ -63,6 +67,8 @@ export class SettingsModal {
   private readonly trailBtns: HTMLButtonElement[];
   private readonly frostWingRow: HTMLElement;
   private readonly frostWingCheckbox: HTMLInputElement;
+  private readonly stormCrownRow: HTMLElement;
+  private readonly stormCrownCheckbox: HTMLInputElement;
 
   private readonly resetTriggerBtn: HTMLButtonElement;
   private readonly resetConfirmBox: HTMLElement;
@@ -94,6 +100,8 @@ export class SettingsModal {
     );
     this.frostWingRow = document.getElementById('settings-frost-wing-row')!;
     this.frostWingCheckbox = document.getElementById('settings-frost-wing') as HTMLInputElement;
+    this.stormCrownRow = document.getElementById('settings-storm-crown-row')!;
+    this.stormCrownCheckbox = document.getElementById('settings-storm-crown') as HTMLInputElement;
 
     this.resetTriggerBtn = document.getElementById('settings-reset-btn') as HTMLButtonElement;
     this.resetConfirmBox = document.getElementById('settings-reset-confirm')!;
@@ -123,7 +131,8 @@ export class SettingsModal {
   }
 
   public syncCosmetics(unlocks: CosmeticUnlocks): void {
-    const anyUnlocked = unlocks.goldenTrail || unlocks.solarTrail || unlocks.frostWing;
+    const anyUnlocked =
+      unlocks.goldenTrail || unlocks.solarTrail || unlocks.frostWing || unlocks.stormCrown;
     this.cosmeticsSection.hidden = !anyUnlocked;
 
     for (const btn of this.trailBtns) {
@@ -139,6 +148,8 @@ export class SettingsModal {
 
     this.frostWingRow.hidden = !unlocks.frostWing;
     this.frostWingCheckbox.checked = unlocks.frostWingEnabled;
+    this.stormCrownRow.hidden = !unlocks.stormCrown;
+    this.stormCrownCheckbox.checked = unlocks.stormCrownEnabled;
   }
 
   private bindEvents(): void {
@@ -222,6 +233,11 @@ export class SettingsModal {
     this.frostWingCheckbox.addEventListener('change', () => {
       this.audio.playDialogueBlip(true);
       this.callbacks.onFrostWingToggled(this.frostWingCheckbox.checked);
+    });
+
+    this.stormCrownCheckbox.addEventListener('change', () => {
+      this.audio.playDialogueBlip(true);
+      this.callbacks.onStormCrownToggled(this.stormCrownCheckbox.checked);
     });
 
     this.resetTriggerBtn.addEventListener('click', () => {

@@ -168,6 +168,20 @@ export class UpgradeManager {
     return WING_TIER_NAMES[this.state.gliderWings];
   }
 
+  public getTotalUpgradesBought(): number {
+    return (
+      this.state.vitality +
+      this.state.windBlade +
+      this.state.galeMastery +
+      this.state.endurance +
+      this.state.gliderWings
+    );
+  }
+
+  public getMaxTotalUpgrades(): number {
+    return UPGRADE_DEFINITIONS.length * MAX_UPGRADE_TIER;
+  }
+
   private load(): void {
     try {
       const raw = localStorage.getItem(UPGRADE_STORAGE_KEY);

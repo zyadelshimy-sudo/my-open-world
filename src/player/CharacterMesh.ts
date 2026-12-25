@@ -109,8 +109,11 @@ export class CharacterMesh {
 
   private trailStyle: GliderTrailStyle = 'wind';
   private frostWingEnabled = false;
+  private stormCrownEnabled = false;
   private readonly solarColorA = new THREE.Color(0xff6b24);
   private readonly solarColorB = new THREE.Color(0xffd24d);
+  private readonly stormColorA = new THREE.Color(0x9b6eff);
+  private readonly stormColorB = new THREE.Color(0xffe46b);
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions: {
@@ -604,7 +607,27 @@ export class CharacterMesh {
     this.applyWingAppearance();
   }
 
+  /**
+   * Equips the legendary Storm-Crown Glider earned by defeating the Ancient Storm Guardian.
+   */
+  public setStormCrownGlider(enabled: boolean): void {
+    this.stormCrownEnabled = enabled;
+    this.applyWingAppearance();
+  }
+
   private applyWingAppearance(): void {
+    if (this.stormCrownEnabled) {
+      // Legendary Storm-Crown Glider: royal tempest indigo fabric + radiant crown-gold filigree
+      this.wingFabricMat.color.setHex(0x4b2eb8);
+      this.wingFabricMat.emissive.setHex(0x3a1c96);
+      this.wingFabricMat.emissiveIntensity = 0.55;
+      this.trimMat.color.setHex(0xffe066);
+      this.trimMat.emissive.setHex(0xffb82e);
+      this.trimMat.emissiveIntensity = 1.25;
+      this.sparMat.color.setHex(0xd9b04c);
+      return;
+    }
+
     if (this.frostWingEnabled && this.wingUpgradeTier === 0) {
       this.wingFabricMat.color.setHex(0xdaf4ff);
       this.wingFabricMat.emissive.setHex(0x2898c8);
@@ -738,17 +761,21 @@ export class CharacterMesh {
       this.leftWingPivot.visible = true;
       this.rightWingPivot.visible = true;
 
-      // Subtle translucent wingtip wind ribbons (with dynamic Solar Flare pulse when equipped)
+      // Subtle translucent wingtip wind ribbons (with dynamic Solar Flare or Storm-Crown pulse)
       const isSolar = this.trailStyle === 'solar';
-      const trailPeak = isSolar ? 0.68 : 0.48;
-      const pulseSpeed = isSolar ? 14.0 : 9.0;
+      const trailPeak = this.stormCrownEnabled ? 0.78 : isSolar ? 0.68 : 0.48;
+      const pulseSpeed = this.stormCrownEnabled ? 16.0 : isSolar ? 14.0 : 9.0;
       const trailAlpha = b > 0.15 ? (b - 0.15) * trailPeak * (0.82 + 0.18 * Math.sin(elapsedTime * pulseSpeed)) : 0;
-      if (isSolar && trailAlpha > 0.01) {
+      if (this.stormCrownEnabled && trailAlpha > 0.01) {
+        const flicker = 0.5 + 0.5 * Math.sin(elapsedTime * 14.5);
+        this.leftTrailMat.color.copy(this.stormColorA).lerp(this.stormColorB, flicker);
+        this.rightTrailMat.color.copy(this.stormColorA).lerp(this.stormColorB, 1 - flicker * 0.7);
+        this.trimMat.emissiveIntensity = 1.15 + 0.35 * Math.sin(elapsedTime * 6.5);
+      } else if (isSolar && trailAlpha > 0.01) {
         const flicker = 0.5 + 0.5 * Math.sin(elapsedTime * 11.5);
         this.leftTrailMat.color.copy(this.solarColorA).lerp(this.solarColorB, flicker);
         this.rightTrailMat.color.copy(this.solarColorA).lerp(this.solarColorB, 1 - flicker * 0.6);
-      }
-      if (this.frostWingEnabled) {
+      } else if (this.frostWingEnabled) {
         this.trimMat.emissiveIntensity = 0.68 + 0.22 * Math.sin(elapsedTime * 4.5);
       }
       this.leftTrailMat.opacity = trailAlpha;

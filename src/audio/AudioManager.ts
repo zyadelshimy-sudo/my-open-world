@@ -829,4 +829,256 @@ export class AudioManager {
       osc.stop(start + 1.5);
     }
   }
+
+  /**
+   * Deep storm-construct awakening roar & thunder rumble when the Ancient Storm Guardian appears or shifts phase.
+   */
+  public playBossRoar(phase = 1): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const baseFreq = phase === 3 ? 82 : phase === 2 ? 92 : 74;
+    const osc = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    osc2.type = 'triangle';
+    osc.frequency.setValueAtTime(baseFreq * 1.35, now);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.65, now + 0.85);
+    osc2.frequency.setValueAtTime(baseFreq * 2.02, now);
+    osc2.frequency.exponentialRampToValueAtTime(baseFreq * 1.15, now + 0.85);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(520 + phase * 180, now);
+    filter.frequency.exponentialRampToValueAtTime(160, now + 0.9);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+
+    osc.connect(filter);
+    osc2.connect(filter);
+    filter.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc2.start(now);
+    osc.stop(now + 1.0);
+    osc2.stop(now + 1.0);
+
+    // Filtered thunder crackle
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const nFilter = this.ctx.createBiquadFilter();
+    nFilter.type = 'lowpass';
+    nFilter.frequency.setValueAtTime(680, now);
+    nFilter.frequency.exponentialRampToValueAtTime(180, now + 0.85);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.26, now + 0.05);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    src.connect(nFilter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 0.8, 0.95);
+  }
+
+  /**
+   * Electric crackle discharge when the Storm Guardian launches a lightning orb volley.
+   */
+  public playBossLightningVolley(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.2);
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1400, now);
+    filter.Q.value = 1.8;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(filter).connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  /**
+   * High-impact crystalline explosion when a Phase 2 Storm Shield Crystal shatters.
+   */
+  public playBossCrystalShatter(staggeredBoss = false): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = staggeredBoss ? [1046.5, 1318.51, 1567.98, 2093.0] : [880, 1174.66, 1479.98];
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.035;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(notes[i], start);
+      osc.frequency.exponentialRampToValueAtTime(notes[i] * 0.72, start + 0.34);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.16, start + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.38);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.42);
+    }
+
+    if (staggeredBoss) {
+      this.playShockwaveSlam();
+    }
+  }
+
+  /**
+   * Tense rising harmonic telegraph right before Phase 3's sweeping storm beam.
+   */
+  public playBossBeamCharge(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(180, now);
+    osc.frequency.exponentialRampToValueAtTime(860, now + 0.78);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(420, now);
+    filter.frequency.exponentialRampToValueAtTime(2200, now + 0.78);
+    filter.Q.value = 2.6;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.15, now + 0.55);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.82);
+
+    osc.connect(filter).connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.85);
+  }
+
+  /**
+   * Sweeping electric plasma roar during Phase 3's beam sweep.
+   */
+  public playBossBeamFire(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1250, now);
+    filter.frequency.exponentialRampToValueAtTime(480, now + 1.25);
+    filter.Q.value = 1.4;
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.24, now + 0.08);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 1.3);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 0.5, 1.35);
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.linearRampToValueAtTime(112, now + 1.25);
+    const lpf = this.ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(560, now);
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.3);
+    osc.connect(lpf).connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 1.32);
+  }
+
+  /**
+   * Radiant triumphant sunrise fanfare when defeating the Ancient Storm Guardian.
+   */
+  public playBossVictoryFanfare(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const chord = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+    for (let i = 0; i < chord.length; i++) {
+      const start = now + i * 0.09;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(chord[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(i >= 6 ? 0.14 : 0.12, start + 0.035);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 2.1);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 2.2);
+    }
+  }
+
+  /**
+   * Rising pentatonic chime played each time the player flies through a Sky-Ring during a Glide Trial.
+   */
+  public playTrialRingChime(ringIndex: number, totalRings: number): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    // C major pentatonic climbing across 2 octaves
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
+    const idx = Math.max(0, Math.min(scale.length - 1, ringIndex));
+    const freq = scale[idx];
+
+    const osc = this.ctx.createOscillator();
+    const over = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const g2 = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.17, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
+
+    over.type = 'triangle';
+    over.frequency.setValueAtTime(freq * 1.5, now + 0.025);
+    g2.gain.setValueAtTime(0.001, now + 0.025);
+    g2.gain.linearRampToValueAtTime(ringIndex >= totalRings - 1 ? 0.14 : 0.08, now + 0.045);
+    g2.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+
+    osc.connect(g).connect(this.masterGain);
+    over.connect(g2).connect(this.masterGain);
+    osc.start(now);
+    over.start(now + 0.025);
+    osc.stop(now + 0.6);
+    over.stop(now + 0.54);
+  }
+
+  /**
+   * Celebratory chime chord on finishing a Sky-Ring Glide Trial (brighter for Silver & Gold medals).
+   */
+  public playTrialComplete(medal: 'gold' | 'silver' | 'bronze'): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes =
+      medal === 'gold'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
+        : medal === 'silver'
+          ? [440.0, 554.37, 659.25, 880.0, 1108.73]
+          : [392.0, 493.88, 587.33, 783.99];
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.068;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i >= notes.length - 2 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.15, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 1.05);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 1.1);
+    }
+  }
 }

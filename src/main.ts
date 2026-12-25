@@ -15,6 +15,8 @@ import { EnemyManager } from './world/EnemyManager';
 import { TreasureChests } from './world/TreasureChests';
 import { StoryManager } from './world/StoryManager';
 import { UpgradeManager } from './world/UpgradeManager';
+import { StormGuardianBoss } from './world/StormGuardianBoss';
+import { GlideTrials } from './world/GlideTrials';
 import { getBiomeAt } from './world/TerrainNoise';
 import { AudioManager } from './audio/AudioManager';
 import { PlayerController } from './player/PlayerController';
@@ -33,6 +35,7 @@ import { PauseMenu } from './ui/PauseMenu';
 import { CombatHUD } from './ui/CombatHUD';
 import { ForgeModal } from './ui/ForgeModal';
 import { JournalModal } from './ui/JournalModal';
+import { VictoryModal, type VictorySummaryStats } from './ui/VictoryModal';
 import { nativeBridge } from './native/NativeBridge';
 import * as THREE from 'three';
 
@@ -43,6 +46,7 @@ const COSMETICS_STORAGE_KEY = 'windcrest_cosmetics_v1';
 interface CosmeticPrefs {
   trailStyle: GliderTrailStyle;
   frostWingEnabled: boolean;
+  stormCrownEnabled: boolean;
 }
 
 function loadCosmeticPrefs(): CosmeticPrefs {
@@ -57,12 +61,13 @@ function loadCosmeticPrefs(): CosmeticPrefs {
       return {
         trailStyle,
         frostWingEnabled: Boolean(p.frostWingEnabled),
+        stormCrownEnabled: Boolean(p.stormCrownEnabled),
       };
     }
   } catch {
     // Ignore storage errors
   }
-  return { trailStyle: 'wind', frostWingEnabled: false };
+  return { trailStyle: 'wind', frostWingEnabled: false, stormCrownEnabled: false };
 }
 
 function saveCosmeticPrefs(prefs: CosmeticPrefs): void {
@@ -101,12 +106,18 @@ const landmarkPuzzles = new LandmarkPuzzles(
 );
 const enemyManager = new EnemyManager(engine.scene, textures.pollenMap, audio);
 const treasureChests = new TreasureChests(engine.scene, textures.pollenMap, audio);
+const stormBoss = new StormGuardianBoss(engine.scene, textures.pollenMap, audio);
+const glideTrials = new GlideTrials(engine.scene, textures.pollenMap, audio);
 const storyManager = new StoryManager();
 const upgradeManager = new UpgradeManager();
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
-// Keep trees/boulders clear of all camps, Runic Forge, and all 15 Treasure Chests
-chunkManager.setExtraClearZones([...campNpcs.getClearZones(), ...treasureChests.getClearZones()]);
+// Keep trees/boulders clear of all camps, Runic Forge, all 15 Treasure Chests, and 3 Glide Trial Gates
+chunkManager.setExtraClearZones([
+  ...campNpcs.getClearZones(),
+  ...treasureChests.getClearZones(),
+  ...glideTrials.getClearZones(),
+]);
 
 const input = new InputManager(canvas);
 const touchControls = new TouchControls(input);
@@ -193,7 +204,14 @@ const journalModal = new JournalModal(storyManager, upgradeManager, audio, () =>
     bestGlideSeconds: questSystem.getBestGlideSeconds(),
     litBraziers: landmarkPuzzles.getLitBrazierCount(),
   },
+  glideTrials: glideTrials.getCourseSummaries(),
 }));
+
+let victoryCutsceneTimer = 0;
+let pendingVictoryStats: VictorySummaryStats | null = null;
+const victoryModal = new VictoryModal(audio, () => {
+  orbitCamera.stopVictoryOrbit();
+});
 
 if (questPillEl) {
   questPillEl.addEventListener('click', (e) => {
@@ -202,7 +220,7 @@ if (questPillEl) {
   });
 }
 
-// Wire 3-Act Storyline completion rewards & Watchtower Storm Citadel Seal
+// Wire 4-Act Storyline completion rewards & Watchtower Storm Citadel Seal
 storyManager.setCallbacks({
   onActCompleted: (evt) => {
     combatHud.addEssence(evt.essenceReward);
@@ -236,6 +254,8 @@ const worldMap = new WorldMap(
   audio,
   (b) => regionBanner.isDiscovered(b),
   (x, y, z) => {
+    glideTrials.cancelTrial();
+    if (stormBoss.isActive()) stormBoss.abortFight();
     chunkManager.prewarmAround(x, z);
     player.teleportTo(x, y, z);
     engine.followTarget(player.position);
@@ -251,11 +271,35 @@ const resolveDynamicCollisions = (pos: THREE.Vector3, radius: number): void => {
 };
 
 player.setCombatCallbacks({
-  getSoftLockTarget: (pos, fwdX, fwdZ, outPos) =>
-    enemyManager.getSoftLockTarget(pos, fwdX, fwdZ, outPos),
-  onMeleeSwing: (origin, facingYaw, comboStep, isDive) =>
-    enemyManager.handleMeleeSwing(origin, facingYaw, comboStep, isDive),
-  onDiveLand: (origin) => enemyManager.handleDiveLand(origin),
+  getSoftLockTarget: (pos, fwdX, fwdZ, outPos) => {
+    if (stormBoss.isActive() && stormBoss.getSoftLockTarget(pos, fwdX, fwdZ, outPos)) {
+      return true;
+    }
+    return enemyManager.getSoftLockTarget(pos, fwdX, fwdZ, outPos);
+  },
+  onMeleeSwing: (origin, facingYaw, comboStep, isDive) => {
+    enemyManager.handleMeleeSwing(origin, facingYaw, comboStep, isDive);
+    if (stormBoss.isActive()) {
+      stormBoss.handleMeleeSwing(
+        origin,
+        facingYaw,
+        comboStep,
+        isDive,
+        upgradeManager.getMeleeDamageMultiplier(),
+        upgradeManager.getTier('windBlade') * 0.25
+      );
+    }
+  },
+  onDiveLand: (origin) => {
+    enemyManager.handleDiveLand(origin);
+    if (stormBoss.isActive()) {
+      stormBoss.handleDiveLand(
+        origin,
+        upgradeManager.getMeleeDamageMultiplier(),
+        upgradeManager.getTier('windBlade') * 0.25
+      );
+    }
+  },
   onGustBlast: (origin, dirX, dirY, dirZ) =>
     enemyManager.spawnGustBlast(origin, dirX, dirY, dirZ),
   onDodgeDust: (origin) => enemyManager.spawnDodgeDust(origin),
@@ -264,6 +308,8 @@ player.setCombatCallbacks({
     orbitCamera.addShake(0.24);
   },
   onPlayerDefeated: () => {
+    stormBoss.abortFight();
+    glideTrials.cancelTrial();
     const camp = campNpcs.getNearestDiscoveredCampfire(player.position);
     combatHud.triggerRespawnSequence(camp.name, () => {
       const rp = camp.respawnPosition;
@@ -290,6 +336,82 @@ enemyManager.setCombatHooks({
   },
   onEnemyDefeated: (type) => {
     storyManager.recordEnemyDefeat(type);
+  },
+  onCheckExternalGustHit: (x, y, z, gustMult) =>
+    stormBoss.checkGustProjectileHit(x, y, z, gustMult),
+});
+
+stormBoss.setHooks({
+  onFightStarted: () => {
+    glideTrials.cancelTrial();
+    enemyManager.resetAllAggro();
+    player.refillStamina(1.0);
+  },
+  onPlayerHit: (damage, sourceX, sourceZ) => {
+    player.takeDamage(damage, sourceX, sourceZ, audio);
+  },
+  onHitStop: (seconds, shake) => {
+    if (seconds > hitStopTimer) hitStopTimer = seconds;
+    if (shake > 0) orbitCamera.addShake(shake);
+  },
+  onVictory: (clearTimeSeconds) => {
+    const res = storyManager.recordBossVictory(clearTimeSeconds);
+    const essenceReward = res.firstClear ? 200 : 50;
+    combatHud.addEssence(essenceReward);
+    if (res.firstClear) {
+      cosmeticPrefs.stormCrownEnabled = true;
+      saveCosmeticPrefs(cosmeticPrefs);
+      applyCosmetics();
+    }
+    dayNight.transitionToSunrise();
+    orbitCamera.startVictoryOrbit(
+      watchtower.worldPosition.x,
+      watchtower.worldPosition.y,
+      watchtower.worldPosition.z
+    );
+    combatHud.showBannerToast(
+      'Ancient Storm Guardian Defeated!',
+      res.firstClear ? 'Sunrise returns to Windcrest · Storm-Crown Glider Unlocked!' : 'Windcrest Skies Cleared!',
+      false
+    );
+    pendingVictoryStats = {
+      shardsCollected: windShards.getCollectedCount(),
+      shardsTotal: windShards.total,
+      chestsOpened: treasureChests.getOpenedCount(),
+      chestsTotal: treasureChests.total,
+      upgradesBought: upgradeManager.getTotalUpgradesBought(),
+      upgradesTotal: upgradeManager.getMaxTotalUpgrades(),
+      clearTimeSeconds,
+      bestTimeSeconds: res.bestTime,
+      firstClear: res.firstClear,
+      essenceReward,
+    };
+    victoryCutsceneTimer = 3.2;
+  },
+  onToast: (title, subtitle, isFrost = false) => {
+    combatHud.showBannerToast(title, subtitle, isFrost);
+  },
+});
+
+glideTrials.setHooks({
+  onStartLaunch: (x, y, z, yaw) => {
+    chunkManager.prewarmAround(x, z);
+    player.launchIntoGlide(x, y, z, yaw);
+    orbitCamera.alignBehindYaw(yaw, 0.14);
+    engine.followTarget(player.position);
+  },
+  onRingPass: (staminaRefill, boostDuration, boostSpeed, upwardLift) => {
+    player.refillStamina(staminaRefill);
+    player.triggerGlideBoost(boostDuration, boostSpeed, upwardLift);
+  },
+  onEssenceReward: (amount) => {
+    combatHud.addEssence(amount);
+  },
+  onToast: (title, subtitle, isFrost = false) => {
+    combatHud.showBannerToast(title, subtitle, isFrost);
+  },
+  onRecordsChanged: () => {
+    if (journalModal.isOpen()) journalModal.render();
   },
 });
 
@@ -318,6 +440,11 @@ const settingsModal = new SettingsModal(audio, {
     saveCosmeticPrefs(cosmeticPrefs);
     applyCosmetics();
   },
+  onStormCrownToggled: (enabled) => {
+    cosmeticPrefs.stormCrownEnabled = enabled;
+    saveCosmeticPrefs(cosmeticPrefs);
+    applyCosmetics();
+  },
 });
 
 const pauseMenu = new PauseMenu(audio, {
@@ -332,6 +459,10 @@ const pauseMenu = new PauseMenu(audio, {
 });
 
 nativeBridge.registerBackButton(() => {
+  if (victoryModal.isOpen()) {
+    victoryModal.close();
+    return;
+  }
   if (forgeModal.isOpen()) {
     forgeModal.close();
     return;
@@ -359,6 +490,7 @@ function applyCosmetics(): void {
   const goldenUnlocked = questSystem.state.goldenTrail;
   const solarUnlocked = landmarkPuzzles.state.solarCrownRaised;
   const frostUnlocked = landmarkPuzzles.state.frostWingUnlocked;
+  const stormCrownUnlocked = storyManager.state.stormCrownUnlocked;
 
   if (cosmeticPrefs.trailStyle === 'solar' && !solarUnlocked) {
     cosmeticPrefs.trailStyle = goldenUnlocked ? 'golden' : 'wind';
@@ -366,15 +498,19 @@ function applyCosmetics(): void {
     cosmeticPrefs.trailStyle = solarUnlocked ? 'solar' : 'wind';
   }
   const activeFrost = frostUnlocked && cosmeticPrefs.frostWingEnabled;
+  const activeStormCrown = stormCrownUnlocked && cosmeticPrefs.stormCrownEnabled;
 
   player.mesh.setTrailStyle(cosmeticPrefs.trailStyle);
   player.mesh.setFrostWingAccent(activeFrost);
+  player.mesh.setStormCrownGlider(activeStormCrown);
   settingsModal.syncCosmetics({
     goldenTrail: goldenUnlocked,
     solarTrail: solarUnlocked,
     frostWing: frostUnlocked,
+    stormCrown: stormCrownUnlocked,
     activeTrail: cosmeticPrefs.trailStyle,
     frostWingEnabled: activeFrost,
+    stormCrownEnabled: activeStormCrown,
   });
 }
 
@@ -543,6 +679,11 @@ const sunFogTint = new THREE.Color(0xe6b482);
 const frostFogTint = new THREE.Color(0xc8dce8);
 let lastNightIconState = false;
 
+const getTrialGatePos = (
+  id: 'watchtower_plunge' | 'canyon_run' | 'frostpeak_descent',
+  out: THREE.Vector3
+): boolean => glideTrials.getGatePosition(id, out);
+
 engine.start((dt, elapsed) => {
   const paused =
     worldMap.isOpen() ||
@@ -550,7 +691,19 @@ engine.start((dt, elapsed) => {
     settingsModal.isOpen() ||
     pauseMenu.isOpen() ||
     forgeModal.isOpen() ||
-    journalModal.isOpen();
+    journalModal.isOpen() ||
+    victoryModal.isOpen();
+
+  // Victory Sunrise Watchtower Orbit Cutscene timer
+  const inVictoryCutscene = victoryCutsceneTimer > 0;
+  if (!paused && inVictoryCutscene) {
+    victoryCutsceneTimer = Math.max(0, victoryCutsceneTimer - dt);
+    if (victoryCutsceneTimer === 0 && pendingVictoryStats) {
+      const stats = pendingVictoryStats;
+      pendingVictoryStats = null;
+      victoryModal.open(stats);
+    }
+  }
 
   // Tactile 35ms hit-stop micro-pause on melee impacts without dropping frame renders
   let simDt = dt;
@@ -560,30 +713,36 @@ engine.start((dt, elapsed) => {
   }
 
   if (!paused) {
-    input.update();
-    input.consumeLookDelta(lookDelta);
-    if (lookDelta.x !== 0 || lookDelta.y !== 0) {
-      orbitCamera.applyLookDelta(lookDelta.x, lookDelta.y);
-    }
+    if (!inVictoryCutscene) {
+      input.update();
+      input.consumeLookDelta(lookDelta);
+      if (lookDelta.x !== 0 || lookDelta.y !== 0) {
+        orbitCamera.applyLookDelta(lookDelta.x, lookDelta.y);
+      }
 
-    player.update(
-      input,
-      orbitCamera.yaw,
-      watchtower,
-      chunkManager,
-      campNpcs,
-      biomeLandmarks,
-      landmarkPuzzles,
-      waterEffects,
-      audio,
-      simDt,
-      elapsed,
-      resolveDynamicCollisions
-    );
+      const bossUpdraftLift = stormBoss.getUpdraftLift(player.position);
+      player.update(
+        input,
+        orbitCamera.yaw,
+        watchtower,
+        chunkManager,
+        campNpcs,
+        biomeLandmarks,
+        landmarkPuzzles,
+        waterEffects,
+        audio,
+        simDt,
+        elapsed,
+        resolveDynamicCollisions,
+        bossUpdraftLift
+      );
+      storyManager.update(player.position, watchtower.worldPosition.y);
+    }
     orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
-    storyManager.update(player.position, watchtower.worldPosition.y);
   }
 
+  // Feed Storm Guardian twilight storm tint & lightning sky flashes into DayNightCycle (zero PointLights)
+  dayNight.setStormState(stormBoss.getStormSkyTarget(), stormBoss.getSkyFlashIntensity());
   dayNight.update(
     dt,
     engine.skyUniforms,
@@ -605,14 +764,16 @@ engine.start((dt, elapsed) => {
     else if (discoveredBiome === 'frostpeak') campNpcs.discoverCampfire('frostpeak');
   });
 
-  if (biome === 'sunstone' && nf < 0.7) {
-    engine.fog.color.lerp(sunFogTint, 0.25 * (1 - nf));
-    (engine.scene.background as THREE.Color).copy(engine.fog.color);
-    engine.waterUniforms.uFogColor.value.copy(engine.fog.color);
-  } else if (biome === 'frostpeak' && nf < 0.7) {
-    engine.fog.color.lerp(frostFogTint, 0.35 * (1 - nf));
-    (engine.scene.background as THREE.Color).copy(engine.fog.color);
-    engine.waterUniforms.uFogColor.value.copy(engine.fog.color);
+  if (!stormBoss.isActive()) {
+    if (biome === 'sunstone' && nf < 0.7) {
+      engine.fog.color.lerp(sunFogTint, 0.25 * (1 - nf));
+      (engine.scene.background as THREE.Color).copy(engine.fog.color);
+      engine.waterUniforms.uFogColor.value.copy(engine.fog.color);
+    } else if (biome === 'frostpeak' && nf < 0.7) {
+      engine.fog.color.lerp(frostFogTint, 0.35 * (1 - nf));
+      (engine.scene.background as THREE.Color).copy(engine.fog.color);
+      engine.waterUniforms.uFogColor.value.copy(engine.fog.color);
+    }
   }
 
   if (timeToggleBtn) {
@@ -630,14 +791,30 @@ engine.start((dt, elapsed) => {
   campNpcs.update(player.position, engine.camera, dt, elapsed, nf);
   biomeLandmarks.update(player.position, elapsed, nf);
   landmarkPuzzles.update(player.position, dt, elapsed, nf, paused);
-  treasureChests.update(player.position, dt, elapsed, paused || player.isRespawning);
+  treasureChests.update(player.position, dt, elapsed, paused || player.isRespawning || stormBoss.isActive());
   enemyManager.update(player.position, player.getFacingYaw(), engine.camera, simDt, elapsed, paused);
+  stormBoss.update(player.position, simDt, elapsed, paused);
+  stormBoss.updateSealPrompt(
+    player.position,
+    watchtower.worldPosition.y,
+    storyManager.state.stormSealAwakened,
+    storyManager.state.bossDefeated,
+    paused || player.isRespawning || inVictoryCutscene || glideTrials.isActive()
+  );
+  glideTrials.update(
+    player.position,
+    player.isGrounded,
+    simDt,
+    elapsed,
+    paused || player.isRespawning || inVictoryCutscene || stormBoss.isActive()
+  );
   atmosphere.setEnvironment(nf, biome);
   atmosphere.update(player.position, dt, elapsed);
   windShards.update(player.position, orbitCamera.yaw, dt, elapsed, nf);
   waterEffects.update(dt);
 
-  const nearbyNpc = campNpcs.getNearbyNpc(player.position, 4.5);
+  const uiBusy = paused || player.isRespawning || inVictoryCutscene || stormBoss.isActive() || glideTrials.isActive();
+  const nearbyNpc = uiBusy ? null : campNpcs.getNearbyNpc(player.position, 4.5);
   questSystem.update(
     nearbyNpc,
     windShards.getCollectedCount(),
@@ -646,12 +823,13 @@ engine.start((dt, elapsed) => {
     landmarkPuzzles.getLitBrazierCount()
   );
 
-  const nearbyCampfire = campNpcs.getNearbyCampfire(player.position, 4.2);
-  combatHud.updateCampfirePrompt(nearbyCampfire, paused || player.isRespawning);
+  const nearbyCampfire = uiBusy ? null : campNpcs.getNearbyCampfire(player.position, 4.2);
+  combatHud.updateCampfirePrompt(nearbyCampfire, uiBusy);
 
   const nearRunicForge =
-    campNpcs.isNearForge(player.position, 4.8) || (nearbyNpc !== null && nearbyNpc.id === 'elowen');
-  forgeModal.updateForgePrompt(nearRunicForge && nearbyCampfire === null, paused || player.isRespawning);
+    !uiBusy &&
+    (campNpcs.isNearForge(player.position, 4.8) || (nearbyNpc !== null && nearbyNpc.id === 'elowen'));
+  forgeModal.updateForgePrompt(nearRunicForge && nearbyCampfire === null, uiBusy);
 
   worldMap.renderIfOpen(player.position, orbitCamera.yaw);
 
@@ -671,15 +849,24 @@ engine.start((dt, elapsed) => {
   sideQuestScratch.shards = windShards.getCollectedCount();
   sideQuestScratch.bestGlide = questSystem.getBestGlideSeconds();
 
-  const trackedInfo = storyManager.resolveTrackedWaypoint(
-    player.position,
-    campNpcs,
-    enemyManager,
-    windShards,
-    watchtower.worldPosition,
-    sideQuestScratch,
-    trackedWaypointPos
-  );
+  let trackedInfo: { label: string; color: string } | null = null;
+  if (glideTrials.isActive()) {
+    trackedInfo = glideTrials.getActiveRingTarget(trackedWaypointPos);
+  } else if (stormBoss.isActive()) {
+    stormBoss.getBossPosition(trackedWaypointPos);
+    trackedInfo = { label: 'Guardian', color: '#c48eff' };
+  } else {
+    trackedInfo = storyManager.resolveTrackedWaypoint(
+      player.position,
+      campNpcs,
+      enemyManager,
+      windShards,
+      watchtower.worldPosition,
+      sideQuestScratch,
+      trackedWaypointPos,
+      getTrialGatePos
+    );
+  }
 
   touchControls.syncActionState(!player.isGrounded, player.isGliding);
   touchControls.syncGustCooldown(player.gustCooldown, player.gustCooldownDuration);

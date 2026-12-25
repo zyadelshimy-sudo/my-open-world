@@ -124,6 +124,21 @@ export class DayNightCycle {
   private readonly starsMat: THREE.PointsMaterial;
   private readonly tmpDir = new THREE.Vector3();
 
+  // Boss twilight storm override (zero PointLights, zero per-frame allocations)
+  private stormTarget = 0;
+  private stormBlend = 0;
+  private flashIntensity = 0;
+  private sunriseTargetActive = false;
+  private readonly stormNadir = new THREE.Color(0x160f28);
+  private readonly stormHorizon = new THREE.Color(0x3a245c);
+  private readonly stormMidSky = new THREE.Color(0x231546);
+  private readonly stormZenith = new THREE.Color(0x0d0822);
+  private readonly stormSunGlow = new THREE.Color(0x9b6eff);
+  private readonly stormSunColor = new THREE.Color(0xa694ff);
+  private readonly stormHemiSky = new THREE.Color(0x6250a6);
+  private readonly stormHemiGround = new THREE.Color(0x281e3a);
+  private readonly flashColor = new THREE.Color(0xd2e4ff);
+
   constructor(scene: THREE.Scene) {
     // Lightweight single-draw-call starfield dome
     const starCount = 260;
@@ -160,9 +175,27 @@ export class DayNightCycle {
   }
 
   /**
+   * Sets target twilight storm atmosphere intensity (0..1) and ambient sky lightning flash (0..1).
+   */
+  public setStormState(stormTarget: number, flashIntensity: number): void {
+    this.stormTarget = Math.max(0, Math.min(1, stormTarget));
+    this.flashIntensity = Math.max(0, Math.min(1, flashIntensity));
+  }
+
+  /**
+   * Smoothly clears the storm into a radiant golden sunrise (Dawn keyframe t=0.25).
+   */
+  public transitionToSunrise(): void {
+    this.stormTarget = 0;
+    this.flashIntensity = 0;
+    this.sunriseTargetActive = true;
+  }
+
+  /**
    * Advances time-of-day smoothly by one scenic phase (e.g. Golden Hour -> Twilight -> Night -> Dawn -> Midday).
    */
   public advancePhase(): void {
+    this.sunriseTargetActive = false;
     const stops = [0.24, 0.48, 0.64, 0.77, 0.94];
     for (let i = 0; i < stops.length; i++) {
       if (stops[i] > this.timeOfDay + 0.04) {
@@ -184,7 +217,27 @@ export class DayNightCycle {
     waterFogColor: THREE.Color,
     cameraPos: THREE.Vector3
   ): void {
-    this.timeOfDay = (this.timeOfDay + dt / CYCLE_DURATION_SECONDS) % 1.0;
+    if (this.sunriseTargetActive) {
+      const target = 0.255;
+      let diff = target - this.timeOfDay;
+      if (diff < -0.5) diff += 1.0;
+      else if (diff > 0.5) diff -= 1.0;
+      const step = diff * (1 - Math.exp(-2.8 * dt));
+      this.timeOfDay = (this.timeOfDay + step + 1.0) % 1.0;
+      if (Math.abs(diff) < 0.004) {
+        this.timeOfDay = target;
+        this.sunriseTargetActive = false;
+      }
+    } else {
+      this.timeOfDay = (this.timeOfDay + dt / CYCLE_DURATION_SECONDS) % 1.0;
+    }
+
+    // Smoothly ramp storm atmosphere blend
+    const stormRate = this.stormTarget > this.stormBlend ? 1.8 : 1.15;
+    this.stormBlend += (this.stormTarget - this.stormBlend) * (1 - Math.exp(-stormRate * dt));
+    if (Math.abs(this.stormBlend - this.stormTarget) < 0.002) {
+      this.stormBlend = this.stormTarget;
+    }
 
     // Locate surrounding keyframes
     let k0 = KEYFRAMES[0];
@@ -208,6 +261,39 @@ export class DayNightCycle {
     skyUniforms.uSunGlowColor.value.copy(k0.sunGlow).lerp(k1.sunGlow, smoothT);
 
     this.nightFactor = k0.nightFactor + (k1.nightFactor - k0.nightFactor) * smoothT;
+
+    // Update sun/moon directional & hemisphere ambient lights
+    sunLight.color.copy(k0.sunColor).lerp(k1.sunColor, smoothT);
+    sunLight.intensity = k0.sunIntensity + (k1.sunIntensity - k0.sunIntensity) * smoothT;
+    hemiLight.color.copy(k0.hemiSky).lerp(k1.hemiSky, smoothT);
+    hemiLight.groundColor.copy(k0.hemiGround).lerp(k1.hemiGround, smoothT);
+    hemiLight.intensity = k0.hemiIntensity + (k1.hemiIntensity - k0.hemiIntensity) * smoothT;
+
+    // Apply dramatic twilight storm sky tint + brief ambient sky flashes (zero PointLights)
+    const sb = this.stormBlend;
+    if (sb > 0.002) {
+      skyUniforms.uNadirColor.value.lerp(this.stormNadir, sb);
+      skyUniforms.uHorizonColor.value.lerp(this.stormHorizon, sb);
+      skyUniforms.uMidSkyColor.value.lerp(this.stormMidSky, sb);
+      skyUniforms.uZenithColor.value.lerp(this.stormZenith, sb);
+      skyUniforms.uSunGlowColor.value.lerp(this.stormSunGlow, sb);
+      sunLight.color.lerp(this.stormSunColor, sb * 0.85);
+      sunLight.intensity = sunLight.intensity * (1 - sb * 0.42);
+      hemiLight.color.lerp(this.stormHemiSky, sb * 0.9);
+      hemiLight.groundColor.lerp(this.stormHemiGround, sb * 0.85);
+      hemiLight.intensity = hemiLight.intensity * (1 - sb * 0.22);
+      this.nightFactor = Math.max(this.nightFactor, sb * 0.68);
+    }
+
+    const fl = this.flashIntensity;
+    if (fl > 0.005) {
+      skyUniforms.uMidSkyColor.value.lerp(this.flashColor, fl * 0.55);
+      skyUniforms.uZenithColor.value.lerp(this.flashColor, fl * 0.45);
+      skyUniforms.uHorizonColor.value.lerp(this.flashColor, fl * 0.35);
+      hemiLight.intensity += fl * 1.1;
+      sunLight.intensity += fl * 0.9;
+    }
+
     skyUniforms.uNightFactor.value = this.nightFactor;
 
     // Sync scene fog, background, and water horizon fog seamlessly
@@ -230,17 +316,10 @@ export class DayNightCycle {
       sunDirectionOut.copy(this.tmpDir);
     }
 
-    // Update sun/moon directional & hemisphere ambient lights
-    sunLight.color.copy(k0.sunColor).lerp(k1.sunColor, smoothT);
-    sunLight.intensity = k0.sunIntensity + (k1.sunIntensity - k0.sunIntensity) * smoothT;
-    hemiLight.color.copy(k0.hemiSky).lerp(k1.hemiSky, smoothT);
-    hemiLight.groundColor.copy(k0.hemiGround).lerp(k1.hemiGround, smoothT);
-    hemiLight.intensity = k0.hemiIntensity + (k1.hemiIntensity - k0.hemiIntensity) * smoothT;
-
     // Fade starfield in smoothly at twilight/night and lock to camera
     this.stars.position.copy(cameraPos);
     const starOpacity = this.nightFactor > 0.2 ? Math.min(1, (this.nightFactor - 0.2) / 0.65) : 0;
-    this.starsMat.opacity = starOpacity * 0.92;
+    this.starsMat.opacity = starOpacity * (1 - sb * 0.45) * 0.92;
     this.stars.visible = starOpacity > 0.02;
   }
 }

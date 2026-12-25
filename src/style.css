@@ -118,16 +118,51 @@ body,
 .compass-meta {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+#compass-heading,
+.compass-sep {
+  flex-shrink: 0;
 }
 
 .compass-sep {
   opacity: 0.6;
+}
+
+#landmark-distance {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+#landmark-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+
+#landmark-meters {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#landmark-meters[hidden] {
+  display: none;
 }
 
 /* Top-Right Stack: FPS Badge + Audio Mute Toggle (8px gap) */
@@ -692,10 +727,26 @@ body,
   stroke: var(--accent-coral);
 }
 
-/* Portrait phone top HUD breathing room (< 480px) */
-@media (max-width: 480px) {
+/* Portrait phone top HUD breathing room (<= 540px): zero collisions between top-left pills, compass, and top-right HUD */
+@media (max-width: 540px) {
+  #top-left-stack {
+    left: max(10px, env(safe-area-inset-left, 10px));
+    gap: 4px;
+  }
+
+  #top-right-hud {
+    right: max(10px, env(safe-area-inset-right, 10px));
+  }
+
+  .hud-counters-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
   #compass-bar {
-    width: min(140px, 36vw);
+    width: min(144px, calc(100vw - 204px));
+    min-width: 112px;
   }
 
   .compass-track {
@@ -703,32 +754,45 @@ body,
   }
 
   .compass-meta {
-    font-size: 10px;
+    font-size: 11px;
     gap: 4px;
+    letter-spacing: 0.03em;
   }
 
   #health-hearts {
-    min-height: 26px;
-    padding: 3px 8px;
-    gap: 3px;
+    min-height: 24px;
+    padding: 3px 6px;
+    gap: 1.5px;
   }
 
   .heart-icon {
-    font-size: 13.5px;
+    font-size: 11.5px;
   }
 
   #shard-counter,
   #essence-counter,
   #stats-badge {
-    min-height: 28px;
-    padding: 4px 8px;
+    min-height: 26px;
+    padding: 3px 7px;
     font-size: 10.5px;
     gap: 4px;
   }
 
   .shard-star,
   .essence-gem {
-    font-size: 11.5px;
+    font-size: 11px;
+  }
+
+  #quest-pill {
+    max-width: 118px;
+    padding: 4px 8px;
+    font-size: 10px;
+  }
+
+  #quest-pill-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -2077,5 +2141,322 @@ body,
   border-color: rgba(93, 240, 180, 0.55);
   color: #82ffca;
 }
+
+/* === Pillar 3: Boss Health Bar, Glide Trial HUD, Victory Modal & Medals (ZERO backdrop-filter over WebGL) === */
+#settings-storm-crown-row[hidden] {
+  display: none;
+}
+
+/* Act IV Boss Health Bar with Phase Markers at 65% & 30% */
+#boss-hud {
+  position: fixed;
+  top: max(62px, calc(env(safe-area-inset-top, 12px) + 50px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(360px, calc(100vw - 116px));
+  z-index: 26;
+  padding: 7px 12px 9px;
+  border-radius: 14px;
+  background: rgba(16, 12, 30, 0.86);
+  border: 1px solid rgba(186, 134, 255, 0.52);
+  box-shadow: 0 8px 24px rgba(10, 6, 22, 0.48);
+  pointer-events: none;
+}
+
+#boss-hud[hidden] {
+  display: none;
+}
+
+.boss-hud-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  margin-bottom: 6px;
+}
+
+.boss-hud-name {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #f3e6ff;
+  text-shadow: 0 1px 6px rgba(145, 92, 255, 0.7);
+}
+
+.boss-hud-phase {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #ffd97a;
+  text-transform: uppercase;
+}
+
+.boss-hp-track {
+  position: relative;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.boss-hp-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff54a8 0%, #9b5cff 50%, #52e8ff 100%);
+  transition: width 0.14s ease-out;
+}
+
+.boss-phase-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(255, 250, 236, 0.85);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.65);
+}
+
+.boss-phase-tick--p2 {
+  left: 65%;
+}
+
+.boss-phase-tick--p3 {
+  left: 30%;
+}
+
+/* Active Sky-Ring Glide Trial Live Timer HUD */
+#trial-hud {
+  position: fixed;
+  top: max(62px, calc(env(safe-area-inset-top, 12px) + 50px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 27;
+  max-width: calc(100vw - 24px);
+}
+
+#trial-hud[hidden] {
+  display: none;
+}
+
+.trial-hud-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 13px;
+  border-radius: 999px;
+  background: rgba(14, 24, 38, 0.88);
+  border: 1px solid rgba(255, 223, 92, 0.62);
+  box-shadow: 0 6px 20px rgba(10, 18, 30, 0.42);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fffaf0;
+  white-space: nowrap;
+}
+
+.trial-hud-name {
+  color: #ffe27a;
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trial-hud-rings {
+  color: #6efcf0;
+  font-variant-numeric: tabular-nums;
+}
+
+.trial-hud-timer {
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+  text-align: right;
+}
+
+.trial-cancel-btn {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 248, 232, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  color: #fffaf0;
+  font-size: 12px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* Boss Challenge & Start Glide Trial Contextual Buttons */
+#btn-boss-challenge,
+#btn-start-trial {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#btn-boss-challenge {
+  background: linear-gradient(135deg, #8e4cff, #52b8ff);
+  border: 1.5px solid #f7eeff;
+  color: #ffffff;
+  box-shadow: 0 6px 22px rgba(142, 76, 255, 0.55);
+}
+
+#btn-start-trial {
+  background: linear-gradient(135deg, #42e8dc, #ffd95c);
+  border: 1.5px solid #fffbe8;
+  color: #0f1e26;
+  box-shadow: 0 6px 20px rgba(78, 242, 224, 0.45);
+}
+
+#btn-boss-challenge[hidden],
+#btn-start-trial[hidden] {
+  display: none;
+}
+
+/* Glide Trial Medal Badges in Journal */
+.journal-badge--medal-gold {
+  background: rgba(255, 214, 72, 0.25);
+  color: #ffe37a;
+}
+
+.journal-badge--medal-silver {
+  background: rgba(196, 214, 232, 0.22);
+  color: #e4f0ff;
+}
+
+.journal-badge--medal-bronze {
+  background: rgba(218, 138, 84, 0.24);
+  color: #ffbd8c;
+}
+
+.journal-badge--medal-none {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--hud-muted);
+}
+
+/* Windcrest Restored — Victory Summary Native <dialog> (zero backdrop-filter) */
+#victory-modal {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--hud-text);
+  max-width: min(390px, calc(100vw - 26px));
+  width: 100%;
+  margin: auto;
+  overflow: visible;
+}
+
+#victory-modal:modal {
+  overscroll-behavior: contain;
+}
+
+#victory-modal::backdrop {
+  background: rgba(12, 16, 28, 0.72);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.victory-panel {
+  padding: 22px 18px 20px;
+  border-radius: 22px;
+  background: rgba(16, 22, 36, 0.96);
+  border: 1.5px solid rgba(255, 216, 108, 0.65);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.58);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.victory-emblem {
+  font-size: 36px;
+  line-height: 1;
+}
+
+.victory-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffe285;
+}
+
+.victory-subtitle {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #88f6ec;
+}
+
+.victory-stats-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.victory-stat {
+  padding: 10px 8px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 248, 232, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.victory-stat-label {
+  font-size: 10.5px;
+  color: var(--hud-muted);
+}
+
+.victory-stat-val {
+  font-size: 15px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #fffaf0;
+}
+
+.victory-reward-note {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(154, 104, 255, 0.18);
+  border: 1px solid rgba(212, 168, 255, 0.45);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f4e6ff;
+}
+
+.victory-continue-btn {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 4px;
+  padding: 11px 18px;
+  border-radius: 999px;
+  border: 1.5px solid #fffbe6;
+  background: linear-gradient(135deg, #4ef2e0, #f4c85c);
+  color: #0e1d24;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 8px 24px rgba(78, 242, 224, 0.34);
+}
+
 
 

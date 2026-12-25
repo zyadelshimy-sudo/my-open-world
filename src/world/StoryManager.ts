@@ -14,10 +14,18 @@ import { WindShards } from './WindShards';
 
 const STORY_STORAGE_KEY = 'windcrest_story_v1';
 
-export type TrackTargetId = 'story' | 'side_elowen' | 'side_rowan' | 'side_sol' | 'none';
+export type TrackTargetId =
+  | 'story'
+  | 'side_elowen'
+  | 'side_rowan'
+  | 'side_sol'
+  | 'trial_watchtower'
+  | 'trial_canyon'
+  | 'trial_frostpeak'
+  | 'none';
 
 export interface StorySaveState {
-  currentAct: 1 | 2 | 3 | 4; // 4 = All 3 Acts completed, Storm Citadel Seal awakened
+  currentAct: 1 | 2 | 3 | 4; // 4 = Act IV Storm Guardian unlocked / Post-Game Free Roam
   spokeElowen: boolean;
   stalkersDefeated: number;
   reachedWatchtowerSummit: boolean;
@@ -28,6 +36,9 @@ export interface StorySaveState {
   wispsDefeated: number;
   frostRelic: boolean;
   stormSealAwakened: boolean;
+  bossDefeated: boolean;
+  bestBossTime: number | null;
+  stormCrownUnlocked: boolean;
   trackedTarget: TrackTargetId;
 }
 
@@ -54,10 +65,11 @@ export const ACT2_GOLEM_TARGET = 3;
 export const ACT3_WISP_TARGET = 3;
 
 /**
- * Persistent 3-Act Main Storyline engine for Windcrest:
- * - Act I — The Shattered Gale (Emerald Coast): Speak with Warden Elowen, defeat 3 Moss Stalkers, reach Watchtower Summit (+60 Essence)
- * - Act II — Embers of Sunstone (Sunstone Canyon): Speak with Archivist Sol, defeat 3 Sandstone Golems, ignite 3 Sunstone Braziers -> Sun Relic (+100 Essence)
- * - Act III — The Frozen Spire (Frostpeak Summit): Ascend Frostpeak, defeat 3 Frost Wisps, activate 3 Resonance Stones -> Frost Relic (+120 Essence) & awaken Storm Citadel Seal
+ * Persistent 4-Act Main Storyline engine for Windcrest:
+ * - Act I — The Shattered Gale (Emerald Coast)
+ * - Act II — Embers of Sunstone (Sunstone Canyon -> Sun Relic)
+ * - Act III — The Frozen Spire (Frostpeak Summit -> Frost Relic & Storm Citadel Seal)
+ * - Act IV — Ancient Storm Guardian Boss Fight -> Windcrest Restored & Storm-Crown Glider
  */
 export class StoryManager {
   public readonly state: StorySaveState = {
@@ -72,6 +84,9 @@ export class StoryManager {
     wispsDefeated: 0,
     frostRelic: false,
     stormSealAwakened: false,
+    bossDefeated: false,
+    bestBossTime: null,
+    stormCrownUnlocked: false,
     trackedTarget: 'story',
   };
 
@@ -237,6 +252,22 @@ export class StoryManager {
     }
   }
 
+  /**
+   * Records defeating the Ancient Storm Guardian, persists best clear time & unlocks Storm-Crown Glider.
+   */
+  public recordBossVictory(clearTimeSeconds: number): { firstClear: boolean; bestTime: number } {
+    const firstClear = !this.state.bossDefeated;
+    const rounded = Math.round(clearTimeSeconds * 10) / 10;
+    this.state.bossDefeated = true;
+    this.state.stormCrownUnlocked = true;
+    if (this.state.bestBossTime === null || rounded < this.state.bestBossTime) {
+      this.state.bestBossTime = rounded;
+    }
+    this.save();
+    this.onStateChanged?.(this.state);
+    return { firstClear, bestTime: this.state.bestBossTime };
+  }
+
   public getCurrentActMeta(): {
     actNum: 1 | 2 | 3 | 4;
     title: string;
@@ -248,10 +279,10 @@ export class StoryManager {
     if (this.state.currentAct === 1) {
       const s = this.state;
       const shortObjective = !s.spokeElowen
-        ? 'Act I: Speak with Warden Elowen'
+        ? 'Act I: Speak with Elowen'
         : s.stalkersDefeated < ACT1_STALKER_TARGET
-          ? `Act I: Moss Stalkers ${s.stalkersDefeated}/${ACT1_STALKER_TARGET}`
-          : 'Act I: Reach Watchtower Summit';
+          ? `Act I: Stalkers ${s.stalkersDefeated}/${ACT1_STALKER_TARGET}`
+          : 'Act I: Watchtower Summit';
       return {
         actNum: 1,
         title: 'Act I — The Shattered Gale',
@@ -272,10 +303,10 @@ export class StoryManager {
     if (this.state.currentAct === 2) {
       const s = this.state;
       const shortObjective = !s.spokeSol
-        ? 'Act II: Speak with Archivist Sol'
+        ? 'Act II: Speak with Sol'
         : s.golemsDefeated < ACT2_GOLEM_TARGET
-          ? `Act II: Sandstone Golems ${s.golemsDefeated}/${ACT2_GOLEM_TARGET}`
-          : `Act II: Sunstone Braziers ${this.litBraziers}/3`;
+          ? `Act II: Golems ${s.golemsDefeated}/${ACT2_GOLEM_TARGET}`
+          : `Act II: Braziers ${this.litBraziers}/3`;
       return {
         actNum: 2,
         title: 'Act II — Embers of Sunstone',
@@ -299,10 +330,10 @@ export class StoryManager {
     if (this.state.currentAct === 3) {
       const s = this.state;
       const shortObjective = !s.ascendedFrostpeak
-        ? 'Act III: Ascend Frostpeak Updrafts'
+        ? 'Act III: Ascend Frostpeak'
         : s.wispsDefeated < ACT3_WISP_TARGET
           ? `Act III: Frost Wisps ${s.wispsDefeated}/${ACT3_WISP_TARGET}`
-          : `Act III: Resonance Stones ${this.resonatedStones}/3`;
+          : `Act III: Resonance ${this.resonatedStones}/3`;
       return {
         actNum: 3,
         title: 'Act III — The Frozen Spire',
@@ -323,17 +354,34 @@ export class StoryManager {
       };
     }
 
+    if (!this.state.bossDefeated) {
+      return {
+        actNum: 4,
+        title: 'Act IV — The Ancient Storm Guardian',
+        region: 'Watchtower Summit',
+        rewardText: 'Storm-Crown Glider · +200 Aether Essence',
+        shortObjective: 'Act IV: Challenge Storm Seal',
+        objectives: [
+          { label: 'Sun Relic & Frost Relic united', done: true },
+          { label: 'Step into the Storm Citadel Seal atop Watchtower Summit', done: false },
+          { label: 'Defeat the Ancient Storm Guardian', done: false },
+        ],
+      };
+    }
+
+    const bestLabel =
+      this.state.bestBossTime !== null ? `Best Clear: ${this.state.bestBossTime.toFixed(1)}s` : 'Cleared';
     return {
       actNum: 4,
-      title: 'Storm Citadel Seal Awakened',
-      region: 'Watchtower Summit',
-      rewardText: 'Sun & Frost Relics United — Ready for the Storm Citadel',
-      shortObjective: 'Storm Citadel Seal Awakened ✦',
+      title: 'Windcrest Restored — Post-Game',
+      region: 'Free Roam',
+      rewardText: `Storm-Crown Glider Unlocked · ${bestLabel}`,
+      shortObjective: 'Windcrest Restored ✦',
       objectives: [
         { label: 'Act I — The Shattered Gale completed', done: true },
         { label: 'Act II — Sun Relic claimed in Sunstone Canyon', done: true },
         { label: 'Act III — Frost Relic claimed on Frostpeak Summit', done: true },
-        { label: 'Storm Citadel Seal glowing atop Watchtower Summit', done: true },
+        { label: `Act IV — Ancient Storm Guardian defeated (${bestLabel})`, done: true },
       ],
     };
   }
@@ -348,19 +396,30 @@ export class StoryManager {
     windShards: WindShards,
     watchtowerPos: THREE.Vector3,
     sideQuestState: { elowen: string; rowan: string; sol: string; shards: number; bestGlide: number },
-    outPos: THREE.Vector3
+    outPos: THREE.Vector3,
+    getTrialGatePos?: (id: 'watchtower_plunge' | 'canyon_run' | 'frostpeak_descent', out: THREE.Vector3) => boolean
   ): TrackedWaypointInfo | null {
     const t = this.state.trackedTarget;
     if (t === 'none') return null;
 
+    if (t === 'trial_watchtower' && getTrialGatePos?.('watchtower_plunge', outPos)) {
+      return { label: 'Plunge Gate', color: '#ffdf5c' };
+    }
+    if (t === 'trial_canyon' && getTrialGatePos?.('canyon_run', outPos)) {
+      return { label: 'Canyon Gate', color: '#ffdf5c' };
+    }
+    if (t === 'trial_frostpeak' && getTrialGatePos?.('frostpeak_descent', outPos)) {
+      return { label: 'Frost Gate', color: '#ffdf5c' };
+    }
+
     if (t === 'side_elowen') {
       if (sideQuestState.elowen === 'active' && sideQuestState.shards < 6) {
         if (windShards.getNearestUncollected(playerPos, outPos)) {
-          return { label: 'Wind Shard', color: '#6efcf0' };
+          return { label: 'Shard', color: '#6efcf0' };
         }
       }
       outPos.copy(campNpcs.getNpcPosition('elowen'));
-      return { label: 'Warden Elowen', color: '#f2c464' };
+      return { label: 'Elowen', color: '#f2c464' };
     }
 
     if (t === 'side_rowan') {
@@ -369,16 +428,16 @@ export class StoryManager {
         return { label: 'Glide Cliff', color: '#86f2a6' };
       }
       outPos.copy(campNpcs.getNpcPosition('rowan'));
-      return { label: 'Scout Rowan', color: '#f2c464' };
+      return { label: 'Rowan', color: '#f2c464' };
     }
 
     if (t === 'side_sol') {
       if (sideQuestState.sol === 'active' && this.litBraziers < 3) {
         outPos.set(SUNSTONE_X, 15, SUNSTONE_Z);
-        return { label: 'Sun Braziers', color: '#ff9d42' };
+        return { label: 'Braziers', color: '#ff9d42' };
       }
       outPos.copy(campNpcs.getNpcPosition('sol'));
-      return { label: 'Archivist Sol', color: '#ff9d42' };
+      return { label: 'Sol', color: '#ff9d42' };
     }
 
     // Default: Main Story tracking
@@ -386,52 +445,52 @@ export class StoryManager {
     if (s.currentAct === 1) {
       if (!s.spokeElowen) {
         outPos.copy(campNpcs.getNpcPosition('elowen'));
-        return { label: 'Warden Elowen', color: '#f2c464' };
+        return { label: 'Elowen', color: '#f2c464' };
       }
       if (s.stalkersDefeated < ACT1_STALKER_TARGET) {
         if (enemyManager.getNearestAliveOfType('stalker', playerPos, outPos)) {
-          return { label: 'Moss Stalker', color: '#9cf264' };
+          return { label: 'Stalker', color: '#9cf264' };
         }
         outPos.set(12, 8, -26);
-        return { label: 'Watchtower Ruins', color: '#9cf264' };
+        return { label: 'Ruins', color: '#9cf264' };
       }
       outPos.copy(watchtowerPos);
-      return { label: 'Tower Summit', color: '#f2c464' };
+      return { label: 'Summit', color: '#f2c464' };
     }
 
     if (s.currentAct === 2) {
       if (!s.spokeSol) {
         outPos.copy(campNpcs.getNpcPosition('sol'));
-        return { label: 'Archivist Sol', color: '#ff9d42' };
+        return { label: 'Sol', color: '#ff9d42' };
       }
       if (s.golemsDefeated < ACT2_GOLEM_TARGET) {
         if (enemyManager.getNearestAliveOfType('golem', playerPos, outPos)) {
-          return { label: 'Sandstone Golem', color: '#ff8a3d' };
+          return { label: 'Golem', color: '#ff8a3d' };
         }
         outPos.set(SUNSTONE_X + 12, 15, SUNSTONE_Z - 12);
         return { label: 'Sun Arch', color: '#ff8a3d' };
       }
       outPos.set(SUNSTONE_X, 15, SUNSTONE_Z);
-      return { label: 'Sun Braziers', color: '#ffbe4d' };
+      return { label: 'Braziers', color: '#ffbe4d' };
     }
 
     if (s.currentAct === 3) {
       if (!s.ascendedFrostpeak) {
         outPos.set(FROSTPEAK_X + 44, 18, FROSTPEAK_Z + 52);
-        return { label: 'Thermal Updraft', color: '#7eeeff' };
+        return { label: 'Updraft', color: '#7eeeff' };
       }
       if (s.wispsDefeated < ACT3_WISP_TARGET) {
         if (enemyManager.getNearestAliveOfType('wisp', playerPos, outPos)) {
           return { label: 'Frost Wisp', color: '#7eeeff' };
         }
         outPos.set(FROSTPEAK_X, 32, FROSTPEAK_Z);
-        return { label: 'Frostpeak Ridge', color: '#7eeeff' };
+        return { label: 'Frostpeak', color: '#7eeeff' };
       }
       outPos.set(FROSTPEAK_X, 32, FROSTPEAK_Z);
-      return { label: 'Resonance Stones', color: '#9ef6ff' };
+      return { label: 'Stones', color: '#9ef6ff' };
     }
 
-    // Act IV: Storm Citadel Seal awakened atop Watchtower Summit
+    // Act IV: Storm Citadel Seal atop Watchtower Summit
     outPos.copy(watchtowerPos);
     return { label: 'Storm Seal', color: '#c48eff' };
   }
@@ -454,11 +513,19 @@ export class StoryManager {
       if (typeof p.wispsDefeated === 'number') this.state.wispsDefeated = Math.max(0, Math.floor(p.wispsDefeated));
       if (typeof p.frostRelic === 'boolean') this.state.frostRelic = p.frostRelic;
       if (typeof p.stormSealAwakened === 'boolean') this.state.stormSealAwakened = p.stormSealAwakened;
+      if (typeof p.bossDefeated === 'boolean') this.state.bossDefeated = p.bossDefeated;
+      if (typeof p.bestBossTime === 'number' && Number.isFinite(p.bestBossTime) && p.bestBossTime > 0) {
+        this.state.bestBossTime = p.bestBossTime;
+      }
+      if (typeof p.stormCrownUnlocked === 'boolean') this.state.stormCrownUnlocked = p.stormCrownUnlocked;
       if (
         p.trackedTarget === 'story' ||
         p.trackedTarget === 'side_elowen' ||
         p.trackedTarget === 'side_rowan' ||
         p.trackedTarget === 'side_sol' ||
+        p.trackedTarget === 'trial_watchtower' ||
+        p.trackedTarget === 'trial_canyon' ||
+        p.trackedTarget === 'trial_frostpeak' ||
         p.trackedTarget === 'none'
       ) {
         this.state.trackedTarget = p.trackedTarget;

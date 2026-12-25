@@ -13,11 +13,13 @@ export class Compass {
   private readonly questMarkerEl: HTMLElement;
   private readonly questDotEl: HTMLElement;
   private readonly headingEl: HTMLElement;
-  private readonly distanceEl: HTMLElement;
+  private readonly labelEl: HTMLElement;
+  private readonly metersEl: HTMLElement;
   private readonly ticksEl: HTMLElement;
 
   private textTimer = 0;
-  private lastReadout = '';
+  private lastLabel = '';
+  private lastMeters = '';
   private lastCardinal = '';
   private lastQuestColor = '';
 
@@ -27,7 +29,8 @@ export class Compass {
     this.questMarkerEl = document.getElementById('compass-quest')!;
     this.questDotEl = this.questMarkerEl.querySelector('.quest-compass-diamond') as HTMLElement;
     this.headingEl = document.getElementById('compass-heading')!;
-    this.distanceEl = document.getElementById('landmark-distance')!;
+    this.labelEl = document.getElementById('landmark-label')!;
+    this.metersEl = document.getElementById('landmark-meters')!;
     this.ticksEl = document.getElementById('compass-ticks')!;
   }
 
@@ -72,7 +75,7 @@ export class Compass {
       this.shardMarkerEl.style.display = 'none';
     }
 
-    // Active Tracked Story / Side Quest waypoint marker
+    // Active Tracked Story / Side Quest / Trial Ring waypoint marker
     let readoutDist = Math.hypot(dx, dz);
     let readoutPrefix = 'Tower';
     if (questWaypointPos) {
@@ -106,15 +109,23 @@ export class Compass {
     this.textTimer = 0;
 
     const distInt = Math.round(readoutDist);
-    const nextReadout =
+    const nextLabel =
       !questWaypointPos && distInt < 12
         ? 'At Tower'
         : distInt < 6
           ? `At ${readoutPrefix}`
-          : `${readoutPrefix} ${distInt}m`;
-    if (nextReadout !== this.lastReadout) {
-      this.lastReadout = nextReadout;
-      this.distanceEl.textContent = nextReadout;
+          : readoutPrefix;
+    const nextMeters =
+      (!questWaypointPos && distInt < 12) || distInt < 6 ? '' : `${distInt}m`;
+
+    if (nextLabel !== this.lastLabel) {
+      this.lastLabel = nextLabel;
+      this.labelEl.textContent = nextLabel;
+    }
+    if (nextMeters !== this.lastMeters) {
+      this.lastMeters = nextMeters;
+      this.metersEl.textContent = nextMeters;
+      this.metersEl.hidden = nextMeters.length === 0;
     }
 
     const normHeading = ((camHeading % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);

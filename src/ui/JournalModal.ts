@@ -1,6 +1,7 @@
 import { StoryManager, type TrackTargetId } from '../world/StoryManager';
 import { UpgradeManager } from '../world/UpgradeManager';
 import { AudioManager } from '../audio/AudioManager';
+import { type GlideTrialSummary } from '../world/GlideTrials';
 
 export interface JournalSnapshot {
   essence: number;
@@ -15,6 +16,7 @@ export interface JournalSnapshot {
     bestGlideSeconds: number;
     litBraziers: number;
   };
+  glideTrials: GlideTrialSummary[];
 }
 
 /**
@@ -184,7 +186,8 @@ export class JournalModal {
 
     // 1. Main Story Campaign Card
     const mainCard = document.createElement('div');
-    mainCard.className = `journal-card journal-card--story${meta.actNum === 4 ? ' is-complete' : ''}`;
+    const storyDone = meta.actNum === 4 && this.story.state.bossDefeated;
+    mainCard.className = `journal-card journal-card--story${storyDone ? ' is-complete' : ''}`;
 
     const head = document.createElement('div');
     head.className = 'journal-card-head';
@@ -192,7 +195,11 @@ export class JournalModal {
     const titleCol = document.createElement('div');
     const badge = document.createElement('span');
     badge.className = 'journal-badge journal-badge--main';
-    badge.textContent = meta.actNum === 4 ? 'MAIN STORY · COMPLETE' : `MAIN STORY · ${meta.region.toUpperCase()}`;
+    badge.textContent = storyDone
+      ? 'MAIN STORY · COMPLETE'
+      : meta.actNum === 4
+        ? 'FINAL ACT · WATCHTOWER SUMMIT'
+        : `MAIN STORY · ${meta.region.toUpperCase()}`;
 
     const title = document.createElement('div');
     title.className = 'journal-card-title';
@@ -315,6 +322,61 @@ export class JournalModal {
       frag.appendChild(card);
     }
 
+    // 3. Aerial Sky-Ring Glide Trials Section
+    const trialsHeading = document.createElement('div');
+    trialsHeading.className = 'journal-section-label';
+    trialsHeading.textContent = 'Aerial Sky-Ring Glide Trials';
+    frag.appendChild(trialsHeading);
+
+    const trialTrackMap: Record<string, TrackTargetId> = {
+      watchtower_plunge: 'trial_watchtower',
+      canyon_run: 'trial_canyon',
+      frostpeak_descent: 'trial_frostpeak',
+    };
+
+    for (let i = 0; i < snap.glideTrials.length; i++) {
+      const tr = snap.glideTrials[i];
+      const trackId = trialTrackMap[tr.id] ?? 'none';
+      const card = document.createElement('div');
+      card.className = `journal-card${tr.medal === 'gold' ? ' is-complete' : ''}`;
+
+      const row = document.createElement('div');
+      row.className = 'journal-card-head';
+
+      const info = document.createElement('div');
+      const medalBadge = document.createElement('span');
+      medalBadge.className = `journal-badge journal-badge--medal-${tr.medal}`;
+      medalBadge.textContent =
+        tr.medal === 'gold'
+          ? '🥇 GOLD'
+          : tr.medal === 'silver'
+            ? '🥈 SILVER'
+            : tr.medal === 'bronze'
+              ? '🥉 BRONZE'
+              : 'UNCLAIMED';
+
+      const tEl = document.createElement('div');
+      tEl.className = 'journal-card-title journal-card-title--sm';
+      tEl.textContent = tr.name;
+      info.append(medalBadge, tEl);
+
+      const tb = document.createElement('button');
+      tb.type = 'button';
+      tb.dataset.track = trackId;
+      tb.className = `track-btn${tracked === trackId ? ' is-tracked' : ''}`;
+      tb.setAttribute('aria-pressed', String(tracked === trackId));
+      tb.textContent = tracked === trackId ? '🧭 Tracking' : 'Track';
+      row.append(info, tb);
+
+      const desc = document.createElement('div');
+      desc.className = 'journal-card-desc';
+      const bestStr = tr.bestTime !== null ? `Best: ${tr.bestTime.toFixed(1)}s` : 'Not cleared yet';
+      desc.textContent = `${tr.route} · ${bestStr} (Gold ≤ ${tr.goldTime.toFixed(0)}s)`;
+
+      card.append(row, desc);
+      frag.appendChild(card);
+    }
+
     this.questsContainer.replaceChildren(frag);
   }
 
@@ -348,10 +410,10 @@ export class JournalModal {
     );
     frag.appendChild(statsGrid);
 
-    // 2. Story Relics
+    // 2. Story Relics & Legendary Rewards
     const relicLabel = document.createElement('div');
     relicLabel.className = 'journal-section-label';
-    relicLabel.textContent = 'Story Relics';
+    relicLabel.textContent = 'Story Relics & Trophies';
     frag.appendChild(relicLabel);
 
     const relicGrid = document.createElement('div');
@@ -388,9 +450,13 @@ export class JournalModal {
     const gearList = document.createElement('div');
     gearList.className = 'inv-gear-list';
 
+    const wingDisplay = this.story.state.stormCrownUnlocked
+      ? `👑 Storm-Crown Glider (+${this.upgrades.getTier('gliderWings') * 20}% Speed)`
+      : `${this.upgrades.getWingTierName()} (+${this.upgrades.getTier('gliderWings') * 20}% Speed)`;
+
     const gearRows: Array<[string, string]> = [
       ['⚔ Weapon', `${this.upgrades.getBladeTierName()} (${Math.round(this.upgrades.getMeleeDamageMultiplier() * 100)}% DMG)`],
-      ['🪽 Glider Wings', `${this.upgrades.getWingTierName()} (+${this.upgrades.getTier('gliderWings') * 20}% Speed)`],
+      ['🪽 Glider Wings', wingDisplay],
       ['♥ Vitality', `${this.upgrades.getMaxHearts()} / 8 Max Hearts`],
       ['🌀 Gale Mastery', `${Math.round(this.upgrades.getGustDamageMultiplier() * 100)}% DMG · ${this.upgrades.getGustCooldown().toFixed(1)}s CD`],
       ['⚡ Endurance', `${Math.round((1 + this.upgrades.getTier('endurance') * 0.25) * 100)}% Stamina Pool`],

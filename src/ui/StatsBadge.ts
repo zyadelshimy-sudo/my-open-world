@@ -13,6 +13,7 @@ export class StatsBadge {
   private readonly chunksEl: HTMLElement;
 
   private expanded = false;
+  private visible = true;
   private frameCount = 0;
   private accumTime = 0;
 
@@ -31,7 +32,13 @@ export class StatsBadge {
     });
   }
 
+  public setVisible(show: boolean): void {
+    this.visible = show;
+    this.buttonEl.hidden = !show;
+  }
+
   public update(renderer: THREE.WebGLRenderer, activeChunks: number, dt: number): void {
+    if (!this.visible) return;
     this.frameCount++;
     this.accumTime += dt;
     if (this.accumTime < 0.5) return;

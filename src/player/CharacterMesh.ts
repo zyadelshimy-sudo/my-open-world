@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 
+export type GliderTrailStyle = 'wind' | 'golden' | 'solar';
+
 /**
  * Rigged stylized explorer character powered by CC0 Quaternius `adventurer.glb`
  * with GLTFLoader + THREE.AnimationMixer smooth crossfaded skeletal animations,
- * plus a sleek **backpack-mounted wing glider** that unfolds twin swept-back
- * fabric/wood wings with subtle translucent cyan wind-ribbon trails off each wingtip.
+ * plus a sleek **backpack-mounted wing glider** that hides cleanly while on the ground
+ * and unfolds twin swept-back fabric/wood wings with customizable trails & Frost-Wing accent.
  */
 export class CharacterMesh {
   public readonly root = new THREE.Group();
@@ -13,12 +15,21 @@ export class CharacterMesh {
   public readonly gliderGroup = new THREE.Group();
   public readonly contactShadow: THREE.Mesh;
 
+  private readonly packMount: THREE.Mesh;
+  private readonly wingFabricMat: THREE.MeshStandardMaterial;
+  private readonly trimMat: THREE.MeshStandardMaterial;
+  private readonly sparMat: THREE.MeshStandardMaterial;
   private readonly leftWingPivot = new THREE.Group();
   private readonly rightWingPivot = new THREE.Group();
   private readonly leftTrailMat: THREE.MeshBasicMaterial;
   private readonly rightTrailMat: THREE.MeshBasicMaterial;
   private readonly leftTrail: THREE.Mesh;
   private readonly rightTrail: THREE.Mesh;
+
+  private trailStyle: GliderTrailStyle = 'wind';
+  private frostWingEnabled = false;
+  private readonly solarColorA = new THREE.Color(0xff6b24);
+  private readonly solarColorB = new THREE.Color(0xffd24d);
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions: {
@@ -56,27 +67,31 @@ export class CharacterMesh {
     this.buildFallback();
     this.modelContainer.add(this.fallbackPivot);
 
-    // Sleek Backpack-Mounted Wing Glider anchored directly to the explorer's backpack
+    // Sleek Backpack-Mounted Wing Glider (hidden while grounded so nothing floats detached)
     const leatherMat = new THREE.MeshStandardMaterial({ color: 0x5c3c28, roughness: 0.86, flatShading: true });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8f5f38, roughness: 0.82, flatShading: true });
-    const wingFabricMat = new THREE.MeshStandardMaterial({
+    this.sparMat = new THREE.MeshStandardMaterial({ color: 0x8f5f38, roughness: 0.82, flatShading: true });
+    this.wingFabricMat = new THREE.MeshStandardMaterial({
       color: 0xf7ecd4,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
       roughness: 0.7,
       side: THREE.DoubleSide,
       flatShading: true,
     });
-    const trimMat = new THREE.MeshStandardMaterial({
+    this.trimMat = new THREE.MeshStandardMaterial({
       color: 0xd95a38,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
       roughness: 0.78,
       side: THREE.DoubleSide,
       flatShading: true,
     });
 
-    this.gliderGroup.position.set(0, 1.32, -0.2);
+    this.gliderGroup.position.set(0, 1.30, -0.14);
 
-    // Compact brass/leather wing-pack hinge housing on the back
-    const packMount = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.14), leatherMat);
-    this.gliderGroup.add(packMount);
+    // Compact brass/leather wing-pack hinge housing (only visible while gliding/unfolding)
+    this.packMount = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.30, 0.12), leatherMat);
+    this.gliderGroup.add(this.packMount);
 
     // Swept-back wing panel shape (right wing; mirrored for left wing)
     const wingShape = new THREE.Shape();
@@ -98,30 +113,30 @@ export class CharacterMesh {
 
     // Right Wing Pivot
     this.rightWingPivot.position.set(0.12, 0.06, -0.04);
-    const rWing = new THREE.Mesh(wingGeom, wingFabricMat);
+    const rWing = new THREE.Mesh(wingGeom, this.wingFabricMat);
     rWing.castShadow = true;
-    const rSpar = new THREE.Mesh(sparGeom, woodMat);
+    const rSpar = new THREE.Mesh(sparGeom, this.sparMat);
     rSpar.position.set(0.75, 0.02, 0.06);
     rSpar.rotation.y = -0.27;
-    const rStripe = new THREE.Mesh(stripeGeom, trimMat);
+    const rStripe = new THREE.Mesh(stripeGeom, this.trimMat);
     rStripe.position.set(0.66, 0.025, 0.22);
     rStripe.rotation.y = -0.27;
     this.rightWingPivot.add(rWing, rSpar, rStripe);
 
     // Left Wing Pivot (mirrored horizontally)
     this.leftWingPivot.position.set(-0.12, 0.06, -0.04);
-    const lWing = new THREE.Mesh(wingGeom, wingFabricMat);
+    const lWing = new THREE.Mesh(wingGeom, this.wingFabricMat);
     lWing.scale.x = -1;
     lWing.castShadow = true;
-    const lSpar = new THREE.Mesh(sparGeom, woodMat);
+    const lSpar = new THREE.Mesh(sparGeom, this.sparMat);
     lSpar.position.set(-0.75, 0.02, 0.06);
     lSpar.rotation.y = 0.27;
-    const lStripe = new THREE.Mesh(stripeGeom, trimMat);
+    const lStripe = new THREE.Mesh(stripeGeom, this.trimMat);
     lStripe.position.set(-0.66, 0.025, 0.22);
     lStripe.rotation.y = 0.27;
     this.leftWingPivot.add(lWing, lSpar, lStripe);
 
-    // Translucent cyan wind-ribbon trails streaming off each wingtip
+    // Translucent wind-ribbon trails streaming off each wingtip
     const trailGeom = new THREE.PlaneGeometry(0.16, 2.2);
     trailGeom.rotateX(Math.PI / 2);
     trailGeom.translate(0, 0, -1.1);
@@ -146,13 +161,13 @@ export class CharacterMesh {
     this.rightTrail.renderOrder = 3;
     this.rightWingPivot.add(this.rightTrail);
 
-    // Start folded neatly against the backpack
+    // Start completely hidden while grounded so nothing floats detached behind the explorer
     this.leftWingPivot.scale.set(0.08, 0.4, 0.45);
     this.rightWingPivot.scale.set(0.08, 0.4, 0.45);
     this.leftWingPivot.rotation.z = -1.25;
     this.rightWingPivot.rotation.z = 1.25;
     this.gliderGroup.add(this.leftWingPivot, this.rightWingPivot);
-    this.gliderGroup.visible = true; // Pack mount always sits cleanly on back
+    this.gliderGroup.visible = false;
     this.root.add(this.gliderGroup);
 
     // Soft dark contact shadow blob placed directly on the terrain beneath the explorer
@@ -307,12 +322,45 @@ export class CharacterMesh {
   }
 
   /**
-   * Unlocks Warden Elowen's glowing Golden Wing-Trail reward on the backpack glider.
+   * Selects the active wingtip ribbon trail style (default Wind Cyan, Elowen's Golden, or Sunstone Solar Flare).
    */
-  public setGoldenTrail(enabled: boolean): void {
-    const hex = enabled ? 0xffd15c : 0x6ef7ec;
+  public setTrailStyle(style: GliderTrailStyle): void {
+    this.trailStyle = style;
+    const hex = style === 'solar' ? 0xff8a30 : style === 'golden' ? 0xffd15c : 0x6ef7ec;
     this.leftTrailMat.color.setHex(hex);
     this.rightTrailMat.color.setHex(hex);
+  }
+
+  /**
+   * Legacy helper preserved for Warden Elowen's reward callback.
+   */
+  public setGoldenTrail(enabled: boolean): void {
+    if (this.trailStyle === 'solar') return;
+    this.setTrailStyle(enabled ? 'golden' : 'wind');
+  }
+
+  /**
+   * Unlocks Frostpeak Summit's crystalline Frost-Wing Glider visual accent.
+   */
+  public setFrostWingAccent(enabled: boolean): void {
+    this.frostWingEnabled = enabled;
+    if (enabled) {
+      this.wingFabricMat.color.setHex(0xdaf4ff);
+      this.wingFabricMat.emissive.setHex(0x2898c8);
+      this.wingFabricMat.emissiveIntensity = 0.22;
+      this.trimMat.color.setHex(0x64e6ff);
+      this.trimMat.emissive.setHex(0x2ec8f0);
+      this.trimMat.emissiveIntensity = 0.72;
+      this.sparMat.color.setHex(0x9fc2d9);
+    } else {
+      this.wingFabricMat.color.setHex(0xf7ecd4);
+      this.wingFabricMat.emissive.setHex(0x000000);
+      this.wingFabricMat.emissiveIntensity = 0;
+      this.trimMat.color.setHex(0xd95a38);
+      this.trimMat.emissive.setHex(0x000000);
+      this.trimMat.emissiveIntensity = 0;
+      this.sparMat.color.setHex(0x8f5f38);
+    }
   }
 
   public updateAnimation(
@@ -328,22 +376,40 @@ export class CharacterMesh {
     const targetGlide = isGliding ? 1 : 0;
     this.gliderBlend = THREE.MathUtils.lerp(this.gliderBlend, targetGlide, 1 - Math.exp(-11 * dt));
 
-    // Unfold/fold twin swept-back wing panels cleanly from the backpack
+    // Completely hide folded glider pack & wings while on the ground so nothing floats detached
     const b = this.gliderBlend;
-    const flutter = isGliding ? Math.sin(elapsedTime * 5.2) * 0.04 : 0;
-    this.leftWingPivot.scale.set(0.08 + b * 0.92, 0.4 + b * 0.6, 0.45 + b * 0.55);
-    this.rightWingPivot.scale.set(0.08 + b * 0.92, 0.4 + b * 0.6, 0.45 + b * 0.55);
-    this.leftWingPivot.rotation.z = THREE.MathUtils.lerp(-1.25, 0.08 + flutter, b);
-    this.rightWingPivot.rotation.z = THREE.MathUtils.lerp(1.25, -0.08 - flutter, b);
-    this.leftWingPivot.visible = b > 0.03;
-    this.rightWingPivot.visible = b > 0.03;
+    const gliderVis = b > 0.03;
+    this.gliderGroup.visible = gliderVis;
 
-    // Subtle translucent cyan wingtip wind ribbons
-    const trailAlpha = b > 0.15 ? (b - 0.15) * 0.48 * (0.85 + 0.15 * Math.sin(elapsedTime * 9.0)) : 0;
-    this.leftTrailMat.opacity = trailAlpha;
-    this.rightTrailMat.opacity = trailAlpha;
-    this.leftTrail.visible = trailAlpha > 0.01;
-    this.rightTrail.visible = trailAlpha > 0.01;
+    if (gliderVis) {
+      const flutter = isGliding ? Math.sin(elapsedTime * 5.2) * 0.04 : 0;
+      const mountScale = Math.min(1, b * 2.2);
+      this.packMount.scale.setScalar(mountScale);
+      this.leftWingPivot.scale.set(0.08 + b * 0.92, 0.4 + b * 0.6, 0.45 + b * 0.55);
+      this.rightWingPivot.scale.set(0.08 + b * 0.92, 0.4 + b * 0.6, 0.45 + b * 0.55);
+      this.leftWingPivot.rotation.z = THREE.MathUtils.lerp(-1.25, 0.08 + flutter, b);
+      this.rightWingPivot.rotation.z = THREE.MathUtils.lerp(1.25, -0.08 - flutter, b);
+      this.leftWingPivot.visible = true;
+      this.rightWingPivot.visible = true;
+
+      // Subtle translucent wingtip wind ribbons (with dynamic Solar Flare pulse when equipped)
+      const isSolar = this.trailStyle === 'solar';
+      const trailPeak = isSolar ? 0.68 : 0.48;
+      const pulseSpeed = isSolar ? 14.0 : 9.0;
+      const trailAlpha = b > 0.15 ? (b - 0.15) * trailPeak * (0.82 + 0.18 * Math.sin(elapsedTime * pulseSpeed)) : 0;
+      if (isSolar && trailAlpha > 0.01) {
+        const flicker = 0.5 + 0.5 * Math.sin(elapsedTime * 11.5);
+        this.leftTrailMat.color.copy(this.solarColorA).lerp(this.solarColorB, flicker);
+        this.rightTrailMat.color.copy(this.solarColorA).lerp(this.solarColorB, 1 - flicker * 0.6);
+      }
+      if (this.frostWingEnabled) {
+        this.trimMat.emissiveIntensity = 0.68 + 0.22 * Math.sin(elapsedTime * 4.5);
+      }
+      this.leftTrailMat.opacity = trailAlpha;
+      this.rightTrailMat.opacity = trailAlpha;
+      this.leftTrail.visible = trailAlpha > 0.01;
+      this.rightTrail.visible = trailAlpha > 0.01;
+    }
 
     // Gentle banking roll into left/right turns while soaring
     const bankAngle = isGliding ? turnBank * 1.15 : 0;

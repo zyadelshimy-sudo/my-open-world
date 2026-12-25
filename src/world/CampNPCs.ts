@@ -1,8 +1,15 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { getTerrainHeight, LANDMARK_X, LANDMARK_Z, WATER_LEVEL } from './TerrainNoise';
+import {
+  getTerrainHeight,
+  LANDMARK_X,
+  LANDMARK_Z,
+  SUNSTONE_X,
+  SUNSTONE_Z,
+  WATER_LEVEL,
+} from './TerrainNoise';
 
-export type NpcId = 'elowen' | 'rowan';
+export type NpcId = 'elowen' | 'rowan' | 'sol';
 export type MarkerState = 'available' | 'active' | 'ready' | 'done';
 
 export interface CampNpcInfo {
@@ -11,6 +18,12 @@ export interface CampNpcInfo {
   role: string;
   position: THREE.Vector3;
   colliderRadius: number;
+}
+
+interface CampPropCollider {
+  x: number;
+  z: number;
+  radius: number;
 }
 
 const SPARK_COUNT = 26;
@@ -98,7 +111,10 @@ function buildFallbackNpc(cloakColor: number, tunicColor: number, hairColor: num
   const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.31, 0.72, 7), tunicMat);
   torso.position.y = 0.98;
   torso.castShadow = true;
-  const cloak = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.42, 0.65, 7, 1, false, Math.PI * 0.15, Math.PI * 1.7), cloakMat);
+  const cloak = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.25, 0.42, 0.65, 7, 1, false, Math.PI * 0.15, Math.PI * 1.7),
+    cloakMat
+  );
   cloak.position.y = 1.02;
   cloak.castShadow = true;
 
@@ -115,12 +131,16 @@ function buildFallbackNpc(cloakColor: number, tunicColor: number, hairColor: num
 }
 
 /**
- * Places two friendly camp NPCs strictly on verified dry land (WATER_LEVEL + 2.5 across 4m radius).
- * - Clones the loaded rigged `adventurer.glb` via `SkeletonUtils.clone` with distinct color tints & Idle animation.
- * - Grounds every individual camp prop to `getTerrainHeight(x, z)` sunk slightly so corners never float.
+ * Places three friendly camp NPCs strictly on verified dry land:
+ * - Warden Elowen (Watchtower Base Camp)
+ * - Scout Rowan (Coastal Overlook Camp)
+ * - Archivist Sol (Sunstone Ruins Camp beside a shaded desert awning near the Ancient Sun Arch)
+ * Clones the loaded rigged `adventurer.glb` via `SkeletonUtils.clone` with distinct color tints & Idle animation.
+ * Grounds every individual camp prop to `getTerrainHeight(x, z)` sunk slightly so corners never float.
  */
 export class CampNPCs {
   public readonly npcs: CampNpcInfo[] = [];
+  private readonly propColliders: CampPropCollider[] = [];
   private readonly roots: Record<NpcId, THREE.Group>;
   private readonly fallbacks: Record<NpcId, THREE.Group>;
   private readonly markers: Record<NpcId, THREE.Sprite>;
@@ -260,6 +280,109 @@ export class CampNPCs {
     crate2.castShadow = true;
     scene.add(crate1, crate2);
 
+    // --- 3. Archivist Sol (Sunstone Ruins Camp on verified flat dry ground near Ancient Sun Arch) ---
+    const solSite = findDryCampSite(SUNSTONE_X - 7.5, SUNSTONE_Z + 4.5, WATER_LEVEL + 2.5, 3.5);
+    const solPos = new THREE.Vector3(solSite.x, solSite.y, solSite.z);
+
+    const solRoot = new THREE.Group();
+    solRoot.position.copy(solPos);
+    solRoot.rotation.y = 2.15; // Facing toward the Ancient Sun Arch & arriving travelers
+    const solFallback = buildFallbackNpc(0x2e3b6e, 0xc97b42, 0x3b2c26);
+    solRoot.add(solFallback);
+    scene.add(solRoot);
+
+    // Shaded Desert Awning beside Archivist Sol (all 4 poles individually grounded, zero floating props)
+    const awningCenterX = solSite.x - 2.2;
+    const awningCenterZ = solSite.z + 1.1;
+    const awningYaw = 0.32;
+    const cosA = Math.cos(awningYaw);
+    const sinA = Math.sin(awningYaw);
+    const poleOffsets: Array<[number, number, number]> = [
+      [-1.55, -1.15, 2.75],
+      [1.55, -1.15, 2.75],
+      [-1.55, 1.15, 2.25],
+      [1.55, 1.15, 2.25],
+    ];
+
+    const poleGeom = new THREE.CylinderGeometry(0.065, 0.085, 1, 6);
+    poleGeom.translate(0, 0.5, 0);
+    const poleInst = new THREE.InstancedMesh(poleGeom, woodMat, poleOffsets.length);
+    poleInst.castShadow = true;
+    poleInst.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    let roofTopSum = 0;
+    for (let i = 0; i < poleOffsets.length; i++) {
+      const [lx, lz, h] = poleOffsets[i];
+      const wx = awningCenterX + lx * cosA - lz * sinA;
+      const wz = awningCenterZ + lx * sinA + lz * cosA;
+      const wy = getTerrainHeight(wx, wz);
+      const sunkY = wy - 0.16;
+      const totalH = h + 0.16;
+      dummy.position.set(wx, sunkY, wz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, totalH, 1);
+      dummy.updateMatrix();
+      poleInst.setMatrixAt(i, dummy.matrix);
+      roofTopSum += wy + h;
+    }
+    poleInst.instanceMatrix.needsUpdate = true;
+    scene.add(poleInst);
+
+    // Sloped desert canopy cloth resting cleanly atop the 4 poles
+    const canopyMat = new THREE.MeshStandardMaterial({
+      color: 0xd9874c,
+      roughness: 0.88,
+      side: THREE.DoubleSide,
+      flatShading: true,
+    });
+    const canopyTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x314073,
+      roughness: 0.86,
+      side: THREE.DoubleSide,
+      flatShading: true,
+    });
+    const avgRoofY = roofTopSum / poleOffsets.length;
+    const awningGroup = new THREE.Group();
+    awningGroup.position.set(awningCenterX, avgRoofY - 0.02, awningCenterZ);
+    awningGroup.rotation.y = -awningYaw;
+
+    const canopyCloth = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.08, 2.65), canopyMat);
+    canopyCloth.rotation.x = 0.21;
+    canopyCloth.castShadow = true;
+    canopyCloth.receiveShadow = true;
+    const canopyStripe = new THREE.Mesh(new THREE.BoxGeometry(3.48, 0.095, 0.56), canopyTrimMat);
+    canopyStripe.rotation.x = 0.21;
+    awningGroup.add(canopyCloth, canopyStripe);
+    scene.add(awningGroup);
+
+    // Grounded desert archive table & sandstone amphora beneath the awning
+    const tableX = awningCenterX + 0.25;
+    const tableZ = awningCenterZ - 0.15;
+    const tableY = getTerrainHeight(tableX, tableZ);
+    const tableMesh = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.86, 0.72), woodMat);
+    tableMesh.position.set(tableX, tableY + 0.43 - 0.1, tableZ);
+    tableMesh.rotation.y = -awningYaw;
+    tableMesh.castShadow = true;
+    tableMesh.receiveShadow = true;
+
+    const scrollMat = new THREE.MeshStandardMaterial({ color: 0xf4e4c1, roughness: 0.8, flatShading: true });
+    const scroll = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.55, 6), scrollMat);
+    scroll.rotation.z = Math.PI / 2;
+    scroll.rotation.y = 0.45;
+    scroll.position.set(tableX, tableY + 0.83, tableZ);
+
+    const potMat = new THREE.MeshStandardMaterial({ color: 0xb85e3a, roughness: 0.86, flatShading: true });
+    const potX = awningCenterX - 1.05;
+    const potZ = awningCenterZ + 0.35;
+    const potY = getTerrainHeight(potX, potZ);
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 0.72, 7), potMat);
+    pot.position.set(potX, potY + 0.36 - 0.08, potZ);
+    pot.castShadow = true;
+    scene.add(tableMesh, scroll, pot);
+
+    this.propColliders.push({ x: tableX, z: tableZ, radius: 0.82 });
+
     // Floating quest markers above NPCs
     const elowenMarker = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: this.markerTextures.available, transparent: true, depthWrite: false })
@@ -275,20 +398,28 @@ export class CampNPCs {
     rowanMarker.scale.set(0.68, 0.68, 1);
     scene.add(rowanMarker);
 
+    const solMarker = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: this.markerTextures.available, transparent: true, depthWrite: false })
+    );
+    solMarker.position.set(solPos.x, solPos.y + 2.48, solPos.z);
+    solMarker.scale.set(0.68, 0.68, 1);
+    scene.add(solMarker);
+
     this.npcs.push(
       { id: 'elowen', name: 'Warden Elowen', role: 'Watchtower Keeper', position: elowenPos, colliderRadius: 0.62 },
-      { id: 'rowan', name: 'Scout Rowan', role: 'Coastal Wayfinder', position: rowanPos, colliderRadius: 0.62 }
+      { id: 'rowan', name: 'Scout Rowan', role: 'Coastal Wayfinder', position: rowanPos, colliderRadius: 0.62 },
+      { id: 'sol', name: 'Archivist Sol', role: 'Sunstone Scholar', position: solPos, colliderRadius: 0.62 }
     );
 
-    this.roots = { elowen: elowenRoot, rowan: rowanRoot };
-    this.fallbacks = { elowen: elowenFallback, rowan: rowanFallback };
-    this.markers = { elowen: elowenMarker, rowan: rowanMarker };
-    this.baseY = { elowen: elowenSite.y, rowan: rowanSite.y };
+    this.roots = { elowen: elowenRoot, rowan: rowanRoot, sol: solRoot };
+    this.fallbacks = { elowen: elowenFallback, rowan: rowanFallback, sol: solFallback };
+    this.markers = { elowen: elowenMarker, rowan: rowanMarker, sol: solMarker };
+    this.baseY = { elowen: elowenSite.y, rowan: rowanSite.y, sol: solSite.y };
   }
 
   /**
    * Clones the already-loaded rigged `adventurer.glb` model via SkeletonUtils.clone
-   * for both Elowen and Rowan, tints materials distinctly, and plays their Idle animation.
+   * for Elowen, Rowan, and Archivist Sol, tints materials distinctly, and plays their Idle animation.
    */
   public applyLoadedModel(sourceScene: THREE.Object3D, animations: THREE.AnimationClip[]): void {
     if (this.modelsLoaded) return;
@@ -298,11 +429,19 @@ export class CampNPCs {
       animations.find((c) => c.name === 'CharacterArmature|Idle') ??
       animations.find((c) => c.name.toLowerCase().includes('idle'));
 
-    const configs: Array<{ id: NpcId; primaryHex: number; accentHex: number; phaseOffset: number }> = [
+    const configs: Array<{
+      id: NpcId;
+      primaryHex: number;
+      accentHex: number;
+      clothHex: number;
+      phaseOffset: number;
+    }> = [
       // Warden Elowen: deep teal & gold cloak/tunic
-      { id: 'elowen', primaryHex: 0x1b6d75, accentHex: 0xe6b84c, phaseOffset: 0.0 },
+      { id: 'elowen', primaryHex: 0x1b6d75, accentHex: 0xe6b84c, clothHex: 0xeae2ce, phaseOffset: 0.0 },
       // Scout Rowan: warm forest green & rust scarf/tunic
-      { id: 'rowan', primaryHex: 0x3b6e44, accentHex: 0xc85535, phaseOffset: 1.4 },
+      { id: 'rowan', primaryHex: 0x3b6e44, accentHex: 0xc85535, clothHex: 0xeae2ce, phaseOffset: 1.4 },
+      // Archivist Sol: warm sandstone & indigo desert scholar robes
+      { id: 'sol', primaryHex: 0x2f3e75, accentHex: 0xd48548, clothHex: 0xf2dfc0, phaseOffset: 2.7 },
     ];
 
     for (const cfg of configs) {
@@ -337,7 +476,7 @@ export class CampNPCs {
             } else if (name.includes('gold') || name.includes('brown2')) {
               mat.color.setHex(cfg.accentHex);
             } else if (name.includes('white')) {
-              mat.color.setHex(0xeae2ce);
+              mat.color.setHex(cfg.clothHex);
             }
             mat.needsUpdate = true;
           }
@@ -398,6 +537,20 @@ export class CampNPCs {
         position.z += dz * push;
       }
     }
+
+    for (let i = 0; i < this.propColliders.length; i++) {
+      const p = this.propColliders[i];
+      const dx = position.x - p.x;
+      const dz = position.z - p.z;
+      const minDist = p.radius + playerRadius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq);
+        const push = (minDist - dist) / dist;
+        position.x += dx * push;
+        position.z += dz * push;
+      }
+    }
   }
 
   public getNearbyNpc(playerPos: THREE.Vector3, maxDist = 4.5): CampNpcInfo | null {
@@ -423,10 +576,12 @@ export class CampNPCs {
     if (!this.modelsLoaded) {
       this.fallbacks.elowen.scale.y = 1 + Math.sin(elapsedTime * 2.1) * 0.018;
       this.fallbacks.rowan.scale.y = 1 + Math.sin(elapsedTime * 2.3 + 1.4) * 0.018;
+      this.fallbacks.sol.scale.y = 1 + Math.sin(elapsedTime * 2.2 + 2.7) * 0.018;
     }
 
     this.markers.elowen.position.y = this.baseY.elowen + 2.48 + Math.sin(elapsedTime * 2.8) * 0.1;
     this.markers.rowan.position.y = this.baseY.rowan + 2.48 + Math.sin(elapsedTime * 2.8 + 1.1) * 0.1;
+    this.markers.sol.position.y = this.baseY.sol + 2.48 + Math.sin(elapsedTime * 2.8 + 2.2) * 0.1;
 
     // Campfire embers pulse brighter at night (zero PointLights)
     this.embersMat.emissiveIntensity = 1.9 + nightFactor * 1.8 + Math.sin(elapsedTime * 7.5) * 0.35;

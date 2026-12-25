@@ -725,6 +725,11 @@ export class ChunkManager {
     if (this.wildflowers.instanceColor) this.wildflowers.instanceColor.needsUpdate = true;
   }
 
+  public setGraphicsQuality(quality: 'performance' | 'balanced' | 'high'): void {
+    // Keep terrain & solid props intact; trim decorative wildflowers on Performance for mobile GPU headroom
+    this.wildflowers.visible = quality !== 'performance';
+  }
+
   public getActiveChunkCount(): number {
     return this.activeChunks.size;
   }

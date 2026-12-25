@@ -10,9 +10,11 @@ import { WaterEffects } from './world/WaterEffects';
 import { DayNightCycle } from './world/DayNightCycle';
 import { CampNPCs } from './world/CampNPCs';
 import { BiomeLandmarks } from './world/BiomeLandmarks';
+import { LandmarkPuzzles } from './world/LandmarkPuzzles';
 import { getBiomeAt } from './world/TerrainNoise';
 import { AudioManager } from './audio/AudioManager';
 import { PlayerController } from './player/PlayerController';
+import { type GliderTrailStyle } from './player/CharacterMesh';
 import { InputManager } from './controls/InputManager';
 import { TouchControls } from './controls/TouchControls';
 import { OrbitCamera } from './controls/OrbitCamera';
@@ -22,7 +24,43 @@ import { StaminaRing } from './ui/StaminaRing';
 import { QuestSystem } from './ui/QuestSystem';
 import { WorldMap } from './ui/WorldMap';
 import { RegionBanner } from './ui/RegionBanner';
+import { SettingsModal } from './ui/SettingsModal';
 import * as THREE from 'three';
+
+const COSMETICS_STORAGE_KEY = 'windcrest_cosmetics_v1';
+
+interface CosmeticPrefs {
+  trailStyle: GliderTrailStyle;
+  frostWingEnabled: boolean;
+}
+
+function loadCosmeticPrefs(): CosmeticPrefs {
+  try {
+    const raw = localStorage.getItem(COSMETICS_STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as Partial<CosmeticPrefs>;
+      const trailStyle: GliderTrailStyle =
+        p.trailStyle === 'solar' || p.trailStyle === 'golden' || p.trailStyle === 'wind'
+          ? p.trailStyle
+          : 'wind';
+      return {
+        trailStyle,
+        frostWingEnabled: Boolean(p.frostWingEnabled),
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { trailStyle: 'wind', frostWingEnabled: false };
+}
+
+function saveCosmeticPrefs(prefs: CosmeticPrefs): void {
+  try {
+    localStorage.setItem(COSMETICS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const shardCounterEl = document.getElementById('shard-counter')!;
@@ -43,6 +81,12 @@ const dayNight = new DayNightCycle(engine.scene);
 const campNpcs = new CampNPCs(engine.scene, textures.pollenMap);
 const biomeLandmarks = new BiomeLandmarks(engine.scene, textures);
 const audio = new AudioManager();
+const landmarkPuzzles = new LandmarkPuzzles(
+  engine.scene,
+  textures,
+  biomeLandmarks.obeliskTopPos,
+  audio
+);
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
 const input = new InputManager(canvas);
@@ -66,10 +110,80 @@ const worldMap = new WorldMap(
   }
 );
 
-// Apply persisted quest rewards (Golden Wing-Trail & +15% Glide Speed Boost)
+const cosmeticPrefs = loadCosmeticPrefs();
+let hadGoldenUnlock = questSystem.state.goldenTrail;
+let hadSolarUnlock = landmarkPuzzles.state.solarCrownRaised;
+let hadFrostUnlock = landmarkPuzzles.state.frostWingUnlocked;
+
+const settingsModal = new SettingsModal(audio, {
+  onSettingsChanged: (s) => {
+    engine.setGraphicsQuality(s.quality);
+    chunkManager.setGraphicsQuality(s.quality);
+    atmosphere.setGraphicsQuality(s.quality);
+    orbitCamera.sensitivity = s.sensitivity;
+    statsBadge.setVisible(s.showFpsBadge);
+  },
+  onTrailSelected: (style) => {
+    cosmeticPrefs.trailStyle = style;
+    saveCosmeticPrefs(cosmeticPrefs);
+    applyCosmetics();
+  },
+  onFrostWingToggled: (enabled) => {
+    cosmeticPrefs.frostWingEnabled = enabled;
+    saveCosmeticPrefs(cosmeticPrefs);
+    applyCosmetics();
+  },
+});
+
+function applyCosmetics(): void {
+  const goldenUnlocked = questSystem.state.goldenTrail;
+  const solarUnlocked = landmarkPuzzles.state.solarCrownRaised;
+  const frostUnlocked = landmarkPuzzles.state.frostWingUnlocked;
+
+  // Guard saved preference against locked cosmetics (e.g. fresh/partial save)
+  if (cosmeticPrefs.trailStyle === 'solar' && !solarUnlocked) {
+    cosmeticPrefs.trailStyle = goldenUnlocked ? 'golden' : 'wind';
+  } else if (cosmeticPrefs.trailStyle === 'golden' && !goldenUnlocked) {
+    cosmeticPrefs.trailStyle = solarUnlocked ? 'solar' : 'wind';
+  }
+  const activeFrost = frostUnlocked && cosmeticPrefs.frostWingEnabled;
+
+  player.mesh.setTrailStyle(cosmeticPrefs.trailStyle);
+  player.mesh.setFrostWingAccent(activeFrost);
+  settingsModal.syncCosmetics({
+    goldenTrail: goldenUnlocked,
+    solarTrail: solarUnlocked,
+    frostWing: frostUnlocked,
+    activeTrail: cosmeticPrefs.trailStyle,
+    frostWingEnabled: activeFrost,
+  });
+}
+
+// Apply persisted quest rewards & auto-equip newly unlocked cosmetics
 questSystem.setOnRewardsChanged((state) => {
-  player.mesh.setGoldenTrail(state.goldenTrail);
+  if (state.goldenTrail && !hadGoldenUnlock) {
+    hadGoldenUnlock = true;
+    if (cosmeticPrefs.trailStyle === 'wind') {
+      cosmeticPrefs.trailStyle = 'golden';
+      saveCosmeticPrefs(cosmeticPrefs);
+    }
+  }
   player.glideSpeedMultiplier = state.glideBoost ? 1.15 : 1.0;
+  applyCosmetics();
+});
+
+landmarkPuzzles.setOnStateChanged((pState) => {
+  if (pState.solarCrownRaised && !hadSolarUnlock) {
+    hadSolarUnlock = true;
+    cosmeticPrefs.trailStyle = 'solar';
+    saveCosmeticPrefs(cosmeticPrefs);
+  }
+  if (pState.frostWingUnlocked && !hadFrostUnlock) {
+    hadFrostUnlock = true;
+    cosmeticPrefs.frostWingEnabled = true;
+    saveCosmeticPrefs(cosmeticPrefs);
+  }
+  applyCosmetics();
 });
 
 if (timeToggleBtn) {
@@ -143,7 +257,7 @@ const frostFogTint = new THREE.Color(0xc8dce8);
 let lastNightIconState = false;
 
 engine.start((dt, elapsed) => {
-  const paused = worldMap.isOpen() || questSystem.isDialogueOpen();
+  const paused = worldMap.isOpen() || questSystem.isDialogueOpen() || settingsModal.isOpen();
 
   if (!paused) {
     input.update();
@@ -159,6 +273,7 @@ engine.start((dt, elapsed) => {
       chunkManager,
       campNpcs,
       biomeLandmarks,
+      landmarkPuzzles,
       waterEffects,
       audio,
       dt,
@@ -207,13 +322,20 @@ engine.start((dt, elapsed) => {
   watchtower.update(elapsed, nf);
   campNpcs.update(dt, elapsed, nf);
   biomeLandmarks.update(player.position, elapsed, nf);
+  landmarkPuzzles.update(player.position, dt, elapsed, nf, paused);
   atmosphere.setEnvironment(nf, biome);
   atmosphere.update(player.position, dt, elapsed);
   windShards.update(player.position, orbitCamera.yaw, dt, elapsed, nf);
   waterEffects.update(dt);
 
   const nearbyNpc = campNpcs.getNearbyNpc(player.position, 4.5);
-  questSystem.update(nearbyNpc, windShards.getCollectedCount(), player.currentGlideDuration);
+  questSystem.update(
+    nearbyNpc,
+    windShards.getCollectedCount(),
+    windShards.total,
+    player.currentGlideDuration,
+    landmarkPuzzles.getLitBrazierCount()
+  );
   worldMap.renderIfOpen(player.position, orbitCamera.yaw);
 
   // Subtle swirling wind shimmer near Watchtower + biome ambient wind pitch

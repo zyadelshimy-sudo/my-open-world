@@ -6,9 +6,13 @@ export const FOG_COLOR = new THREE.Color(0xefe1c4);
 export const FOG_DENSITY = 0.0052;
 export const SUN_DIRECTION = new THREE.Vector3(0.64, 0.42, -0.64).normalize();
 
-function getMaxPixelRatio(): number {
+export type GraphicsQuality = 'performance' | 'balanced' | 'high';
+
+function getMaxPixelRatio(quality: GraphicsQuality): number {
   const isTouch =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+  if (quality === 'performance') return isTouch ? 0.9 : 1.0;
+  if (quality === 'high') return 1.5; // Hard cap from RULES.md
   return isTouch ? 1.25 : 1.5;
 }
 
@@ -35,6 +39,7 @@ export class Engine {
   private rafId = 0;
   private lastTime = 0;
   private elapsedTime = 0;
+  private qualityPreset: GraphicsQuality = 'balanced';
   private currentPixelRatio = 1;
   private fpsSampleFrames = 0;
   private fpsSampleTime = 0;
@@ -49,7 +54,7 @@ export class Engine {
     });
 
     // Cap pixel ratio to 1.25 on touch devices (1.5 desktop) for locked 60 FPS on mobile
-    this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, getMaxPixelRatio());
+    this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, getMaxPixelRatio(this.qualityPreset));
     this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -113,12 +118,30 @@ export class Engine {
     window.addEventListener('resize', this.handleResize, { passive: true });
   }
 
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.qualityPreset = quality;
+    const targetPr = Math.min(window.devicePixelRatio || 1, getMaxPixelRatio(quality));
+    this.currentPixelRatio = targetPr;
+    this.renderer.setPixelRatio(targetPr);
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+
+    const shadowsOn = quality !== 'performance';
+    this.sunLight.castShadow = shadowsOn;
+    this.renderer.shadowMap.enabled = shadowsOn;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.lowFpsTimer = 0;
+  }
+
   private readonly handleResize = (): void => {
     const w = window.innerWidth;
     const h = Math.max(window.innerHeight, 1);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, getMaxPixelRatio(), this.currentPixelRatio);
+    this.currentPixelRatio = Math.min(
+      window.devicePixelRatio || 1,
+      getMaxPixelRatio(this.qualityPreset),
+      this.currentPixelRatio
+    );
     this.renderer.setPixelRatio(this.currentPixelRatio);
     this.renderer.setSize(w, h, false);
   };

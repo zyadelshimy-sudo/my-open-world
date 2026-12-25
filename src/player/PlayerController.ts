@@ -6,6 +6,7 @@ import { Watchtower } from '../world/Watchtower';
 import { ChunkManager } from '../world/ChunkManager';
 import { CampNPCs } from '../world/CampNPCs';
 import { BiomeLandmarks } from '../world/BiomeLandmarks';
+import { LandmarkPuzzles } from '../world/LandmarkPuzzles';
 import { WaterEffects } from '../world/WaterEffects';
 import { AudioManager, type SurfaceType } from '../audio/AudioManager';
 import { CharacterMesh } from './CharacterMesh';
@@ -24,7 +25,7 @@ const JUMP_VELOCITY = 10.6;
 const PLAYER_RADIUS = 0.45;
 
 /**
- * Handles player locomotion, solid collisions (including camp NPCs & biome landmarks),
+ * Handles player locomotion, solid collisions (including camp NPCs, biome landmarks, and puzzles),
  * thermal updraft lift, stamina, glide duration tracking, teleporting for Fast Travel,
  * water wading ripples/splashes, Web Audio cues, and backpack wing glider animations.
  */
@@ -83,6 +84,7 @@ export class PlayerController {
     chunkManager: ChunkManager,
     campNpcs: CampNPCs,
     biomeLandmarks: BiomeLandmarks,
+    landmarkPuzzles: LandmarkPuzzles,
     waterEffects: WaterEffects,
     audio: AudioManager,
     dt: number,
@@ -206,11 +208,12 @@ export class PlayerController {
     this.position.y += this.velocity.y * dt;
     this.position.z += this.velocity.z * dt;
 
-    // Smooth circle-vs-circle pushback against world props, tower walls, NPCs, and biome landmarks
+    // Smooth circle-vs-circle pushback against world props, tower walls, NPCs, biome landmarks, and puzzles
     chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
     watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
     campNpcs.resolveCollisions(this.position, PLAYER_RADIUS);
     biomeLandmarks.resolveCollisions(this.position, PLAYER_RADIUS);
+    landmarkPuzzles.resolveCollisions(this.position, PLAYER_RADIUS);
 
     const terrainY = getTerrainHeight(this.position.x, this.position.z);
     const towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z);

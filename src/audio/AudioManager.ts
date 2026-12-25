@@ -354,4 +354,125 @@ export class AudioManager {
       osc.stop(start + 0.6);
     }
   }
+
+  /**
+   * Crisp flame-whoosh audio cue when igniting a Sunstone Brazier.
+   */
+  public playFlameWhoosh(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Warm low-mid flame ignition sweep
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(220, now);
+    filter.frequency.exponentialRampToValueAtTime(1280, now + 0.16);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.44);
+    filter.Q.value = 1.1;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+    src.connect(filter).connect(gain).connect(this.masterGain);
+    src.start(now, Math.random() * 1.0, 0.5);
+
+    // Subtle warm ember chime confirmation
+    const osc = this.ctx.createOscillator();
+    const oscGain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(392, now + 0.04);
+    osc.frequency.exponentialRampToValueAtTime(587.33, now + 0.22);
+    oscGain.gain.setValueAtTime(0.001, now + 0.04);
+    oscGain.gain.linearRampToValueAtTime(0.1, now + 0.07);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(oscGain).connect(this.masterGain);
+    osc.start(now + 0.04);
+    osc.stop(now + 0.45);
+  }
+
+  /**
+   * Rising golden chime fanfare when all 3 Sunstone Braziers raise the Solar Crown Shard.
+   */
+  public playSolarCrownChime(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = [392.0, 493.88, 587.33, 783.99, 987.77, 1174.66]; // Warm radiant G major 9 rising chime
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.095;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.15, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 1.35);
+      osc.connect(gain).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 1.4);
+    }
+  }
+
+  /**
+   * Clear crystalline ice chime when activating an individual Frostpeak Resonance Stone.
+   */
+  public playResonanceChime(stoneIndex: number): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const baseFreqs = [587.33, 739.99, 880.0]; // D5, F#5, A5
+    const freq = baseFreqs[stoneIndex % baseFreqs.length];
+
+    const osc1 = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const g1 = this.ctx.createGain();
+    const g2 = this.ctx.createGain();
+
+    osc1.type = 'sine';
+    osc1.frequency.setValueAtTime(freq, now);
+    g1.gain.setValueAtTime(0.001, now);
+    g1.gain.linearRampToValueAtTime(0.16, now + 0.015);
+    g1.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(freq * 2.0, now);
+    g2.gain.setValueAtTime(0.001, now);
+    g2.gain.linearRampToValueAtTime(0.06, now + 0.012);
+    g2.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+
+    osc1.connect(g1).connect(this.masterGain);
+    osc2.connect(g2).connect(this.masterGain);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 1.2);
+    osc2.stop(now + 0.76);
+  }
+
+  /**
+   * Echoing alpine chord played when all 3 Frostpeak Resonance Stones are attuned.
+   */
+  public playAlpineChord(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const chord = [293.66, 440.0, 587.33, 739.99, 1174.66]; // Resonant D major alpine shimmer
+    const echoes = [0, 0.34, 0.68];
+
+    for (let e = 0; e < echoes.length; e++) {
+      const amp = e === 0 ? 0.11 : e === 1 ? 0.055 : 0.028;
+      for (let i = 0; i < chord.length; i++) {
+        const start = now + echoes[e] + i * 0.045;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(chord[i], start);
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.linearRampToValueAtTime(amp, start + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 1.5);
+        osc.connect(gain).connect(this.masterGain);
+        osc.start(start);
+        osc.stop(start + 1.55);
+      }
+    }
+  }
 }

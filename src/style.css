@@ -889,3 +889,367 @@ body,
   color: rgba(255, 245, 224, 0.85);
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5);
 }
+
+#stats-badge[hidden] {
+  display: none;
+}
+
+/* Top-Right Settings Gear Button (below Map button) */
+#settings-toggle {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: var(--hud-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
+}
+
+/* Floating Contextual Puzzle Interact Button (Ignite / Resonate) */
+#btn-interact {
+  position: fixed;
+  right: max(22px, env(safe-area-inset-right, 22px));
+  bottom: max(116px, calc(env(safe-area-inset-bottom, 22px) + 96px));
+  z-index: 33;
+  min-height: 44px;
+  padding: 8px 20px;
+  border-radius: 999px;
+  background: rgba(255, 148, 56, 0.94);
+  border: 1.5px solid #fff6dc;
+  color: #1f140a;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 20px rgba(255, 128, 36, 0.42);
+}
+
+#btn-interact.is-frost {
+  background: rgba(114, 232, 255, 0.94);
+  color: #0b2230;
+  box-shadow: 0 6px 20px rgba(80, 214, 255, 0.44);
+}
+
+#btn-interact[hidden] {
+  display: none;
+}
+
+/* Puzzle & Cosmetic Unlock Toast */
+#puzzle-toast {
+  position: fixed;
+  top: max(84px, calc(env(safe-area-inset-top, 12px) + 72px));
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  z-index: 42;
+  padding: 10px 18px;
+  border-radius: 16px;
+  background: rgba(18, 26, 34, 0.82);
+  border: 1px solid rgba(242, 196, 100, 0.55);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+  max-width: min(360px, calc(100vw - 32px));
+}
+
+#puzzle-toast.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+#puzzle-toast.is-frost {
+  border-color: rgba(114, 232, 255, 0.65);
+}
+
+#puzzle-toast-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-gold);
+}
+
+#puzzle-toast.is-frost #puzzle-toast-title {
+  color: #8cf0ff;
+}
+
+#puzzle-toast-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--hud-text);
+}
+
+/* Native <dialog> Glassmorphic Settings Modal */
+#settings-modal {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--hud-text);
+  max-width: min(352px, calc(100vw - 28px));
+  width: 100%;
+  margin: auto;
+  overflow: visible;
+}
+
+#settings-modal:modal {
+  overscroll-behavior: contain;
+}
+
+#settings-modal::backdrop {
+  background: rgba(10, 16, 24, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.settings-panel {
+  padding: 16px;
+  border-radius: 20px;
+  background: rgba(20, 28, 36, 0.88);
+  border: 1px solid rgba(255, 248, 232, 0.28);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--hud-text);
+}
+
+#settings-close {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 248, 232, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--hud-text);
+  font-size: 13px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.settings-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.settings-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--hud-text);
+}
+
+.settings-val {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-teal);
+}
+
+.settings-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.seg-btn {
+  min-height: 38px;
+  padding: 6px 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 248, 232, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--hud-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.seg-btn.is-active {
+  background: rgba(78, 242, 224, 0.22);
+  border-color: var(--accent-teal);
+  color: #ffffff;
+}
+
+.seg-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.settings-range {
+  width: 100%;
+  height: 28px;
+  accent-color: var(--accent-teal);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.settings-toggle-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 36px;
+  cursor: pointer;
+}
+
+.settings-switch {
+  width: 42px;
+  height: 24px;
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 248, 232, 0.26);
+  position: relative;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.settings-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #faf4e6;
+  transition: transform 0.16s ease;
+}
+
+.settings-switch:checked {
+  background: rgba(78, 242, 224, 0.72);
+  border-color: var(--accent-teal);
+}
+
+.settings-switch:checked::after {
+  transform: translateX(18px);
+}
+
+.settings-cosmetics {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 248, 232, 0.14);
+}
+
+.settings-cosmetics[hidden],
+#settings-frost-wing-row[hidden] {
+  display: none;
+}
+
+.settings-danger {
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 248, 232, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-reset-trigger {
+  min-height: 40px;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid rgba(228, 106, 70, 0.55);
+  background: rgba(228, 106, 70, 0.16);
+  color: #ffb8a3;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* Reserved height so revealing confirmation never shifts buttons under the pointer */
+.settings-reset-confirm {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(168, 42, 28, 0.24);
+  border: 1px solid rgba(228, 106, 70, 0.55);
+  transition: opacity 0.15s ease;
+}
+
+.settings-reset-confirm.is-visible {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.settings-reset-msg {
+  font-size: 11.5px;
+  color: #ffe2d8;
+}
+
+.settings-reset-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btn-danger,
+.btn-ghost {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.btn-danger {
+  border: 1px solid rgba(255, 190, 175, 0.65);
+  background: #d95236;
+  color: #fffaf4;
+}
+
+.btn-ghost {
+  border: 1px solid rgba(255, 248, 232, 0.3);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--hud-text);
+}

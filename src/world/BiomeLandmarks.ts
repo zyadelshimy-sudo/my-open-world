@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
+import { createUpdraftMaterial } from '../shaders/updraftShader';
 import {
   FROSTPEAK_X,
   FROSTPEAK_Z,
@@ -23,19 +24,30 @@ interface PillarCollider {
   radius: number;
 }
 
+const RINGS_PER_UPDRAFT = 3;
+
 /**
  * Hero landmarks for the 2 expanded biomes (zero extra PointLights, lightweight meshes):
  * - Sunstone Canyon: Ancient Sun Arch & Ruined Obelisk with glowing sun-stone beacon.
- * - Frostpeak Summit: Frostpeak Shrine overlooking the island + 3 swirling cyan Thermal Updraft Columns.
+ * - Frostpeak Summit: Frostpeak Shrine overlooking the island + 3 swirling cyan Thermal Updraft Columns
+ *   using a vertical-fade shader (0 opacity at top/bottom, ~0.18 peak center) and 3 rising wind rings each.
  */
 export class BiomeLandmarks {
   public readonly sunBeaconPos = new THREE.Vector3();
+  public readonly obeliskTopPos = new THREE.Vector3();
   public readonly frostShrinePos = new THREE.Vector3();
 
   private readonly sunCrystal: THREE.Mesh;
   private readonly frostCrystal: THREE.Mesh;
   private readonly updrafts: UpdraftColumn[] = [];
+  private readonly updraftUniforms: { uTime: { value: number }; uNightFactor: { value: number } };
+  private readonly windRings: THREE.InstancedMesh;
   private readonly colliders: PillarCollider[] = [];
+
+  // Pre-allocated scratch math objects (zero per-frame allocations)
+  private readonly ringDummy = new THREE.Object3D();
+  private readonly ringColor = new THREE.Color();
+  private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
   constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
     // --- 1. Sunstone Canyon: Ancient Sun Arch & Ruined Obelisk ---
@@ -100,6 +112,10 @@ export class BiomeLandmarks {
     obelisk.rotation.set(0.06, 0.35, -0.05);
     obelisk.castShadow = true;
     sunGroup.add(obelisk);
+
+    // Compute exact world position of the obelisk summit for the Solar Crown Shard puzzle
+    sunGroup.updateMatrixWorld(true);
+    this.obeliskTopPos.set(6.2, 11.7, -3.6).applyMatrix4(sunGroup.matrixWorld);
 
     // Floating glowing Sun-Stone beacon inside the arch
     this.sunCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.25, 0), sunStoneMat);
@@ -170,27 +186,21 @@ export class BiomeLandmarks {
 
     scene.add(frostGroup);
 
-    // --- 3. Three Swirling Cyan Thermal Updraft Columns ascending Frostpeak ---
+    // --- 3. Three Open-Ended Vertical-Fade Thermal Updraft Columns + Rising Wind Rings ---
     const updraftCoords: Array<[number, number, number]> = [
       [FROSTPEAK_X + 44, FROSTPEAK_Z + 52, 22],
       [FROSTPEAK_X + 26, FROSTPEAK_Z + 32, 24],
       [FROSTPEAK_X + 12, FROSTPEAK_Z + 14, 24],
     ];
 
-    const updraftGeom = new THREE.CylinderGeometry(2.6, 3.4, 1, 10, 1, true);
+    const updraftGeom = new THREE.CylinderGeometry(2.6, 3.4, 1, 14, 1, true);
     updraftGeom.translate(0, 0.5, 0);
-    const updraftMat = new THREE.MeshBasicMaterial({
-      color: 0x8efaf5,
-      transparent: true,
-      opacity: 0.16,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    });
+    const updraftShader = createUpdraftMaterial();
+    this.updraftUniforms = updraftShader.uniforms;
 
     for (const [ux, uz, uh] of updraftCoords) {
       const uy = getTerrainHeight(ux, uz);
-      const mesh = new THREE.Mesh(updraftGeom, updraftMat);
+      const mesh = new THREE.Mesh(updraftGeom, updraftShader.material);
       mesh.position.set(ux, uy - 0.5, uz);
       mesh.scale.set(1, uh, 1);
       mesh.castShadow = false;
@@ -200,6 +210,28 @@ export class BiomeLandmarks {
 
       this.updrafts.push({ x: ux, y: uy, z: uz, radius: 3.6, height: uh, mesh });
     }
+
+    // 3 thin animated rising wind rings per updraft column rendered in 1 InstancedMesh draw call
+    const ringGeom = new THREE.TorusGeometry(2.15, 0.055, 5, 20);
+    ringGeom.rotateX(Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const totalRings = this.updrafts.length * RINGS_PER_UPDRAFT;
+    this.windRings = new THREE.InstancedMesh(ringGeom, ringMat, totalRings);
+    this.windRings.frustumCulled = false;
+    this.windRings.renderOrder = 4;
+    for (let i = 0; i < totalRings; i++) {
+      this.windRings.setMatrixAt(i, this.zeroMatrix);
+      this.windRings.setColorAt(i, this.ringColor.setRGB(0, 0, 0));
+    }
+    this.windRings.instanceMatrix.needsUpdate = true;
+    if (this.windRings.instanceColor) this.windRings.instanceColor.needsUpdate = true;
+    scene.add(this.windRings);
   }
 
   public resolveCollisions(position: THREE.Vector3, playerRadius = 0.45): void {
@@ -243,15 +275,60 @@ export class BiomeLandmarks {
     this.frostCrystal.position.y = 5.2 + Math.sin(elapsedTime * 2.1 + 1.0) * 0.38;
     (this.frostCrystal.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.0 + nightFactor * 1.6;
 
-    // Spin & distance-cull updraft columns for smooth mobile FPS
+    this.updraftUniforms.uTime.value = elapsedTime;
+    this.updraftUniforms.uNightFactor.value = nightFactor;
+
+    // Spin & distance-cull updraft columns + animate 3 spiraling rising wind rings per column
+    let anyVisible = false;
     for (let i = 0; i < this.updrafts.length; i++) {
       const u = this.updrafts[i];
-      const distSq = (playerPos.x - u.x) ** 2 + (playerPos.z - u.z) ** 2;
+      const dx = playerPos.x - u.x;
+      const dz = playerPos.z - u.z;
+      const distSq = dx * dx + dz * dz;
       const vis = distSq < 180 * 180;
       u.mesh.visible = vis;
+
       if (vis) {
-        u.mesh.rotation.y = elapsedTime * (1.8 + i * 0.3);
+        anyVisible = true;
+        u.mesh.rotation.y = elapsedTime * (0.45 + i * 0.08);
+        for (let r = 0; r < RINGS_PER_UPDRAFT; r++) {
+          const idx = i * RINGS_PER_UPDRAFT + r;
+          const phase = ((elapsedTime * 0.36 + r / RINGS_PER_UPDRAFT + i * 0.19) % 1 + 1) % 1;
+          const yPos = u.y + phase * u.height;
+          // Gently taper radius inward as the ring rises, with subtle elliptical spiral wobble
+          const radiusScale = 1.18 - phase * 0.34;
+          const spinAngle = elapsedTime * 2.6 + r * 2.1 + phase * 6.283;
+          const wobbleX = Math.cos(spinAngle) * 0.22;
+          const wobbleZ = Math.sin(spinAngle) * 0.22;
+
+          this.ringDummy.position.set(u.x + wobbleX, yPos, u.z + wobbleZ);
+          this.ringDummy.rotation.set(
+            Math.sin(spinAngle) * 0.14,
+            spinAngle,
+            Math.cos(spinAngle) * 0.14
+          );
+          this.ringDummy.scale.set(radiusScale, 1, radiusScale);
+          this.ringDummy.updateMatrix();
+          this.windRings.setMatrixAt(idx, this.ringDummy.matrix);
+
+          // Smooth fade in at bottom & fade out at top via additive RGB brightness
+          const fade = Math.sin(phase * Math.PI);
+          const lum = fade * fade * (0.78 + nightFactor * 0.25);
+          this.ringColor.setRGB(0.55 * lum, 0.96 * lum, 1.0 * lum);
+          this.windRings.setColorAt(idx, this.ringColor);
+        }
+      } else {
+        for (let r = 0; r < RINGS_PER_UPDRAFT; r++) {
+          const idx = i * RINGS_PER_UPDRAFT + r;
+          this.windRings.setMatrixAt(idx, this.zeroMatrix);
+        }
       }
+    }
+
+    this.windRings.visible = anyVisible;
+    if (anyVisible) {
+      this.windRings.instanceMatrix.needsUpdate = true;
+      if (this.windRings.instanceColor) this.windRings.instanceColor.needsUpdate = true;
     }
   }
 }

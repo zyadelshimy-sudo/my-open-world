@@ -1,8 +1,17 @@
 import * as THREE from 'three';
-import { getTerrainHeight, LANDMARK_X, LANDMARK_Z, WATER_LEVEL } from './TerrainNoise';
+import {
+  FROSTPEAK_X,
+  FROSTPEAK_Z,
+  getTerrainHeight,
+  LANDMARK_X,
+  LANDMARK_Z,
+  SUNSTONE_X,
+  SUNSTONE_Z,
+  WATER_LEVEL,
+} from './TerrainNoise';
 
 const STORAGE_KEY = 'windcrest_collected_shards_v1';
-const PICKUP_RADIUS = 2.65;
+const PICKUP_RADIUS = 2.75;
 const BURST_PARTICLES = 48;
 
 export interface ShardSpot {
@@ -10,10 +19,14 @@ export interface ShardSpot {
   x: number;
   z: number;
   onTower?: boolean;
+  yOffset?: number;
+  noPedestal?: boolean;
 }
 
-// 12 deterministic scenic Wind Shard vantage points around spawn and the Watchtower
+// 24 deterministic scenic Wind Shard vantage points across all 3 biomes:
+// IDs 0..11 preserved verbatim in Emerald Coast so existing localStorage saves remain intact.
 const SHARD_SPOTS: readonly ShardSpot[] = [
+  // --- Emerald Coast (0..11) ---
   { id: 0, x: LANDMARK_X - 1.5, z: LANDMARK_Z + 4.3, onTower: true }, // Watchtower landing by glowing archway
   { id: 1, x: 14, z: -26 }, // Scenic path overlook near spawn
   { id: 2, x: -24, z: -22 }, // Western coastal meadow
@@ -26,10 +39,26 @@ const SHARD_SPOTS: readonly ShardSpot[] = [
   { id: 9, x: -62, z: 10 }, // Far west peninsula
   { id: 10, x: 78, z: -6 }, // Far east lookout stone
   { id: 11, x: -34, z: -96 }, // Distant northwest sanctuary
+
+  // --- Sunstone Canyon (12..17) ---
+  { id: 12, x: SUNSTONE_X, z: SUNSTONE_Z, yOffset: 0.72, noPedestal: true }, // Under the Ancient Sun Arch dais
+  { id: 13, x: 109, z: 137 }, // Western sandstone mesa
+  { id: 14, x: 179, z: 109 }, // Northern sandstone mesa
+  { id: 15, x: 109, z: 179 }, // Southwest terracotta mesa
+  { id: 16, x: 160, z: 200 }, // Sheltered southern canyon alcove
+  { id: 17, x: 200, z: 180 }, // Eastern canyon floor alcove
+
+  // --- Frostpeak Summit (18..23) ---
+  { id: 18, x: FROSTPEAK_X + 44, z: FROSTPEAK_Z + 52, yOffset: 14.5, noPedestal: true }, // Perched above Thermal Updraft 1
+  { id: 19, x: FROSTPEAK_X + 26, z: FROSTPEAK_Z + 32, yOffset: 15.5, noPedestal: true }, // Perched above Thermal Updraft 2
+  { id: 20, x: -151, z: -146 }, // Snow-dusted pine slope
+  { id: 21, x: -163, z: -206 }, // Western glacial ridge
+  { id: 22, x: -103, z: -230 }, // Northern alpine peak crest
+  { id: 23, x: -67, z: -206 }, // Eastern frost ridge overlook
 ];
 
 /**
- * 12 collectible Wind Shards rendered with only 4 draw calls total:
+ * 24 collectible Wind Shards across all 3 biomes rendered with only 4 draw calls total:
  * - InstancedMesh crystals
  * - InstancedMesh tall translucent sky pillars
  * - InstancedMesh small stone shrine pedestals
@@ -62,7 +91,7 @@ export class WindShards {
   constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
     this.loadProgress();
 
-    // Precompute grounded positions above terrain (or tower deck for shard 0)
+    // Precompute grounded positions above terrain (or tower deck / updraft height)
     for (let i = 0; i < SHARD_SPOTS.length; i++) {
       const s = SHARD_SPOTS[i];
       let y = getTerrainHeight(s.x, s.z);
@@ -70,6 +99,9 @@ export class WindShards {
         y = getTerrainHeight(LANDMARK_X, LANDMARK_Z) + 2.05;
       } else if (y < WATER_LEVEL + 0.6) {
         y = WATER_LEVEL + 0.6;
+      }
+      if (s.yOffset) {
+        y += s.yOffset;
       }
       this.basePositions.push(new THREE.Vector3(s.x, y, s.z));
     }
@@ -117,7 +149,7 @@ export class WindShards {
 
     for (let i = 0; i < this.total; i++) {
       const p = this.basePositions[i];
-      if (!SHARD_SPOTS[i].onTower) {
+      if (!SHARD_SPOTS[i].onTower && !SHARD_SPOTS[i].noPedestal) {
         this.dummy.position.set(p.x, p.y - 0.1, p.z);
         this.dummy.rotation.set(0, i * 0.7, 0);
         this.dummy.scale.set(1, 1, 1);

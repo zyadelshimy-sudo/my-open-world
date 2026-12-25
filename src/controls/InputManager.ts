@@ -98,6 +98,10 @@ export class InputManager {
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
     if (e.repeat) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.closest('dialog[open]') || target.tagName === 'INPUT' || target.tagName === 'BUTTON')) {
+      return;
+    }
     this.keys.add(e.code);
     if (e.code === 'Space') {
       e.preventDefault();

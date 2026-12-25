@@ -9,6 +9,7 @@ import { getTerrainHeight, WATER_LEVEL } from '../world/TerrainNoise';
 export class OrbitCamera {
   public yaw = -0.34; // Initial view aimed slightly right-of-north straight toward the Watchtower!
   public pitch = 0.13;
+  public sensitivity = 1.0;
 
   private targetYaw = -0.34;
   private targetPitch = 0.13;
@@ -24,8 +25,8 @@ export class OrbitCamera {
   private initialized = false;
 
   public applyLookDelta(dx: number, dy: number): void {
-    this.targetYaw -= dx;
-    this.targetPitch = clamp(this.targetPitch + dy, this.minPitch, this.maxPitch);
+    this.targetYaw -= dx * this.sensitivity;
+    this.targetPitch = clamp(this.targetPitch + dy * this.sensitivity, this.minPitch, this.maxPitch);
   }
 
   public update(

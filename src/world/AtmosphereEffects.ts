@@ -119,6 +119,12 @@ export class AtmosphereEffects {
     }
   }
 
+  public setGraphicsQuality(quality: 'performance' | 'balanced' | 'high'): void {
+    const count =
+      quality === 'performance' ? 60 : quality === 'balanced' ? 105 : this.pollenCount;
+    this.pollenPoints.geometry.setDrawRange(0, count);
+  }
+
   public update(playerPos: THREE.Vector3, dt: number, elapsedTime: number): void {
     this.cloudGroup.position.set(playerPos.x, 0, playerPos.z);
 

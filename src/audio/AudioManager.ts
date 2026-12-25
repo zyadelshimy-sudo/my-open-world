@@ -1593,19 +1593,25 @@ export class AudioManager {
 
   /**
    * Modulates the continuous soft Wind-Hoverboard hum in real time with zero per-frame allocations.
+   * Shifts into a resonant electric harmonic glide hum while Sky-Bridge Grinding!
    */
-  public updateHoverboardHum(active: boolean, speedNorm: number, isBoosting: boolean): void {
+  public updateHoverboardHum(
+    active: boolean,
+    speedNorm: number,
+    isBoosting: boolean,
+    isGrinding = false
+  ): void {
     if (!this.ctx || !this.hoverGain || !this.hoverOscA || !this.hoverOscB || !this.hoverFilter) return;
     if (this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     const targetVol = active && this.sfxEnabled && !this.muted
-      ? 0.055 + speedNorm * 0.045 + (isBoosting ? 0.035 : 0)
+      ? 0.055 + speedNorm * 0.045 + (isBoosting ? 0.035 : 0) + (isGrinding ? 0.048 : 0)
       : 0.0;
-    const baseFreq = 112 + speedNorm * 68 + (isBoosting ? 42 : 0);
-    const cutoff = 320 + speedNorm * 460 + (isBoosting ? 380 : 0);
+    const baseFreq = 112 + speedNorm * 68 + (isBoosting ? 42 : 0) + (isGrinding ? 64 : 0);
+    const cutoff = 320 + speedNorm * 460 + (isBoosting ? 380 : 0) + (isGrinding ? 720 : 0);
     this.hoverGain.gain.setTargetAtTime(targetVol, now, 0.09);
     this.hoverOscA.frequency.setTargetAtTime(baseFreq, now, 0.08);
-    this.hoverOscB.frequency.setTargetAtTime(baseFreq * 1.98, now, 0.08);
+    this.hoverOscB.frequency.setTargetAtTime(baseFreq * (isGrinding ? 2.5 : 1.98), now, 0.08);
     this.hoverFilter.frequency.setTargetAtTime(cutoff, now, 0.09);
   }
 
@@ -1709,5 +1715,249 @@ export class AudioManager {
     osc.connect(g).connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.3);
+  }
+
+  /**
+   * Snappy Wind-Hook Grapple tether zip + rising air slingshot whoosh.
+   */
+  public playGrappleZip(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(1240, now + 0.16);
+    osc.frequency.exponentialRampToValueAtTime(820, now + 0.32);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.18, now + 0.018);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.36);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 2.0;
+    filter.frequency.setValueAtTime(920, now);
+    filter.frequency.exponentialRampToValueAtTime(2400, now + 0.22);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.2, now + 0.02);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.3);
+  }
+
+  /**
+   * Punchy stone kick-off + airy vault sweep on Wall-Jump.
+   */
+  public playWallJump(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(260, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.14);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.18, now + 0.015);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.6;
+    filter.frequency.setValueAtTime(1100, now);
+    filter.frequency.exponentialRampToValueAtTime(520, now + 0.12);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.16, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 1.2, 0.14);
+  }
+
+  /**
+   * Celebratory golden arpeggio chime on landing a clean 360° Hoverboard Air Spin (+20% Stamina).
+   */
+  public playTrickLandChime(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = [659.25, 880.0, 1174.66, 1567.98]; // E5 -> A5 -> D6 -> G6 golden shimmer
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.048;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i === notes.length - 1 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.14, start + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.42);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.45);
+    }
+  }
+
+  /**
+   * Tactile elemental audio cue when cycling Wind Blade / Sun Bow / Frost Staff.
+   */
+  public playWeaponSwap(weapon: 'blade' | 'bow' | 'staff'): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    if (weapon === 'blade') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(980, now + 0.09);
+    } else if (weapon === 'bow') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(660, now + 0.11);
+    } else {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.exponentialRampToValueAtTime(1320, now + 0.12);
+    }
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.13, now + 0.014);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  /**
+   * Snappy Sun Bow string twang + blazing solar arrow whistle (richer harmonic burst when charged).
+   */
+  public playBowShot(charged: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(charged ? 580 : 440, now);
+    osc.frequency.exponentialRampToValueAtTime(charged ? 1180 : 780, now + 0.08);
+    osc.frequency.exponentialRampToValueAtTime(260, now + (charged ? 0.28 : 0.18));
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(charged ? 0.24 : 0.16, now + 0.012);
+    og.gain.exponentialRampToValueAtTime(0.001, now + (charged ? 0.3 : 0.2));
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.32);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.8;
+    filter.frequency.setValueAtTime(charged ? 1850 : 1400, now);
+    filter.frequency.exponentialRampToValueAtTime(620, now + 0.18);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(charged ? 0.2 : 0.13, now + 0.015);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 1.1, 0.22);
+  }
+
+  /**
+   * Sweeping crystalline ice-wind wave cast by the Frost Staff.
+   */
+  public playFrostWave(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.5;
+    filter.frequency.setValueAtTime(720, now);
+    filter.frequency.exponentialRampToValueAtTime(2200, now + 0.14);
+    filter.frequency.exponentialRampToValueAtTime(980, now + 0.34);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 1.1, 0.4);
+
+    const chimeNotes = [987.77, 1318.51, 1760.0];
+    for (let i = 0; i < chimeNotes.length; i++) {
+      const start = now + i * 0.038;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(chimeNotes[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.11, start + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.34);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.36);
+    }
+  }
+
+  /**
+   * High-impact crystalline Frost Shatter burst when smashing a frozen enemy with Wind Blade or Plunge Slam!
+   */
+  public playFrostShatter(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Punchy kinetic impact thump
+    const bass = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    bass.type = 'sine';
+    bass.frequency.setValueAtTime(190, now);
+    bass.frequency.exponentialRampToValueAtTime(48, now + 0.22);
+    bg.gain.setValueAtTime(0.001, now);
+    bg.gain.linearRampToValueAtTime(0.32, now + 0.01);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    bass.connect(bg).connect(this.masterGain);
+    bass.start(now);
+    bass.stop(now + 0.28);
+
+    // High crystalline glass-shatter crackle burst
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2400, now);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.28, now + 0.008);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    src.connect(hp).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 1.0, 0.28);
+
+    // Sparkling cascading ice shards chime
+    const shards = [1567.98, 2093.0, 1760.0, 2637.02];
+    for (let i = 0; i < shards.length; i++) {
+      const start = now + i * 0.025;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(shards[i], start);
+      osc.frequency.exponentialRampToValueAtTime(shards[i] * 0.78, start + 0.18);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.11, start + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    }
   }
 }

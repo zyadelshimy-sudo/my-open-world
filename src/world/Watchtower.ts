@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { applyFresnelRim } from '../shaders/fresnelRim';
@@ -134,21 +135,13 @@ export class Watchtower {
     this.beaconActivated = this.loadBeaconState();
 
     const stoneMainMat = new THREE.MeshStandardMaterial({
-      color: 0xe6dac5,
+      color: 0xffffff,
+      vertexColors: true,
       map: textures.stoneMap,
       bumpMap: textures.stoneBump,
-      bumpScale: 0.14,
+      bumpScale: 0.15,
       roughnessMap: textures.stoneRoughness,
-      roughness: 0.9,
-      metalness: 0.02,
-    });
-
-    const stoneTrimMat = new THREE.MeshStandardMaterial({
-      color: 0xb9a38b,
-      map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.16,
-      roughness: 0.94,
+      roughness: 0.91,
       metalness: 0.02,
     });
 
@@ -171,8 +164,7 @@ export class Watchtower {
       flatShading: true,
     });
 
-    applyFresnelRim(stoneMainMat, 0.72);
-    applyFresnelRim(stoneTrimMat, 0.65);
+    applyFresnelRim(stoneMainMat, 0.7);
     applyFresnelRim(woodMat, 0.55);
     applyFresnelRim(roofMat, 0.82);
 
@@ -453,16 +445,32 @@ export class Watchtower {
     disposableGeoms.push(finialGeom);
     pushPart(stoneTrimParts, finialGeom, 0, BALCONY_Y + 9.4, 0);
 
-    // Build merged static meshes (1 draw call per material)
-    const stoneMainMesh = new THREE.Mesh(mergeStaticGeometries(stoneMainParts), stoneMainMat);
+    // Build merged static meshes (1 draw call per material; stoneMain + stoneTrim unified via vertex colors)
+    const tintGeom = (geom: THREE.BufferGeometry, hex: number): THREE.BufferGeometry => {
+      const c = new THREE.Color(hex);
+      const count = geom.attributes.position.count;
+      const arr = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        arr[i * 3] = c.r;
+        arr[i * 3 + 1] = c.g;
+        arr[i * 3 + 2] = c.b;
+      }
+      geom.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      return geom;
+    };
+    const stoneMainGeom = tintGeom(mergeStaticGeometries(stoneMainParts), 0xe6dac5);
+    const stoneTrimGeom = tintGeom(mergeStaticGeometries(stoneTrimParts), 0xb9a38b);
+    const unifiedStoneGeom = mergeGeometries([stoneMainGeom, stoneTrimGeom], false) ?? stoneMainGeom;
+    if (unifiedStoneGeom !== stoneMainGeom) {
+      stoneMainGeom.dispose();
+    }
+    stoneTrimGeom.dispose();
+    unifiedStoneGeom.computeBoundingSphere();
+
+    const stoneMainMesh = new THREE.Mesh(unifiedStoneGeom, stoneMainMat);
     stoneMainMesh.castShadow = false;
     stoneMainMesh.receiveShadow = true;
     freezeStaticObject(stoneMainMesh);
-
-    const stoneTrimMesh = new THREE.Mesh(mergeStaticGeometries(stoneTrimParts), stoneTrimMat);
-    stoneTrimMesh.castShadow = false;
-    stoneTrimMesh.receiveShadow = true;
-    freezeStaticObject(stoneTrimMesh);
 
     const woodMesh = new THREE.Mesh(mergeStaticGeometries(woodParts), woodMat);
     woodMesh.castShadow = false;
@@ -485,8 +493,8 @@ export class Watchtower {
       disposableGeoms[i].dispose();
     }
 
-    this.shadowCastMeshes.push(stoneMainMesh, stoneTrimMesh, woodMesh, roof);
-    this.group.add(stoneMainMesh, stoneTrimMesh, woodMesh, glowMesh, roof);
+    this.shadowCastMeshes.push(stoneMainMesh, woodMesh, roof);
+    this.group.add(stoneMainMesh, woodMesh, glowMesh, roof);
 
     // 8. Swirling Cyan Wind Elevator Spiral inside the glowing archway (1 draw call, culled when far)
     const spiralOuterG = new THREE.CylinderGeometry(0.68, 0.92, 2.35, 14, 1, true);
@@ -831,12 +839,16 @@ export class Watchtower {
         0.34 + this.elevatorHighlight * 0.36 + nightFactor * 0.12 + Math.sin(elapsedTime * 5.2) * 0.06;
     }
 
-    // Summit Beacon Pedestal Orb animation
-    this.beaconOrb.rotation.y = elapsedTime * (this.beaconActivated ? 1.8 : 1.0);
-    this.beaconOrb.rotation.x = Math.sin(elapsedTime * 1.4) * 0.22;
-    this.beaconOrb.position.y = WATCHTOWER_BALCONY_TOP_OFFSET + 1.96 + Math.sin(elapsedTime * 2.6) * 0.12;
-    this.beaconOrbMat.emissiveIntensity =
-      (this.beaconActivated ? 2.4 : 1.65) + nightFactor * 1.1 + Math.sin(elapsedTime * 3.8) * 0.28;
+    // Summit Beacon Pedestal Orb animation (culled while player is far below balcony railing)
+    const showBeaconOrb = distSq <= 44 * 44 || playerPos.y >= this.groundY + 11.0;
+    this.beaconOrb.visible = showBeaconOrb;
+    if (showBeaconOrb) {
+      this.beaconOrb.rotation.y = elapsedTime * (this.beaconActivated ? 1.8 : 1.0);
+      this.beaconOrb.rotation.x = Math.sin(elapsedTime * 1.4) * 0.22;
+      this.beaconOrb.position.y = WATCHTOWER_BALCONY_TOP_OFFSET + 1.96 + Math.sin(elapsedTime * 2.6) * 0.12;
+      this.beaconOrbMat.emissiveIntensity =
+        (this.beaconActivated ? 2.4 : 1.65) + nightFactor * 1.1 + Math.sin(elapsedTime * 3.8) * 0.28;
+    }
 
     if (this.stormSealAwakened) {
       this.stormSealOuterRing.rotation.z = elapsedTime * 0.65;

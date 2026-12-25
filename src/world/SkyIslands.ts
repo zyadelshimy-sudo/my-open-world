@@ -4,7 +4,9 @@ import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { applyFresnelRim } from '../shaders/fresnelRim';
 import { createUpdraftMaterial } from '../shaders/updraftShader';
+import { createWaterfallMaterial, type WaterfallUniforms } from '../shaders/waterfallShader';
 import { clamp, lerp } from '../core/MathUtils';
+import { getTerrainHeight, WATER_LEVEL } from './TerrainNoise';
 
 export interface SkyIslandDef {
   id: string;
@@ -36,6 +38,20 @@ export interface SkyUpdraftDef {
   lift: number;
 }
 
+export interface WindBridgeGrindInfo {
+  centerX: number;
+  centerY: number;
+  centerZ: number;
+  dirX: number;
+  dirZ: number;
+}
+
+interface WaterfallImpact {
+  x: number;
+  y: number;
+  z: number;
+}
+
 interface PillarCollider3D {
   x: number;
   baseY: number;
@@ -53,6 +69,7 @@ interface BridgeCollider {
   bz: number;
   dx: number;
   dz: number;
+  len: number;
   lenSq: number;
   halfWidth: number;
   archLift: number;
@@ -162,8 +179,9 @@ export const SKY_UPDRAFT_DEFS: readonly SkyUpdraftDef[] = [
 ];
 
 const RINGS_PER_UPDRAFT = 3;
+const MIST_RINGS_PER_WATERFALL = 3;
 const MIST_COUNT = 64;
-const RING_CULL_DIST_SQ = 135 * 135;
+const RING_CULL_DIST_SQ = 104 * 104;
 
 /**
  * Merges vertex-colored static geometries into 1 single draw call with baked transforms.
@@ -233,14 +251,14 @@ export class SkyIslands {
   public readonly sanctuaryPos = new THREE.Vector3();
 
   private readonly rockMesh: THREE.Mesh;
-  private readonly marbleMesh: THREE.Mesh;
   private readonly bridgeMesh: THREE.Mesh;
   private readonly bridgeMat: THREE.MeshBasicMaterial;
   private readonly waterfallMesh: THREE.Mesh;
-  private readonly waterfallMat: THREE.MeshBasicMaterial;
+  private readonly waterfallUniforms: WaterfallUniforms;
+  private readonly waterfallImpacts: WaterfallImpact[] = [];
   private readonly updraftMesh: THREE.Mesh;
   private readonly updraftUniforms: { uTime: { value: number }; uNightFactor: { value: number } };
-  private readonly windRings: THREE.InstancedMesh;
+  private readonly skyRings: THREE.InstancedMesh;
   private readonly mistPoints: THREE.Points;
   private readonly mistBasePos = new Float32Array(MIST_COUNT * 3);
   private readonly mistPos = new Float32Array(MIST_COUNT * 3);
@@ -441,19 +459,22 @@ export class SkyIslands {
         );
       }
 
-      // Cascading glowing waterfall pouring off island rim into the sky mist
+      // Cascading scrolling-UV waterfall pouring off island rim down to water/ground impact zone
       if (isl.waterfallAngle !== undefined && isl.waterfallLength !== undefined) {
         const wa = isl.waterfallAngle;
         const wx = isl.x + Math.cos(wa) * (r * 0.94);
         const wz = isl.z + Math.sin(wa) * (r * 0.94);
-        const wLen = isl.waterfallLength;
-        const fallRibbon = new THREE.PlaneGeometry(3.2, wLen, 1, 6);
+        const impactY = Math.max(getTerrainHeight(wx, wz), WATER_LEVEL);
+        const wLen = Math.max(isl.waterfallLength, isl.topY - impactY + 0.45);
+        this.waterfallImpacts.push({ x: wx, y: impactY + 0.16, z: wz });
+
+        const fallRibbon = new THREE.PlaneGeometry(3.4, wLen, 1, 8);
         // Curve top lip gracefully inward over the mossy rim
         const pos = fallRibbon.attributes.position as THREE.BufferAttribute;
         for (let v = 0; v < pos.count; v++) {
           const vy = pos.getY(v);
           const normT = (vy + wLen * 0.5) / wLen; // 0 bottom -> 1 top
-          const bendZ = normT > 0.85 ? -Math.pow((normT - 0.85) / 0.15, 2) * 1.6 : 0;
+          const bendZ = normT > 0.88 ? -Math.pow((normT - 0.88) / 0.12, 2) * 1.65 : 0;
           pos.setZ(v, bendZ);
         }
         fallRibbon.computeVertexNormals();
@@ -498,6 +519,7 @@ export class SkyIslands {
         bz,
         dx: bdx,
         dz: bdz,
+        len: bLen,
         lenSq: bdx * bdx + bdz * bdz,
         halfWidth: b.halfWidth,
         archLift: b.archLift,
@@ -551,35 +573,26 @@ export class SkyIslands {
       railGeom.dispose();
     }
 
-    // --- 3. Merge Static Meshes (1 draw call per material!) ---
-    const terrainParts = rockParts.concat(mossParts);
+    // --- 3. Merge Static Meshes (all 6 islands + mossy terraces + ivory marble ruins in 1 draw call!) ---
+    const idMat = new THREE.Matrix4();
+    const coloredMarble = marbleParts.map((p) => ({
+      geometry: p.geometry,
+      matrix: p.matrix ?? idMat,
+      color: 0xf0e9dc,
+    }));
+    const terrainParts = rockParts.concat(mossParts, coloredMarble);
     const terrainMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.03,
+      roughness: 0.84,
+      metalness: 0.04,
       flatShading: true,
     });
-    applyFresnelRim(terrainMat, 0.68);
+    applyFresnelRim(terrainMat, 0.72);
     this.rockMesh = new THREE.Mesh(mergeColoredStatic(terrainParts), terrainMat);
     this.rockMesh.castShadow = false;
     this.rockMesh.receiveShadow = true;
     freezeStaticObject(this.rockMesh);
-
-    const marbleMat = new THREE.MeshStandardMaterial({
-      color: 0xf4eee2,
-      map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.1,
-      roughness: 0.72,
-      metalness: 0.06,
-      flatShading: true,
-    });
-    applyFresnelRim(marbleMat, 0.82);
-    this.marbleMesh = new THREE.Mesh(mergeStaticGeometries(marbleParts), marbleMat);
-    this.marbleMesh.castShadow = false;
-    this.marbleMesh.receiveShadow = true;
-    freezeStaticObject(this.marbleMesh);
 
     this.bridgeMat = new THREE.MeshBasicMaterial({
       color: 0x6af8ee,
@@ -593,19 +606,13 @@ export class SkyIslands {
     this.bridgeMesh.renderOrder = 3;
     freezeStaticObject(this.bridgeMesh);
 
-    this.waterfallMat = new THREE.MeshBasicMaterial({
-      color: 0x9cfaff,
-      transparent: true,
-      opacity: 0.44,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    });
-    this.waterfallMesh = new THREE.Mesh(mergeStaticGeometries(waterfallParts), this.waterfallMat);
+    const waterfallShader = createWaterfallMaterial();
+    this.waterfallUniforms = waterfallShader.uniforms;
+    this.waterfallMesh = new THREE.Mesh(mergeStaticGeometries(waterfallParts), waterfallShader.material);
     this.waterfallMesh.renderOrder = 3;
     freezeStaticObject(this.waterfallMesh);
 
-    // --- 4. Thermal Updraft Columns (merged into 1 draw call!) + Rising Updraft Rings (1 InstancedMesh) ---
+    // --- 4. Thermal Updraft Columns (merged into 1 draw call!) ---
     const colTemplate = new THREE.CylinderGeometry(3.0, 3.8, 1, 12, 1, true);
     colTemplate.translate(0, 0.5, 0);
     for (let i = 0; i < SKY_UPDRAFT_DEFS.length; i++) {
@@ -624,26 +631,32 @@ export class SkyIslands {
     this.updraftMesh.renderOrder = 3;
     freezeStaticObject(this.updraftMesh);
 
-    const ringGeom = new THREE.TorusGeometry(2.5, 0.08, 5, 20);
-    ringGeom.rotateX(Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
+    // Unified additive InstancedMesh for rising updraft rings + waterfall impact mist rings (1 draw call!)
+    const sharedRingGeom = new THREE.RingGeometry(0.68, 1.0, 18);
+    sharedRingGeom.rotateX(-Math.PI / 2);
+    const sharedRingMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.46,
       depthWrite: false,
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
-    const totalRings = SKY_UPDRAFT_DEFS.length * RINGS_PER_UPDRAFT;
-    this.windRings = new THREE.InstancedMesh(ringGeom, ringMat, totalRings);
-    this.windRings.frustumCulled = false;
-    this.windRings.renderOrder = 4;
-    for (let i = 0; i < totalRings; i++) {
-      this.windRings.setMatrixAt(i, this.zeroMatrix);
-      this.windRings.setColorAt(i, this.ringColor.setRGB(0, 0, 0));
+    const totalSkyRings =
+      SKY_UPDRAFT_DEFS.length * RINGS_PER_UPDRAFT +
+      Math.max(1, this.waterfallImpacts.length) * MIST_RINGS_PER_WATERFALL;
+    this.skyRings = new THREE.InstancedMesh(sharedRingGeom, sharedRingMat, totalSkyRings);
+    this.skyRings.frustumCulled = false;
+    this.skyRings.renderOrder = 4;
+    this.skyRings.count = 0;
+    this.skyRings.visible = false;
+    for (let i = 0; i < totalSkyRings; i++) {
+      this.skyRings.setMatrixAt(i, this.zeroMatrix);
+      this.skyRings.setColorAt(i, this.ringColor.setRGB(0, 0, 0));
     }
-    this.windRings.instanceMatrix.needsUpdate = true;
-    if (this.windRings.instanceColor) this.windRings.instanceColor.needsUpdate = true;
-    freezeStaticObject(this.windRings);
+    this.skyRings.instanceMatrix.needsUpdate = true;
+    if (this.skyRings.instanceColor) this.skyRings.instanceColor.needsUpdate = true;
+    freezeStaticObject(this.skyRings);
 
     // --- 5. Floating Mist & Waterfall Spray Particles (1 Points draw call) ---
     for (let i = 0; i < MIST_COUNT; i++) {
@@ -687,11 +700,10 @@ export class SkyIslands {
 
     scene.add(
       this.rockMesh,
-      this.marbleMesh,
       this.bridgeMesh,
       this.waterfallMesh,
       this.updraftMesh,
-      this.windRings,
+      this.skyRings,
       this.mistPoints
     );
   }
@@ -708,6 +720,42 @@ export class SkyIslands {
       playerPos.z >= -160 &&
       playerPos.z <= -64
     );
+  }
+
+  /**
+   * Zero-allocation probe for Hoverboard Sky-Bridge Grinding on any of the 5 glowing Wind Bridges.
+   * Returns true and populates bridge centerline & tangent axis when the hoverboard is riding a bridge.
+   */
+  public getWindBridgeGrindInfo(
+    x: number,
+    y: number,
+    z: number,
+    outInfo: WindBridgeGrindInfo
+  ): boolean {
+    if (y < 43.0) return false;
+    for (let i = 0; i < this.bridgeColliders.length; i++) {
+      const b = this.bridgeColliders[i];
+      const px = x - b.ax;
+      const pz = z - b.az;
+      const t = (px * b.dx + pz * b.dz) / b.lenSq;
+      if (t < 0.02 || t > 0.98) continue;
+      const nearX = b.ax + b.dx * t;
+      const nearZ = b.az + b.dz * t;
+      const distSq = (x - nearX) * (x - nearX) + (z - nearZ) * (z - nearZ);
+      const effHalf = b.halfWidth + 0.45;
+      if (distSq <= effHalf * effHalf) {
+        const bridgeY = lerp(b.ay, b.by, t) + Math.sin(t * Math.PI) * b.archLift;
+        if (y >= bridgeY - 0.65 && y <= bridgeY + 1.55) {
+          outInfo.centerX = nearX;
+          outInfo.centerY = bridgeY;
+          outInfo.centerZ = nearZ;
+          outInfo.dirX = b.dx / b.len;
+          outInfo.dirZ = b.dz / b.len;
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -792,34 +840,29 @@ export class SkyIslands {
   }
 
   /**
-   * Animates Wind Bridges, waterfalls, updraft rings, and mist with zero per-frame allocations.
+   * Animates Wind Bridges, scrolling UV waterfalls, pooled impact mist rings,
+   * updraft rings, and sky mist with zero per-frame allocations.
    */
   public update(focusPos: THREE.Vector3, elapsedTime: number, nightFactor: number): void {
     this.updraftUniforms.uTime.value = elapsedTime;
     this.updraftUniforms.uNightFactor.value = nightFactor;
+    this.waterfallUniforms.uTime.value = elapsedTime;
+    this.waterfallUniforms.uNightFactor.value = nightFactor;
 
-    // Gentle luminous pulse on translucent Wind Bridges & glowing waterfalls
+    // Gentle luminous pulse on translucent Wind Bridges
     this.bridgeMat.opacity = 0.48 + nightFactor * 0.14 + Math.sin(elapsedTime * 2.4) * 0.06;
-    this.waterfallMat.opacity = 0.36 + nightFactor * 0.12 + Math.sin(elapsedTime * 3.8) * 0.05;
 
-    // Distance-cull & animate rising updraft rings
-    let anyRingVis = false;
+    // Unified distance-culled rising updraft rings + waterfall impact mist rings (1 draw call!)
     let ringIdx = 0;
     for (let uIdx = 0; uIdx < SKY_UPDRAFT_DEFS.length; uIdx++) {
       const u = SKY_UPDRAFT_DEFS[uIdx];
       const dx = focusPos.x - u.x;
       const dz = focusPos.z - u.z;
-      const show = dx * dx + dz * dz <= RING_CULL_DIST_SQ;
-
-      if (!show) {
-        for (let r = 0; r < RINGS_PER_UPDRAFT; r++) {
-          this.windRings.setMatrixAt(ringIdx++, this.zeroMatrix);
-        }
+      if (dx * dx + dz * dz > RING_CULL_DIST_SQ) {
         continue;
       }
 
-      anyRingVis = true;
-      const radScale = u.radius / 3.6;
+      const radScale = (u.radius / 3.6) * 2.5;
       for (let r = 0; r < RINGS_PER_UPDRAFT; r++) {
         const phase = (elapsedTime * 0.42 + r / RINGS_PER_UPDRAFT + uIdx * 0.21) % 1;
         const fade = Math.sin(phase * Math.PI);
@@ -830,25 +873,52 @@ export class SkyIslands {
         this.ringDummy.rotation.set(0, elapsedTime * 2.2 + r * 2.1, 0);
         this.ringDummy.scale.set(scale, 1, scale);
         this.ringDummy.updateMatrix();
-        this.windRings.setMatrixAt(ringIdx, this.ringDummy.matrix);
+        this.skyRings.setMatrixAt(ringIdx, this.ringDummy.matrix);
 
         const lum = fade * (0.85 + nightFactor * 0.3);
         this.ringColor.setRGB(0.54 * lum, 0.96 * lum, 1.0 * lum);
-        this.windRings.setColorAt(ringIdx, this.ringColor);
+        this.skyRings.setColorAt(ringIdx, this.ringColor);
         ringIdx++;
       }
     }
 
-    this.windRings.visible = anyRingVis;
-    if (anyRingVis) {
-      this.windRings.instanceMatrix.needsUpdate = true;
-      if (this.windRings.instanceColor) this.windRings.instanceColor.needsUpdate = true;
+    for (let w = 0; w < this.waterfallImpacts.length; w++) {
+      const imp = this.waterfallImpacts[w];
+      const dx = focusPos.x - imp.x;
+      const dz = focusPos.z - imp.z;
+      if (dx * dx + dz * dz > RING_CULL_DIST_SQ) {
+        continue;
+      }
+
+      for (let r = 0; r < MIST_RINGS_PER_WATERFALL; r++) {
+        const phase = (elapsedTime * 0.56 + r / MIST_RINGS_PER_WATERFALL + w * 0.17) % 1;
+        const radius = 1.65 + phase * 5.2;
+        const fade = Math.sin(phase * Math.PI) * (1 - phase * 0.45);
+
+        this.ringDummy.position.set(imp.x, imp.y + phase * 0.65, imp.z);
+        this.ringDummy.rotation.set(0, elapsedTime * 0.65 + r * 2.1, 0);
+        this.ringDummy.scale.set(radius, 1, radius);
+        this.ringDummy.updateMatrix();
+        this.skyRings.setMatrixAt(ringIdx, this.ringDummy.matrix);
+
+        const lum = fade * (0.86 - nightFactor * 0.2);
+        this.ringColor.setRGB(0.74 * lum, 0.96 * lum, 1.0 * lum);
+        this.skyRings.setColorAt(ringIdx, this.ringColor);
+        ringIdx++;
+      }
+    }
+
+    this.skyRings.count = ringIdx;
+    this.skyRings.visible = ringIdx > 0;
+    if (ringIdx > 0) {
+      this.skyRings.instanceMatrix.needsUpdate = true;
+      if (this.skyRings.instanceColor) this.skyRings.instanceColor.needsUpdate = true;
     }
 
     // Mist particles only update & render when reasonably near the Sky Islands
     const mdx = focusPos.x - this.sanctuaryPos.x;
     const mdz = focusPos.z - this.sanctuaryPos.z;
-    const showMist = mdx * mdx + mdz * mdz < 165 * 165;
+    const showMist = mdx * mdx + mdz * mdz < 108 * 108;
     this.mistPoints.visible = showMist;
     if (showMist) {
       const attr = this.mistPoints.geometry.attributes.position as THREE.BufferAttribute;

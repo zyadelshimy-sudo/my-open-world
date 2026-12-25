@@ -323,37 +323,32 @@ export class WindShards {
     elapsedTime: number,
     nightFactor = 0
   ): void {
-    let crystalsDirty = false;
-    let pillarsDirty = false;
-    let anyCrystalVisible = false;
-    let anyPillarVisible = false;
+    let crystalCount = 0;
+    let pillarCount = 0;
+    let pedestalCount = 0;
 
     // Camera horizontal forward vector = (-sin(yaw), -cos(yaw))
     const fwdX = -Math.sin(cameraYaw);
     const fwdZ = -Math.cos(cameraYaw);
 
     for (let i = 0; i < this.total; i++) {
-      if (this.collected[i]) continue;
       const p = this.basePositions[i];
-
       const dx = playerPos.x - p.x;
       const dz = playerPos.z - p.z;
       const dyCull = playerPos.y - p.y;
       const distSq = dx * dx + dz * dz;
       const dist3DSq = distSq + dyCull * dyCull;
 
-      // Distance-cull Wind Shards & light pillars beyond 110m (3D)
-      if (dist3DSq > SHARD_CULL_DIST_SQ) {
-        if (this.crystalVisible[i]) {
-          this.crystals.setMatrixAt(i, this.zeroMatrix);
-          this.crystalVisible[i] = false;
-          crystalsDirty = true;
-        }
-        if (this.pillarVisible[i]) {
-          this.pillars.setMatrixAt(i, this.zeroMatrix);
-          this.pillarVisible[i] = false;
-          pillarsDirty = true;
-        }
+      // Distance-cull small ground pedestals beyond 46m (compacted count; crystals & pillars remain visible to 110m)
+      if (!SHARD_SPOTS[i].onTower && !SHARD_SPOTS[i].noPedestal && dist3DSq <= 46 * 46) {
+        this.dummy.position.set(p.x, p.y - 0.1, p.z);
+        this.dummy.rotation.set(0, i * 0.7, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        this.pedestals.setMatrixAt(pedestalCount++, this.dummy.matrix);
+      }
+
+      if (this.collected[i] || dist3DSq > SHARD_CULL_DIST_SQ) {
         continue;
       }
 
@@ -361,60 +356,46 @@ export class WindShards {
       const dy = playerPos.y + 1.0 - (p.y + 1.5);
       if (distSq < PICKUP_RADIUS * PICKUP_RADIUS && Math.abs(dy) < 3.4) {
         this.collectShard(i, p);
-        this.crystalVisible[i] = false;
-        this.pillarVisible[i] = false;
-        crystalsDirty = true;
-        pillarsDirty = true;
         continue;
       }
 
       // Cull translucent light pillars behind camera (zero allocations)
       const toX = p.x - playerPos.x;
       const toZ = p.z - playerPos.z;
-      const showPillar = toX * fwdX + toZ * fwdZ > -10;
-      if (showPillar) {
-        anyPillarVisible = true;
-        if (!this.pillarVisible[i]) {
-          this.dummy.position.set(p.x, p.y + 0.1, p.z);
-          this.dummy.rotation.set(0, 0, 0);
-          this.dummy.scale.set(1, 1, 1);
-          this.dummy.updateMatrix();
-          this.pillars.setMatrixAt(i, this.dummy.matrix);
-          this.pillarVisible[i] = true;
-          pillarsDirty = true;
-        }
-      } else if (this.pillarVisible[i]) {
-        this.pillars.setMatrixAt(i, this.zeroMatrix);
-        this.pillarVisible[i] = false;
-        pillarsDirty = true;
+      if (toX * fwdX + toZ * fwdZ > -10) {
+        this.dummy.position.set(p.x, p.y + 0.1, p.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+        this.pillars.setMatrixAt(pillarCount++, this.dummy.matrix);
       }
 
       // Gentle floating spin animation for visible shards within 110m
-      anyCrystalVisible = true;
-      this.crystalVisible[i] = true;
       const bob = Math.sin(elapsedTime * 2.1 + i * 0.9) * 0.32;
       this.dummy.position.set(p.x, p.y + 1.65 + bob, p.z);
       this.dummy.rotation.set(0.15 * Math.sin(elapsedTime + i), elapsedTime * 1.45 + i, 0);
       this.dummy.scale.set(1, 1, 1);
       this.dummy.updateMatrix();
-      this.crystals.setMatrixAt(i, this.dummy.matrix);
-      crystalsDirty = true;
+      this.crystals.setMatrixAt(crystalCount++, this.dummy.matrix);
     }
 
-    this.crystals.visible = anyCrystalVisible;
-    this.pillars.visible = anyPillarVisible;
+    this.pedestals.count = pedestalCount;
+    this.pedestals.visible = pedestalCount > 0;
+    if (pedestalCount > 0) {
+      this.pedestals.instanceMatrix.needsUpdate = true;
+    }
 
-    if (anyCrystalVisible) {
+    this.crystals.count = crystalCount;
+    this.crystals.visible = crystalCount > 0;
+    if (crystalCount > 0) {
       (this.crystals.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.55 + nightFactor * 1.6;
-    }
-    if (anyPillarVisible) {
-      (this.pillars.material as THREE.MeshBasicMaterial).opacity = 0.13 + nightFactor * 0.11;
-    }
-
-    if (crystalsDirty) {
       this.crystals.instanceMatrix.needsUpdate = true;
     }
-    if (pillarsDirty) {
+
+    this.pillars.count = pillarCount;
+    this.pillars.visible = pillarCount > 0;
+    if (pillarCount > 0) {
+      (this.pillars.material as THREE.MeshBasicMaterial).opacity = 0.13 + nightFactor * 0.11;
       this.pillars.instanceMatrix.needsUpdate = true;
     }
 

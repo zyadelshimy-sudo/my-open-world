@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { type SubMeshPart } from '../core/AssetLoader';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeUntexturedSkinnedMeshes, type SubMeshPart } from '../core/AssetLoader';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { applyFresnelRim } from '../shaders/fresnelRim';
 import {
@@ -160,8 +161,76 @@ function buildFallbackNpc(cloakColor: number, tunicColor: number, hairColor: num
  * Grounds every individual camp prop to `getTerrainHeight(x, z)` sunk slightly so corners never float.
  */
 const NPC_CULL_DIST_SQ = 70 * 70;
+const NPC_MARKER_CULL_DIST_SQ = 48 * 48;
 const NPC_HALF_RATE_DIST_SQ = 30 * 30;
 const FIRE_CULL_DIST_SQ = 70 * 70;
+const CAMP_PROP_CULL_DIST_SQ = 90 * 90;
+
+interface ColoredCampGeomPart {
+  geometry: THREE.BufferGeometry;
+  matrix: THREE.Matrix4;
+  colorHex?: number;
+}
+
+function mergeColoredCampParts(parts: ColoredCampGeomPart[]): THREE.BufferGeometry | null {
+  if (parts.length === 0) return null;
+  const prepared: THREE.BufferGeometry[] = [];
+  const col = new THREE.Color();
+
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const g = p.geometry.index ? p.geometry.toNonIndexed() : p.geometry.clone();
+    g.applyMatrix4(p.matrix);
+    if (!g.attributes.normal) g.computeVertexNormals();
+
+    const posAttr = g.attributes.position;
+    const normAttr = g.attributes.normal;
+    const existingCol = g.attributes.color;
+    const vertCount = posAttr.count;
+
+    const out = new THREE.BufferGeometry();
+    const posArr = new Float32Array(vertCount * 3);
+    const normArr = new Float32Array(vertCount * 3);
+    const colArr = new Float32Array(vertCount * 3);
+
+    if (p.colorHex !== undefined) {
+      col.setHex(p.colorHex);
+    } else {
+      col.setHex(0xffffff);
+    }
+
+    for (let v = 0; v < vertCount; v++) {
+      const p3 = v * 3;
+      posArr[p3] = posAttr.getX(v);
+      posArr[p3 + 1] = posAttr.getY(v);
+      posArr[p3 + 2] = posAttr.getZ(v);
+      normArr[p3] = normAttr.getX(v);
+      normArr[p3 + 1] = normAttr.getY(v);
+      normArr[p3 + 2] = normAttr.getZ(v);
+
+      if (existingCol && p.colorHex === undefined) {
+        colArr[p3] = existingCol.getX(v);
+        colArr[p3 + 1] = existingCol.getY(v);
+        colArr[p3 + 2] = existingCol.getZ(v);
+      } else {
+        colArr[p3] = col.r;
+        colArr[p3 + 1] = col.g;
+        colArr[p3 + 2] = col.b;
+      }
+    }
+
+    out.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+    out.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+    prepared.push(out);
+    g.dispose();
+  }
+
+  const merged = mergeGeometries(prepared, false);
+  for (let i = 0; i < prepared.length; i++) prepared[i].dispose();
+  if (merged) merged.computeBoundingSphere();
+  return merged;
+}
 
 export class CampNPCs {
   public readonly npcs: CampNpcInfo[] = [];
@@ -181,13 +250,20 @@ export class CampNPCs {
   private modelsLoaded = false;
   private frameCounter = 0;
 
-  // Sculpted GLB prop placement matrices & fallback references
+  // Sculpted GLB prop placement matrices, merged static regional camp meshes & fallback references
   private readonly tentMatrices: THREE.Matrix4[] = [];
   private readonly campfireMatrices: THREE.Matrix4[] = [];
   private readonly crateMatrices: THREE.Matrix4[] = [];
   private readonly fallbackTentMeshes: THREE.Object3D[] = [];
   private readonly fallbackCampfireMeshes: THREE.Object3D[] = [];
   private readonly fallbackCrateMeshes: THREE.Object3D[] = [];
+  private readonly watchtowerStaticProps: THREE.Mesh;
+  private readonly runeSlabMesh: THREE.Mesh;
+  private readonly solCampObjects: THREE.Object3D[] = [];
+  private emeraldGlbPropsMesh: THREE.Mesh | null = null;
+  private sunstoneGlbPropsMesh: THREE.Mesh | null = null;
+  private frostpeakGlbPropsMesh: THREE.Mesh | null = null;
+  private campfireFireInst: THREE.InstancedMesh | null = null;
   private readonly forgeGlowMat: THREE.MeshStandardMaterial;
   private readonly clearZones: Array<{ x: number; z: number; radius: number }> = [];
 
@@ -339,17 +415,6 @@ export class CampNPCs {
     this.propColliders.push({ x: forgeX, z: forgeZ, radius: 1.05 });
     this.clearZones.push({ x: forgeX, z: forgeZ, radius: 5.5 });
 
-    const forgeStoneMat = new THREE.MeshStandardMaterial({
-      color: 0x5c6674,
-      roughness: 0.88,
-      flatShading: true,
-    });
-    const forgeIronMat = new THREE.MeshStandardMaterial({
-      color: 0x2d3544,
-      roughness: 0.48,
-      metalness: 0.55,
-      flatShading: true,
-    });
     this.forgeGlowMat = new THREE.MeshStandardMaterial({
       color: 0xffc66e,
       emissive: 0xff7b28,
@@ -358,28 +423,17 @@ export class CampNPCs {
       flatShading: true,
     });
 
+    const wtStaticParts: ColoredCampGeomPart[] = [];
     const forgeBaseG = new THREE.CylinderGeometry(1.05, 1.28, 0.58, 6);
     const forgeStepG = new THREE.CylinderGeometry(0.76, 0.92, 0.36, 6);
     dummy.position.set(forgeX, forgeY + 0.16, forgeZ);
     dummy.rotation.set(0, 0.4, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
-    const fBaseM = dummy.matrix.clone();
+    wtStaticParts.push({ geometry: forgeBaseG, matrix: dummy.matrix.clone(), colorHex: 0x5c6674 });
     dummy.position.set(forgeX, forgeY + 0.56, forgeZ);
     dummy.updateMatrix();
-    const fStepM = dummy.matrix.clone();
-    const forgePlinth = new THREE.Mesh(
-      mergeStaticGeometries([
-        { geometry: forgeBaseG, matrix: fBaseM },
-        { geometry: forgeStepG, matrix: fStepM },
-      ]),
-      forgeStoneMat
-    );
-    forgePlinth.castShadow = false;
-    forgePlinth.receiveShadow = true;
-    freezeStaticObject(forgePlinth);
-    forgeBaseG.dispose();
-    forgeStepG.dispose();
+    wtStaticParts.push({ geometry: forgeStepG, matrix: dummy.matrix.clone(), colorHex: 0x5c6674 });
 
     // Sculpted Anvil silhouette (base + waist + wide striking horn + heel)
     const anvilFootG = new THREE.BoxGeometry(0.72, 0.24, 0.52);
@@ -388,7 +442,6 @@ export class CampNPCs {
     const anvilHornG = new THREE.ConeGeometry(0.24, 0.62, 5);
     anvilHornG.rotateZ(-Math.PI / 2);
     const anvilYaw = 0.58;
-    const anvilParts: StaticGeomPart[] = [];
     const addAnvilPart = (g: THREE.BufferGeometry, lx: number, ly: number, lz: number): void => {
       const cosY = Math.cos(anvilYaw);
       const sinY = Math.sin(anvilYaw);
@@ -396,28 +449,12 @@ export class CampNPCs {
       dummy.rotation.set(0, -anvilYaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      anvilParts.push({ geometry: g, matrix: dummy.matrix.clone() });
+      wtStaticParts.push({ geometry: g, matrix: dummy.matrix.clone(), colorHex: 0x384254 });
     };
     addAnvilPart(anvilFootG, 0, 0.82, 0);
     addAnvilPart(anvilWaistG, 0, 1.06, 0);
     addAnvilPart(anvilTopG, 0.04, 1.32, 0);
     addAnvilPart(anvilHornG, 0.84, 1.33, 0);
-    const anvilMesh = new THREE.Mesh(mergeStaticGeometries(anvilParts), forgeIronMat);
-    anvilMesh.castShadow = false;
-    anvilMesh.receiveShadow = true;
-    freezeStaticObject(anvilMesh);
-    anvilFootG.dispose();
-    anvilWaistG.dispose();
-    anvilTopG.dispose();
-    anvilHornG.dispose();
-
-    // Heated ember-glowing runic ingot slab resting directly atop the anvil (no floating rings or arches)
-    const runeSlabG = new THREE.BoxGeometry(0.62, 0.06, 0.28);
-    const runeSlab = new THREE.Mesh(runeSlabG, this.forgeGlowMat);
-    runeSlab.position.set(forgeX, forgeY + 1.47, forgeZ);
-    runeSlab.rotation.y = -anvilYaw;
-    freezeStaticObject(runeSlab);
-    scene.add(forgePlinth, anvilMesh, runeSlab);
 
     // Wooden signpost beside the cobblestone road pointing toward the Watchtower stairs
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5536, roughness: 0.88, flatShading: true });
@@ -430,25 +467,42 @@ export class CampNPCs {
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
-    const postMat4 = dummy.matrix.clone();
+    wtStaticParts.push({ geometry: postGeom, matrix: dummy.matrix.clone(), colorHex: 0x7d5536 });
     dummy.position.set(postX + 0.35, postY + 1.85, postZ);
     dummy.rotation.set(0, 0.4, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
-    const boardMat4 = dummy.matrix.clone();
-    const signpostMesh = new THREE.Mesh(
-      mergeStaticGeometries([
-        { geometry: postGeom, matrix: postMat4 },
-        { geometry: boardGeom, matrix: boardMat4 },
-      ]),
-      woodMat
-    );
-    signpostMesh.castShadow = false;
-    signpostMesh.receiveShadow = true;
-    freezeStaticObject(signpostMesh);
-    scene.add(signpostMesh);
+    wtStaticParts.push({ geometry: boardGeom, matrix: dummy.matrix.clone(), colorHex: 0x7d5536 });
+
+    const wtStaticMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.84,
+      metalness: 0.12,
+      flatShading: true,
+    });
+    const wtMergedGeom = mergeColoredCampParts(wtStaticParts)!;
+    this.watchtowerStaticProps = new THREE.Mesh(wtMergedGeom, wtStaticMat);
+    this.watchtowerStaticProps.castShadow = false;
+    this.watchtowerStaticProps.receiveShadow = true;
+    freezeStaticObject(this.watchtowerStaticProps);
+
+    forgeBaseG.dispose();
+    forgeStepG.dispose();
+    anvilFootG.dispose();
+    anvilWaistG.dispose();
+    anvilTopG.dispose();
+    anvilHornG.dispose();
     postGeom.dispose();
     boardGeom.dispose();
+
+    // Heated ember-glowing runic ingot slab resting directly atop the anvil (no floating rings or arches)
+    const runeSlabG = new THREE.BoxGeometry(0.62, 0.06, 0.28);
+    this.runeSlabMesh = new THREE.Mesh(runeSlabG, this.forgeGlowMat);
+    this.runeSlabMesh.position.set(forgeX, forgeY + 1.47, forgeZ);
+    this.runeSlabMesh.rotation.y = -anvilYaw;
+    freezeStaticObject(this.runeSlabMesh);
+    scene.add(this.watchtowerStaticProps, this.runeSlabMesh);
 
     // Pooled rising sparks: 26 campfire sparks + 16 subtle rising forge embers (1 draw call total!)
     this.sparkPos = new Float32Array(TOTAL_SPARK_COUNT * 3);
@@ -692,6 +746,7 @@ export class CampNPCs {
     pot.castShadow = false;
     freezeStaticObject(pot);
     scene.add(scroll, pot);
+    this.solCampObjects.push(solWoodMesh, awningGroup, scroll, pot);
 
     this.propColliders.push({ x: tableX, z: tableZ, radius: 0.82 });
 
@@ -771,40 +826,58 @@ export class CampNPCs {
       const scaledBox = new THREE.Box3().setFromObject(cloned);
       cloned.position.y -= scaledBox.min.y;
 
-      cloned.traverse((obj) => {
-        if (!(obj as THREE.Mesh).isMesh) return;
-        const mesh = obj as THREE.Mesh;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = true;
-
-        // Clone material so each NPC keeps distinct stylized matte colors with zero plastic glare
-        const tintMaterial = (srcMat: THREE.Material): THREE.Material => {
-          const mat = srcMat.clone();
-          if (mat instanceof THREE.MeshStandardMaterial) {
-            const name = (mat.name || '').toLowerCase();
-            if (name.includes('lightgreen') || name.includes('green')) {
-              mat.color.setHex(cfg.primaryHex);
-            } else if (name.includes('gold') || name.includes('brown2')) {
-              mat.color.setHex(cfg.accentHex);
-            } else if (name.includes('white')) {
-              mat.color.setHex(cfg.clothHex);
-            }
-            mat.roughness = 0.78;
-            mat.metalness = 0.05;
-            mat.envMapIntensity = 0.45;
-            applyFresnelRim(mat, 0.85);
-            mat.needsUpdate = true;
+      const mergedNpc = mergeUntexturedSkinnedMeshes(cloned, {
+        castShadow: false,
+        receiveShadow: true,
+        frustumCulled: true,
+        rimStrength: 0.85,
+        tintColor: (name, color) => {
+          if (name.includes('lightgreen') || name.includes('green')) {
+            color.setHex(cfg.primaryHex);
+          } else if (name.includes('gold') || name.includes('brown2')) {
+            color.setHex(cfg.accentHex);
+          } else if (name.includes('white')) {
+            color.setHex(cfg.clothHex);
           }
-          return mat;
-        };
-
-        if (Array.isArray(mesh.material)) {
-          mesh.material = mesh.material.map(tintMaterial);
-        } else if (mesh.material) {
-          mesh.material = tintMaterial(mesh.material);
-        }
+        },
       });
+
+      if (!mergedNpc) {
+        cloned.traverse((obj) => {
+          if (!(obj as THREE.Mesh).isMesh) return;
+          const mesh = obj as THREE.Mesh;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          mesh.frustumCulled = true;
+
+          // Clone material so each NPC keeps distinct stylized matte colors with zero plastic glare
+          const tintMaterial = (srcMat: THREE.Material): THREE.Material => {
+            const mat = srcMat.clone();
+            if (mat instanceof THREE.MeshStandardMaterial) {
+              const name = (mat.name || '').toLowerCase();
+              if (name.includes('lightgreen') || name.includes('green')) {
+                mat.color.setHex(cfg.primaryHex);
+              } else if (name.includes('gold') || name.includes('brown2')) {
+                mat.color.setHex(cfg.accentHex);
+              } else if (name.includes('white')) {
+                mat.color.setHex(cfg.clothHex);
+              }
+              mat.roughness = 0.78;
+              mat.metalness = 0.05;
+              mat.envMapIntensity = 0.45;
+              applyFresnelRim(mat, 0.85);
+              mat.needsUpdate = true;
+            }
+            return mat;
+          };
+
+          if (Array.isArray(mesh.material)) {
+            mesh.material = mesh.material.map(tintMaterial);
+          } else if (mesh.material) {
+            mesh.material = tintMaterial(mesh.material);
+          }
+        });
+      }
 
       this.fallbacks[cfg.id].visible = false;
       this.roots[cfg.id].add(cloned);
@@ -821,56 +894,126 @@ export class CampNPCs {
   }
 
   /**
-   * Swaps primitive camp tents, stone campfires, and wooden crates for instanced CC0 `.glb` props
-   * with `matrixAutoUpdate = false`.
+   * Swaps primitive camp tents, stone campfires, and wooden crates for regional merged static
+   * vertex-colored CC0 `.glb` meshes (1 draw call for all Emerald Coast tents/campfires/crates!)
+   * plus 1 compact distance-culled InstancedMesh for glowing campfire flames.
    */
   public applyCampPropModels(props: {
     tent?: SubMeshPart[];
     campfire?: SubMeshPart[];
     crate?: SubMeshPart[];
   }): void {
-    const mountInstanced = (
+    const emeraldParts: ColoredCampGeomPart[] = [];
+    const sunstoneParts: ColoredCampGeomPart[] = [];
+    const frostpeakParts: ColoredCampGeomPart[] = [];
+
+    const pushRegion = (geom: THREE.BufferGeometry, mat4: THREE.Matrix4, colorHex?: number): void => {
+      const wx = mat4.elements[12];
+      if (wx >= 60) {
+        sunstoneParts.push({ geometry: geom, matrix: mat4, colorHex });
+      } else if (wx <= -60) {
+        frostpeakParts.push({ geometry: geom, matrix: mat4, colorHex });
+      } else {
+        emeraldParts.push({ geometry: geom, matrix: mat4, colorHex });
+      }
+    };
+
+    const toDisposeGeoms: THREE.BufferGeometry[] = [];
+    const collectUntextured = (
       parts: SubMeshPart[] | undefined,
       matrices: THREE.Matrix4[],
       fallbacks: THREE.Object3D[],
-      isTent = false
+      isCampfire = false
     ): void => {
       if (!parts || parts.length === 0 || matrices.length === 0) return;
       for (let p = 0; p < parts.length; p++) {
         const part = parts[p];
-        if (isTent && part.material instanceof THREE.MeshStandardMaterial) {
-          part.material.roughness = 0.88;
-          part.material.metalness = 0.0;
-          part.material.side = THREE.DoubleSide;
-          // Lift overly dark tent interior/canvas tones so tents read warmly in sunlight
-          const lum =
-            part.material.color.r * 0.299 +
-            part.material.color.g * 0.587 +
-            part.material.color.b * 0.114;
-          if (lum < 0.22 && !part.material.map) {
-            part.material.color.setHex(0x8a6a4a);
+        const m = part.material;
+        const isEmissiveFire =
+          isCampfire &&
+          m instanceof THREE.MeshStandardMaterial &&
+          m.emissiveIntensity > 0.5;
+
+        if (isEmissiveFire) {
+          const inst = new THREE.InstancedMesh(part.geometry, m, matrices.length);
+          inst.castShadow = false;
+          inst.receiveShadow = false;
+          inst.frustumCulled = false;
+          for (let i = 0; i < matrices.length; i++) {
+            inst.setMatrixAt(i, matrices[i]);
           }
-          part.material.needsUpdate = true;
+          inst.count = matrices.length;
+          inst.instanceMatrix.needsUpdate = true;
+          freezeStaticObject(inst);
+          this.campfireFireInst = inst;
+          this.scene.add(inst);
+          continue;
         }
-        const inst = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
-        inst.castShadow = false;
-        inst.receiveShadow = true;
-        inst.frustumCulled = false;
-        for (let i = 0; i < matrices.length; i++) {
-          inst.setMatrixAt(i, matrices[i]);
+
+        if (m instanceof THREE.MeshStandardMaterial && !m.map) {
+          const hasVertCol = Boolean(part.geometry.attributes.color);
+          const hex = hasVertCol ? undefined : m.color.getHex();
+          for (let i = 0; i < matrices.length; i++) {
+            pushRegion(part.geometry, matrices[i], hex);
+          }
+          toDisposeGeoms.push(part.geometry);
+          m.dispose();
+        } else {
+          const inst = new THREE.InstancedMesh(part.geometry, m, matrices.length);
+          inst.castShadow = false;
+          inst.receiveShadow = true;
+          inst.frustumCulled = false;
+          for (let i = 0; i < matrices.length; i++) {
+            inst.setMatrixAt(i, matrices[i]);
+          }
+          inst.instanceMatrix.needsUpdate = true;
+          freezeStaticObject(inst);
+          this.scene.add(inst);
         }
-        inst.instanceMatrix.needsUpdate = true;
-        freezeStaticObject(inst);
-        this.scene.add(inst);
       }
       for (let i = 0; i < fallbacks.length; i++) {
         fallbacks[i].visible = false;
       }
     };
 
-    mountInstanced(props.tent, this.tentMatrices, this.fallbackTentMeshes, true);
-    mountInstanced(props.campfire, this.campfireMatrices, this.fallbackCampfireMeshes);
-    mountInstanced(props.crate, this.crateMatrices, this.fallbackCrateMeshes);
+    collectUntextured(props.tent, this.tentMatrices, this.fallbackTentMeshes, false);
+    collectUntextured(props.campfire, this.campfireMatrices, this.fallbackCampfireMeshes, true);
+    collectUntextured(props.crate, this.crateMatrices, this.fallbackCrateMeshes, false);
+
+    const sharedCampMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.88,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+
+    const mountRegionMesh = (parts: ColoredCampGeomPart[]): THREE.Mesh | null => {
+      const merged = mergeColoredCampParts(parts);
+      if (!merged) return null;
+      const mesh = new THREE.Mesh(merged, sharedCampMat);
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      freezeStaticObject(mesh);
+      this.scene.add(mesh);
+      return mesh;
+    };
+
+    // Fold Watchtower forge plinth, anvil & signpost directly into the unified Emerald camp static mesh (-1 dc!)
+    emeraldParts.push({
+      geometry: this.watchtowerStaticProps.geometry,
+      matrix: new THREE.Matrix4(),
+    });
+
+    this.emeraldGlbPropsMesh = mountRegionMesh(emeraldParts);
+    if (this.emeraldGlbPropsMesh) {
+      this.watchtowerStaticProps.visible = false;
+    }
+    this.sunstoneGlbPropsMesh = mountRegionMesh(sunstoneParts);
+    this.frostpeakGlbPropsMesh = mountRegionMesh(frostpeakParts);
+    for (let i = 0; i < toDisposeGeoms.length; i++) {
+      toDisposeGeoms[i].dispose();
+    }
   }
 
   public getClearZones(): ReadonlyArray<{ x: number; z: number; radius: number }> {
@@ -1041,7 +1184,7 @@ export class CampNPCs {
       this.tmpSphere.center.set(npc.position.x, npc.position.y + 1.0, npc.position.z);
       const inView = this.frustum.intersectsSphere(this.tmpSphere);
       root.visible = inView;
-      marker.visible = inView && this.markerEnabled[id];
+      marker.visible = inView && this.markerEnabled[id] && distSq <= NPC_MARKER_CULL_DIST_SQ;
 
       if (!inView) continue;
 
@@ -1069,17 +1212,46 @@ export class CampNPCs {
       }
     }
 
-    // Distance-culled Runic Forge ingot glow (<= 70m)
+    // Distance-culled Runic Forge static props & ingot glow (ingot slab <= 44m, glow/sparks <= 70m)
     const forgeDx = playerPos.x - this.forgePosition.x;
     const forgeDz = playerPos.z - this.forgePosition.z;
-    const nearForge = forgeDx * forgeDx + forgeDz * forgeDz <= FIRE_CULL_DIST_SQ;
-    if (nearForge) {
+    const forgeDistSq = forgeDx * forgeDx + forgeDz * forgeDz;
+    const nearForge = forgeDistSq <= FIRE_CULL_DIST_SQ;
+    this.watchtowerStaticProps.visible = !this.emeraldGlbPropsMesh && nearForge;
+    this.runeSlabMesh.visible = forgeDistSq <= 44 * 44;
+    if (this.runeSlabMesh.visible) {
       this.forgeGlowMat.emissiveIntensity = 1.65 + nightFactor * 1.25 + Math.sin(elapsedTime * 4.2) * 0.28;
     }
 
-    // Track nearest campfire for discovery & distance-culled rising sparks (<= 70m)
+    // Regional distance culling for merged GLB camp prop meshes & Sunstone desert camp
+    const solPos = this.npcs[2].position;
+    const solDx = playerPos.x - solPos.x;
+    const solDz = playerPos.z - solPos.z;
+    const nearSolCamp = solDx * solDx + solDz * solDz <= CAMP_PROP_CULL_DIST_SQ;
+    for (let i = 0; i < this.solCampObjects.length; i++) {
+      this.solCampObjects[i].visible = nearSolCamp;
+    }
+    if (this.sunstoneGlbPropsMesh) this.sunstoneGlbPropsMesh.visible = nearSolCamp;
+
+    const frostCamp = this.campfires[3].position;
+    const fcDx = playerPos.x - frostCamp.x;
+    const fcDz = playerPos.z - frostCamp.z;
+    if (this.frostpeakGlbPropsMesh) {
+      this.frostpeakGlbPropsMesh.visible = fcDx * fcDx + fcDz * fcDz <= CAMP_PROP_CULL_DIST_SQ;
+    }
+
+    const rowanPos = this.npcs[1].position;
+    const rwDx = playerPos.x - rowanPos.x;
+    const rwDz = playerPos.z - rowanPos.z;
+    if (this.emeraldGlbPropsMesh) {
+      this.emeraldGlbPropsMesh.visible =
+        nearForge || rwDx * rwDx + rwDz * rwDz <= CAMP_PROP_CULL_DIST_SQ;
+    }
+
+    // Track nearest campfire for discovery, compact visible campfire flames, & distance-culled rising sparks
     let nearestFire: CampfireInfo | null = null;
     let nearestDistSq = Infinity;
+    let visFireCount = 0;
     for (let i = 0; i < this.campfires.length; i++) {
       const fire = this.campfires[i];
       const fdx = playerPos.x - fire.position.x;
@@ -1092,6 +1264,14 @@ export class CampNPCs {
         nearestDistSq = dSq;
         nearestFire = fire;
       }
+      if (this.campfireFireInst && dSq <= FIRE_CULL_DIST_SQ) {
+        this.campfireFireInst.setMatrixAt(visFireCount++, this.campfireMatrices[i]);
+      }
+    }
+    if (this.campfireFireInst) {
+      this.campfireFireInst.count = visFireCount;
+      this.campfireFireInst.visible = visFireCount > 0;
+      if (visFireCount > 0) this.campfireFireInst.instanceMatrix.needsUpdate = true;
     }
 
     const nearFire = nearestFire !== null && nearestDistSq <= FIRE_CULL_DIST_SQ;

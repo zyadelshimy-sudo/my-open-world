@@ -19,7 +19,7 @@ import { getSkyIslandDeckY, SKY_ISLANDS } from './SkyIslands';
 
 const CHEST_STORAGE_KEY = 'windcrest_chests_v1';
 const CHEST_INTERACT_DIST = 3.9;
-const CHEST_CULL_DIST_SQ = 110 * 110;
+const CHEST_CULL_DIST_SQ = 48 * 48;
 const SPARKLE_COUNT = 42;
 
 export interface ChestSpot {
@@ -472,8 +472,8 @@ export class TreasureChests {
   }
 
   public update(playerPos: THREE.Vector3, dt: number, elapsedTime: number, uiBlocked: boolean): void {
-    let anyVisible = false;
-    let anyGlint = false;
+    let visCount = 0;
+    let glintCount = 0;
     let closestUnopened = -1;
     let closestDistSq = CHEST_INTERACT_DIST * CHEST_INTERACT_DIST;
 
@@ -491,13 +491,8 @@ export class TreasureChests {
       }
 
       if (dist3DSq > CHEST_CULL_DIST_SQ) {
-        this.baseInst.setMatrixAt(i, this.zeroMatrix);
-        this.lidInst.setMatrixAt(i, this.zeroMatrix);
-        this.glintInst.setMatrixAt(i, this.zeroMatrix);
         continue;
       }
-
-      anyVisible = true;
 
       if (!uiBlocked && !c.opened && distSq <= closestDistSq && Math.abs(playerPos.y - s.y) < 3.0) {
         closestDistSq = distSq;
@@ -510,7 +505,7 @@ export class TreasureChests {
       this.dummy.scale.setScalar(this.chestScale);
       this.dummy.updateMatrix();
       this.baseMat4.copy(this.dummy.matrix);
-      this.baseInst.setMatrixAt(i, this.baseMat4);
+      this.baseInst.setMatrixAt(visCount, this.baseMat4);
 
       // Hinged lid transform: baseMat4 * translate(0, hingeY, hingeZ) * rotateX(-openAngle)
       const t = c.lidProgress;
@@ -519,30 +514,31 @@ export class TreasureChests {
       this.hingeMat4.makeTranslation(0, this.lidHingeLocalY, this.lidHingeLocalZ);
       this.lidRotMat4.makeRotationX(-openAngle);
       this.lidFinalMat4.copy(this.baseMat4).multiply(this.hingeMat4).multiply(this.lidRotMat4);
-      this.lidInst.setMatrixAt(i, this.lidFinalMat4);
+      this.lidInst.setMatrixAt(visCount, this.lidFinalMat4);
+      visCount++;
 
       // Subtle floating golden glint above unopened chests
       if (!c.opened) {
-        anyGlint = true;
         this.dummy.position.set(s.x, s.y + 1.45 + Math.sin(elapsedTime * 3.1 + i) * 0.14, s.z);
         this.dummy.rotation.set(0, elapsedTime * 2.2 + i, 0);
         const pulse = 0.85 + Math.sin(elapsedTime * 4.5 + i) * 0.18;
         this.dummy.scale.setScalar(pulse);
         this.dummy.updateMatrix();
-        this.glintInst.setMatrixAt(i, this.dummy.matrix);
-      } else {
-        this.glintInst.setMatrixAt(i, this.zeroMatrix);
+        this.glintInst.setMatrixAt(glintCount++, this.dummy.matrix);
       }
     }
 
-    this.baseInst.visible = anyVisible;
-    this.lidInst.visible = anyVisible;
-    this.glintInst.visible = anyGlint;
-    if (anyVisible) {
+    this.baseInst.count = visCount;
+    this.lidInst.count = visCount;
+    this.glintInst.count = glintCount;
+    this.baseInst.visible = visCount > 0;
+    this.lidInst.visible = visCount > 0;
+    this.glintInst.visible = glintCount > 0;
+    if (visCount > 0) {
       this.baseInst.instanceMatrix.needsUpdate = true;
       this.lidInst.instanceMatrix.needsUpdate = true;
     }
-    if (anyGlint) {
+    if (glintCount > 0) {
       this.glintInst.instanceMatrix.needsUpdate = true;
     }
 

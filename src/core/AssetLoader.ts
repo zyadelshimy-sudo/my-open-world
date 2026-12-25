@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { applyFresnelRim } from '../shaders/fresnelRim';
 
 export interface SubMeshPart {
   geometry: THREE.BufferGeometry;
@@ -43,13 +45,19 @@ export const assetLoader = new AssetLoader();
 
 /**
  * Extracts baked static submeshes from a loaded GLTF scene, normalizes feet to y = 0,
- * scales to `targetHeight`, and converts blended foliage textures to crisp alpha-cutout
- * so instanced trees/bushes depth-sort cleanly with zero floating transparency artifacts.
+ * scales to `targetHeight`, converts blended foliage textures to crisp alpha-cutout,
+ * and merges untextured opaque submeshes into a single vertex-colored draw call.
  */
 export function extractInstancedParts(
   gltf: GLTF,
   targetHeight: number,
-  options?: { isFoliage?: boolean; tintHex?: number; emissiveFire?: boolean }
+  options?: {
+    isFoliage?: boolean;
+    tintHex?: number;
+    emissiveFire?: boolean;
+    doubleSide?: boolean;
+    liftDarkColors?: boolean;
+  }
 ): SubMeshPart[] {
   gltf.scene.updateMatrixWorld(true);
 
@@ -65,7 +73,8 @@ export function extractInstancedParts(
     .makeScale(scaleFactor, scaleFactor, scaleFactor)
     .multiply(new THREE.Matrix4().makeTranslation(-centerX, -minY, -centerZ));
 
-  const parts: SubMeshPart[] = [];
+  const standaloneParts: SubMeshPart[] = [];
+  const untexturedRaw: Array<{ geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial }> = [];
 
   gltf.scene.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
@@ -86,6 +95,10 @@ export function extractInstancedParts(
         matName.includes('foliage') ||
         mat.transparent;
 
+      const isFire =
+        Boolean(options?.emissiveFire) &&
+        (matName.includes('fire') || matName.includes('flame') || matName.includes('ember'));
+
       if (isLeaf && mat.map) {
         mat.transparent = false;
         mat.alphaTest = 0.42;
@@ -96,11 +109,22 @@ export function extractInstancedParts(
         mat.roughness = Math.max(mat.roughness, 0.85);
       }
 
+      if (options?.doubleSide) {
+        mat.side = THREE.DoubleSide;
+      }
+
       if (options?.tintHex !== undefined) {
         mat.color.setHex(options.tintHex);
       }
 
-      if (options?.emissiveFire && (matName.includes('fire') || matName.includes('flame') || matName.includes('ember'))) {
+      if (options?.liftDarkColors && !mat.map) {
+        const lum = mat.color.r * 0.299 + mat.color.g * 0.587 + mat.color.b * 0.114;
+        if (lum < 0.22) {
+          mat.color.setHex(0x8a6a4a);
+        }
+      }
+
+      if (isFire) {
         mat.color.setHex(0xff9b38);
         mat.emissive.setHex(0xff6a1a);
         mat.emissiveIntensity = 2.1;
@@ -109,10 +133,221 @@ export function extractInstancedParts(
 
       mat.metalness = 0.0;
       mat.needsUpdate = true;
+
+      if (!mat.map && !mat.transparent && !isFire) {
+        untexturedRaw.push({ geometry: geom, material: mat });
+        return;
+      }
     }
 
-    parts.push({ geometry: geom, material: mat });
+    standaloneParts.push({ geometry: geom, material: mat });
   });
 
-  return parts;
+  if (untexturedRaw.length === 1) {
+    standaloneParts.push(untexturedRaw[0]);
+  } else if (untexturedRaw.length > 1) {
+    const prepared: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < untexturedRaw.length; i++) {
+      const entry = untexturedRaw[i];
+      const g = entry.geometry.index ? entry.geometry.toNonIndexed() : entry.geometry.clone();
+      if (!g.attributes.normal) g.computeVertexNormals();
+      for (const key of Object.keys(g.attributes)) {
+        if (key !== 'position' && key !== 'normal') {
+          g.deleteAttribute(key);
+        }
+      }
+      const vertCount = g.attributes.position.count;
+      const colors = new Float32Array(vertCount * 3);
+      const c = entry.material.color;
+      for (let v = 0; v < vertCount; v++) {
+        colors[v * 3] = c.r;
+        colors[v * 3 + 1] = c.g;
+        colors[v * 3 + 2] = c.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      prepared.push(g);
+      entry.geometry.dispose();
+      entry.material.dispose();
+    }
+
+    const mergedGeom = mergeGeometries(prepared, false);
+    for (let i = 0; i < prepared.length; i++) prepared[i].dispose();
+
+    if (mergedGeom) {
+      mergedGeom.computeBoundingSphere();
+      const mergedMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.0,
+        side: options?.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+      });
+      standaloneParts.push({ geometry: mergedGeom, material: mergedMat });
+    }
+  }
+
+  return standaloneParts;
+}
+
+/**
+ * Collapses all untextured solid-color `SkinnedMesh` submeshes sharing the exact same skeleton
+ * (such as Quaternius `adventurer.glb`'s 17 primitives) into 1 single vertex-colored `SkinnedMesh`
+ * while preserving the complete bone hierarchy, skeletal animations, and custom NPC tinting.
+ */
+export function mergeUntexturedSkinnedMeshes(
+  root: THREE.Object3D,
+  options: {
+    castShadow: boolean;
+    receiveShadow: boolean;
+    frustumCulled: boolean;
+    rimStrength?: number;
+    tintColor?: (matName: string, color: THREE.Color) => void;
+  }
+): THREE.SkinnedMesh | null {
+  const candidates: THREE.SkinnedMesh[] = [];
+  let expectedBoneCount = -1;
+  let allCompatible = true;
+
+  root.traverse((obj) => {
+    if (!(obj as THREE.SkinnedMesh).isSkinnedMesh) return;
+    const sm = obj as THREE.SkinnedMesh;
+    const mat = Array.isArray(sm.material) ? sm.material[0] : sm.material;
+    if (!(mat instanceof THREE.MeshStandardMaterial) || mat.map || mat.transparent) {
+      allCompatible = false;
+      return;
+    }
+    if (!sm.skeleton || sm.skeleton.bones.length === 0) {
+      allCompatible = false;
+      return;
+    }
+    if (expectedBoneCount < 0) {
+      expectedBoneCount = sm.skeleton.bones.length;
+    } else if (sm.skeleton.bones.length !== expectedBoneCount) {
+      allCompatible = false;
+      return;
+    }
+    candidates.push(sm);
+  });
+
+  if (!allCompatible || candidates.length < 2) return null;
+
+  const first = candidates[0];
+  const hostParent = first.parent;
+  if (!hostParent) return null;
+
+  const prepared: THREE.BufferGeometry[] = [];
+  const tmpColor = new THREE.Color();
+
+  for (let i = 0; i < candidates.length; i++) {
+    const sm = candidates[i];
+    const mat = (Array.isArray(sm.material) ? sm.material[0] : sm.material) as THREE.MeshStandardMaterial;
+    const src = sm.geometry;
+    if (!src.attributes.position || !src.attributes.skinIndex || !src.attributes.skinWeight) {
+      for (let j = 0; j < prepared.length; j++) prepared[j].dispose();
+      return null;
+    }
+
+    const g = src.index ? src.toNonIndexed() : src.clone();
+    if (!g.attributes.normal) g.computeVertexNormals();
+
+    // Normalize attribute set and typed-array kinds so mergeGeometries succeeds cleanly
+    const vertCount = g.attributes.position.count;
+    const out = new THREE.BufferGeometry();
+
+    const posAttr = g.attributes.position;
+    const normAttr = g.attributes.normal;
+    const skinIdxAttr = g.attributes.skinIndex;
+    const skinWtAttr = g.attributes.skinWeight;
+
+    const posArr = new Float32Array(vertCount * 3);
+    const normArr = new Float32Array(vertCount * 3);
+    const colArr = new Float32Array(vertCount * 3);
+    const idxArr = new Uint16Array(vertCount * 4);
+    const wtArr = new Float32Array(vertCount * 4);
+
+    tmpColor.copy(mat.color);
+    if (options.tintColor) {
+      options.tintColor((mat.name || '').toLowerCase(), tmpColor);
+    }
+
+    for (let v = 0; v < vertCount; v++) {
+      const p3 = v * 3;
+      posArr[p3] = posAttr.getX(v);
+      posArr[p3 + 1] = posAttr.getY(v);
+      posArr[p3 + 2] = posAttr.getZ(v);
+
+      normArr[p3] = normAttr.getX(v);
+      normArr[p3 + 1] = normAttr.getY(v);
+      normArr[p3 + 2] = normAttr.getZ(v);
+
+      colArr[p3] = tmpColor.r;
+      colArr[p3 + 1] = tmpColor.g;
+      colArr[p3 + 2] = tmpColor.b;
+
+      const p4 = v * 4;
+      idxArr[p4] = skinIdxAttr.getX(v);
+      idxArr[p4 + 1] = skinIdxAttr.getY(v);
+      idxArr[p4 + 2] = skinIdxAttr.getZ(v);
+      idxArr[p4 + 3] = skinIdxAttr.getW(v);
+
+      wtArr[p4] = skinWtAttr.getX(v);
+      wtArr[p4 + 1] = skinWtAttr.getY(v);
+      wtArr[p4 + 2] = skinWtAttr.getZ(v);
+      wtArr[p4 + 3] = skinWtAttr.getW(v);
+    }
+
+    out.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+    out.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+    out.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idxArr, 4));
+    out.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wtArr, 4));
+    prepared.push(out);
+    g.dispose();
+  }
+
+  const mergedGeom = mergeGeometries(prepared, false);
+  for (let i = 0; i < prepared.length; i++) prepared[i].dispose();
+  if (!mergedGeom) return null;
+
+  mergedGeom.computeBoundingBox();
+  mergedGeom.computeBoundingSphere();
+
+  const sharedMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.78,
+    metalness: 0.05,
+    envMapIntensity: 0.45,
+  });
+  applyFresnelRim(sharedMat, options.rimStrength ?? 0.85);
+  sharedMat.needsUpdate = true;
+
+  const mergedSkinned = new THREE.SkinnedMesh(mergedGeom, sharedMat);
+  mergedSkinned.name = 'Adventurer_Merged';
+  mergedSkinned.position.copy(first.position);
+  mergedSkinned.quaternion.copy(first.quaternion);
+  mergedSkinned.scale.copy(first.scale);
+  mergedSkinned.castShadow = options.castShadow;
+  mergedSkinned.receiveShadow = options.receiveShadow;
+  mergedSkinned.frustumCulled = options.frustumCulled;
+  mergedSkinned.bind(first.skeleton, first.bindMatrix.clone());
+
+  // Remove the 17 original SkinnedMesh primitives & any emptied sibling groups
+  const touchedParents = new Set<THREE.Object3D>();
+  for (let i = 0; i < candidates.length; i++) {
+    const sm = candidates[i];
+    if (sm.parent) {
+      touchedParents.add(sm.parent);
+      sm.parent.remove(sm);
+    }
+  }
+  hostParent.add(mergedSkinned);
+
+  for (const parent of touchedParents) {
+    if (parent !== hostParent && parent.children.length === 0 && parent.parent) {
+      parent.parent.remove(parent);
+    }
+  }
+
+  return mergedSkinned;
 }

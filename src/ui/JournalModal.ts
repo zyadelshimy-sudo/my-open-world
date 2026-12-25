@@ -2,6 +2,8 @@ import { StoryManager, type TrackTargetId } from '../world/StoryManager';
 import { UpgradeManager } from '../world/UpgradeManager';
 import { AudioManager } from '../audio/AudioManager';
 import { type GlideTrialSummary } from '../world/GlideTrials';
+import { type ParkourTrialSummary } from '../world/ParkourTrials';
+import { type WeaponId } from '../player/CharacterMesh';
 
 export interface JournalSnapshot {
   essence: number;
@@ -17,6 +19,8 @@ export interface JournalSnapshot {
     litBraziers: number;
   };
   glideTrials: GlideTrialSummary[];
+  parkourTrials: ParkourTrialSummary[];
+  activeWeapon: WeaponId;
 }
 
 /**
@@ -377,6 +381,61 @@ export class JournalModal {
       frag.appendChild(card);
     }
 
+    // 4. Timed Grapple-Parkour Trials Section
+    const parkourHeading = document.createElement('div');
+    parkourHeading.className = 'journal-section-label';
+    parkourHeading.textContent = 'Grapple-Parkour Trials';
+    frag.appendChild(parkourHeading);
+
+    const parkourTrackMap: Record<string, TrackTargetId> = {
+      watchtower_cliff_run: 'parkour_watchtower',
+      sunstone_slingshot: 'parkour_canyon',
+      skybound_ascent: 'parkour_skybound',
+    };
+
+    for (let i = 0; i < snap.parkourTrials.length; i++) {
+      const pk = snap.parkourTrials[i];
+      const trackId = parkourTrackMap[pk.id] ?? 'none';
+      const card = document.createElement('div');
+      card.className = `journal-card${pk.medal === 'gold' ? ' is-complete' : ''}`;
+
+      const row = document.createElement('div');
+      row.className = 'journal-card-head';
+
+      const info = document.createElement('div');
+      const medalBadge = document.createElement('span');
+      medalBadge.className = `journal-badge journal-badge--medal-${pk.medal}`;
+      medalBadge.textContent =
+        pk.medal === 'gold'
+          ? '🥇 GOLD'
+          : pk.medal === 'silver'
+            ? '🥈 SILVER'
+            : pk.medal === 'bronze'
+              ? '🥉 BRONZE'
+              : 'UNCLAIMED';
+
+      const tEl = document.createElement('div');
+      tEl.className = 'journal-card-title journal-card-title--sm';
+      tEl.textContent = pk.name;
+      info.append(medalBadge, tEl);
+
+      const tb = document.createElement('button');
+      tb.type = 'button';
+      tb.dataset.track = trackId;
+      tb.className = `track-btn${tracked === trackId ? ' is-tracked' : ''}`;
+      tb.setAttribute('aria-pressed', String(tracked === trackId));
+      tb.textContent = tracked === trackId ? '🧭 Tracking' : 'Track';
+      row.append(info, tb);
+
+      const desc = document.createElement('div');
+      desc.className = 'journal-card-desc';
+      const bestStr = pk.bestTime !== null ? `Best: ${pk.bestTime.toFixed(1)}s` : 'Not cleared yet';
+      desc.textContent = `${pk.route} · ${bestStr} (Gold ≤ ${pk.goldTime.toFixed(0)}s)`;
+
+      card.append(row, desc);
+      frag.appendChild(card);
+    }
+
     this.questsContainer.replaceChildren(frag);
   }
 
@@ -444,7 +503,7 @@ export class JournalModal {
     // 3. Current Weapon & Glider Gear Tiers
     const gearLabel = document.createElement('div');
     gearLabel.className = 'journal-section-label';
-    gearLabel.textContent = 'Forged Gear & Upgrades';
+    gearLabel.textContent = 'Elemental Arsenal & Forged Gear';
     frag.appendChild(gearLabel);
 
     const gearList = document.createElement('div');
@@ -453,11 +512,16 @@ export class JournalModal {
     const wingDisplay = this.story.state.stormCrownUnlocked
       ? `👑 Storm-Crown Glider (+${this.upgrades.getTier('gliderWings') * 20}% Speed)`
       : `${this.upgrades.getWingTierName()} (+${this.upgrades.getTier('gliderWings') * 20}% Speed)`;
+    const dmgPct = Math.round(this.upgrades.getMeleeDamageMultiplier() * 100);
+    const activeMark = (id: WeaponId): string => (snap.activeWeapon === id ? ' · Equipped' : '');
 
     const gearRows: Array<[string, string]> = [
-      ['⚔ Weapon', `${this.upgrades.getBladeTierName()} (${Math.round(this.upgrades.getMeleeDamageMultiplier() * 100)}% DMG)`],
-      ['🪽 Glider Wings', wingDisplay],
-      ['🛹 Mount', 'Wind-Hoverboard · Land & Ocean'],
+      ['⚔ Wind Blade', `${this.upgrades.getBladeTierName()} (${dmgPct}% DMG)${activeMark('blade')}`],
+      ['🏹 Sun Bow', `Charged Solar Arrows (${dmgPct}% DMG)${activeMark('bow')}`],
+      ['❄ Frost Staff', `3.5s Freeze Wave -> Shatter (${dmgPct}% DMG)${activeMark('staff')}`],
+      ['🪽 Glider & Cloak', wingDisplay],
+      ['🪝 Wind-Hook', '34m Grapple Tether · Kinetic Launch'],
+      ['🛹 Mount', 'Wind-Hoverboard · 360° Spins & Bridge Grind'],
       [
         '🦉 Companion',
         this.upgrades.isSpiritOwlUnlocked()

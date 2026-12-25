@@ -12,6 +12,8 @@ export const PROGRESS_STORAGE_KEYS: readonly string[] = [
   'windcrest_upgrades_v1',
   'windcrest_chests_v1',
   'windcrest_glide_trials_v1',
+  'windcrest_parkour_trials_v1',
+  'windcrest_active_weapon_v1',
   'windcrest_watchtower_beacon_v1',
 ];
 

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 import { mergeStaticGeometries } from '../core/GeometryMerge';
+import { mergeUntexturedSkinnedMeshes } from '../core/AssetLoader';
 import { applyFresnelRim } from '../shaders/fresnelRim';
+import { createWindCloak, type CloakUniforms } from '../shaders/cloakShader';
 
 export type GliderTrailStyle = 'wind' | 'golden' | 'solar';
+export type WeaponId = 'blade' | 'bow' | 'staff';
 
 /**
  * Builds a sleek crescent-shaped ribbon geometry for the pooled Wind Blade arc slash VFX.
@@ -89,9 +92,25 @@ export class CharacterMesh {
   private readonly leftTrail: THREE.Mesh;
   private readonly rightTrail: THREE.Mesh;
 
-  // Combat & Movement VFX: glowing Wind Blade, pooled cyan arc slash, Wind Vault boot ring, and Plunge Slam shockwave
+  // Flowing GPU-animated Wind-Cloak / Scarf matching Glider Wing color tier (1 draw call)
+  private readonly cloakMesh: THREE.Mesh;
+  private readonly cloakUniforms: CloakUniforms;
+  private cloakFlow = 0.22;
+  private cloakPitch = 0.18;
+  private cloakSway = 0;
+
+  // Combat & Movement VFX: Wind Blade, Sun Bow, Frost Staff, slash arc, frost wave, Wind Vault/Trick ring, Plunge Slam
+  private activeWeapon: WeaponId = 'blade';
   private readonly windBladeMesh: THREE.Mesh;
   private readonly windBladeMat: THREE.MeshStandardMaterial;
+  private readonly sunBowMesh: THREE.Mesh;
+  private readonly sunBowMat: THREE.MeshStandardMaterial;
+  private readonly bowChargeOrb: THREE.Mesh;
+  private readonly frostStaffMesh: THREE.Mesh;
+  private readonly frostStaffMat: THREE.MeshStandardMaterial;
+  private readonly frostWaveMesh: THREE.Mesh;
+  private readonly frostWaveMat: THREE.MeshBasicMaterial;
+  private frostWaveTimer = 0;
   private readonly slashPivot = new THREE.Group();
   private readonly slashMesh: THREE.Mesh;
   private readonly slashMat: THREE.MeshBasicMaterial;
@@ -334,6 +353,129 @@ export class CharacterMesh {
     this.windBladeMesh.rotation.set(Math.PI * 0.42, 0, 0);
     this.fbRightArm.add(this.windBladeMesh);
 
+    // Stylized Flowing Wind-Cloak / Scarf attached to explorer's shoulders (1 GPU shader draw call)
+    const cloak = createWindCloak();
+    this.cloakUniforms = cloak.uniforms;
+    this.cloakMesh = new THREE.Mesh(cloak.geometry, cloak.material);
+    this.cloakMesh.position.set(0, 1.38, -0.14);
+    this.cloakMesh.castShadow = false;
+    this.cloakMesh.receiveShadow = false;
+    this.cloakMesh.frustumCulled = false;
+    this.modelContainer.add(this.cloakMesh);
+
+    // Glowing Golden Sun Bow (1 merged draw call when visible, 0 when hidden)
+    const bowArcG = new THREE.TorusGeometry(0.46, 0.036, 5, 14, Math.PI * 1.15);
+    const bowGripG = new THREE.CylinderGeometry(0.038, 0.038, 0.18, 6);
+    const bowStringG = new THREE.CylinderGeometry(0.01, 0.01, 0.86, 4);
+    dummy.position.set(0, 0.1, 0);
+    dummy.rotation.set(0, 0, -Math.PI * 0.575);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const bowArcM = dummy.matrix.clone();
+    dummy.position.set(0.45, 0.1, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    const bowGripM = dummy.matrix.clone();
+    dummy.position.set(-0.08, 0.1, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    const bowStringM = dummy.matrix.clone();
+    const mergedBow = mergeStaticGeometries([
+      { geometry: bowArcG, matrix: bowArcM },
+      { geometry: bowGripG, matrix: bowGripM },
+      { geometry: bowStringG, matrix: bowStringM },
+    ]);
+    bowArcG.dispose();
+    bowGripG.dispose();
+    bowStringG.dispose();
+
+    this.sunBowMat = new THREE.MeshStandardMaterial({
+      color: 0xffe27a,
+      emissive: 0xffa629,
+      emissiveIntensity: 1.55,
+      roughness: 0.22,
+      metalness: 0.42,
+      flatShading: true,
+    });
+    this.sunBowMesh = new THREE.Mesh(mergedBow, this.sunBowMat);
+    this.sunBowMesh.visible = false;
+    this.sunBowMesh.position.set(0, -0.42, 0.18);
+    this.sunBowMesh.rotation.set(0, Math.PI * 0.5, 0);
+    this.fbRightArm.add(this.sunBowMesh);
+
+    const chargeOrbG = new THREE.OctahedronGeometry(0.11, 0);
+    const chargeOrbMat = new THREE.MeshBasicMaterial({
+      color: 0xfff1a6,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.bowChargeOrb = new THREE.Mesh(chargeOrbG, chargeOrbMat);
+    this.bowChargeOrb.position.set(0.46, 0.1, 0);
+    this.bowChargeOrb.visible = false;
+    this.sunBowMesh.add(this.bowChargeOrb);
+
+    // Glowing Ice-Blue Frost Staff (1 merged draw call when visible, 0 when hidden)
+    const staffShaftG = new THREE.CylinderGeometry(0.032, 0.028, 1.38, 6);
+    const staffCrownG = new THREE.TorusGeometry(0.14, 0.025, 5, 10);
+    const staffCrystalG = new THREE.OctahedronGeometry(0.14, 0);
+    staffCrystalG.scale(0.72, 1.38, 0.72);
+    dummy.position.set(0, 0.34, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const shaftM = dummy.matrix.clone();
+    dummy.position.set(0, 1.06, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    const crownM = dummy.matrix.clone();
+    dummy.position.set(0, 1.12, 0);
+    dummy.updateMatrix();
+    const crystalM = dummy.matrix.clone();
+    const mergedStaff = mergeStaticGeometries([
+      { geometry: staffShaftG, matrix: shaftM },
+      { geometry: staffCrownG, matrix: crownM },
+      { geometry: staffCrystalG, matrix: crystalM },
+    ]);
+    staffShaftG.dispose();
+    staffCrownG.dispose();
+    staffCrystalG.dispose();
+
+    this.frostStaffMat = new THREE.MeshStandardMaterial({
+      color: 0xc2f5ff,
+      emissive: 0x42c8ff,
+      emissiveIntensity: 1.7,
+      roughness: 0.16,
+      metalness: 0.32,
+      flatShading: true,
+    });
+    this.frostStaffMesh = new THREE.Mesh(mergedStaff, this.frostStaffMat);
+    this.frostStaffMesh.visible = false;
+    this.frostStaffMesh.position.set(0, -0.45, 0.14);
+    this.frostStaffMesh.rotation.set(Math.PI * 0.35, 0, 0);
+    this.fbRightArm.add(this.frostStaffMesh);
+
+    // Pooled Ice-Blue Sweeping Frost Wave fan mesh (0 draw calls when inactive)
+    const frostWaveG = new THREE.RingGeometry(0.55, 1.0, 22, 1, -Math.PI * 0.38, Math.PI * 0.76);
+    frostWaveG.rotateX(-Math.PI / 2);
+    frostWaveG.rotateY(Math.PI / 2);
+    this.frostWaveMat = new THREE.MeshBasicMaterial({
+      color: 0x7ef2ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.frostWaveMesh = new THREE.Mesh(frostWaveG, this.frostWaveMat);
+    this.frostWaveMesh.position.set(0, 0.85, 0.35);
+    this.frostWaveMesh.renderOrder = 5;
+    this.frostWaveMesh.visible = false;
+    this.root.add(this.frostWaveMesh);
+
     // Pooled glowing cyan-gold arc slash mesh (1 draw call, hidden when not slashing)
     const slashGeom = createSlashArcGeometry();
     this.slashMat = new THREE.MeshBasicMaterial({
@@ -563,8 +705,15 @@ export class CharacterMesh {
     const scaledBox = new THREE.Box3().setFromObject(scene);
     scene.position.y -= scaledBox.min.y;
 
+    const mergedAdventurer = mergeUntexturedSkinnedMeshes(scene, {
+      castShadow: true,
+      receiveShadow: true,
+      frustumCulled: false,
+      rimStrength: 0.85,
+    });
+
     scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
+      if (!mergedAdventurer && (obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -598,13 +747,23 @@ export class CharacterMesh {
     this.fallbackPivot.visible = false;
     this.modelContainer.add(scene);
 
-    // Re-parent the Wind Blade cleanly into the adventurer's right hand bone
+    // Re-parent all 3 elemental weapons cleanly into the adventurer's right hand bone
     if (this.wristR) {
       const invScale = scale > 0.01 ? 1 / scale : 1;
       this.windBladeMesh.scale.setScalar(invScale);
       this.windBladeMesh.position.set(0, 0.08 * invScale, 0.04 * invScale);
       this.windBladeMesh.rotation.set(Math.PI * 0.45, 0, -0.15);
       this.wristR.add(this.windBladeMesh);
+
+      this.sunBowMesh.scale.setScalar(invScale);
+      this.sunBowMesh.position.set(0, 0.08 * invScale, 0.08 * invScale);
+      this.sunBowMesh.rotation.set(0, Math.PI * 0.5, 0);
+      this.wristR.add(this.sunBowMesh);
+
+      this.frostStaffMesh.scale.setScalar(invScale);
+      this.frostStaffMesh.position.set(0, 0.06 * invScale, 0.04 * invScale);
+      this.frostStaffMesh.rotation.set(Math.PI * 0.35, 0, -0.1);
+      this.wristR.add(this.frostStaffMesh);
     }
 
     this.mixer = new THREE.AnimationMixer(scene);
@@ -660,10 +819,90 @@ export class CharacterMesh {
   }
 
   /**
-   * Upgrades Wind Blade glow & slash arc breadth/color toward radiant cyan-gold per Forge tier.
+   * Switches the active 3D handheld weapon model and displays it briefly for clear swap feedback.
+   */
+  public setActiveWeapon(weapon: WeaponId, showBriefly = true): void {
+    this.activeWeapon = weapon;
+    if (showBriefly) {
+      this.bladeVisibleTimer = 3.2;
+    }
+    this.syncWeaponVisibility();
+  }
+
+  private syncWeaponVisibility(): void {
+    const show = this.bladeVisibleTimer > 0;
+    this.windBladeMesh.visible = show && this.activeWeapon === 'blade';
+    this.sunBowMesh.visible = show && this.activeWeapon === 'bow';
+    this.frostStaffMesh.visible = show && this.activeWeapon === 'staff';
+    if (!this.sunBowMesh.visible) {
+      this.bowChargeOrb.visible = false;
+    }
+  }
+
+  /**
+   * Displays glowing golden charge orb on the Sun Bow while holding Attack.
+   */
+  public setBowChargeProgress(ratio: number): void {
+    if (ratio > 0.02 && this.activeWeapon === 'bow') {
+      this.bladeVisibleTimer = Math.max(this.bladeVisibleTimer, 2.5);
+      this.syncWeaponVisibility();
+      this.bowChargeOrb.visible = true;
+      const s = 0.55 + ratio * 1.35;
+      this.bowChargeOrb.scale.setScalar(s);
+    } else {
+      this.bowChargeOrb.visible = false;
+    }
+  }
+
+  /**
+   * Plays snappy Sun Bow release pose & keeps the golden bow drawn briefly.
+   */
+  public triggerBowShot(charged: boolean): void {
+    this.activeWeapon = 'bow';
+    this.bladeVisibleTimer = 3.2;
+    this.bowChargeOrb.visible = false;
+    this.syncWeaponVisibility();
+    if (this.isLoaded && this.mixer && this.actions.punch) {
+      if (this.currentAction && this.currentAction !== this.actions.punch) {
+        this.currentAction.fadeOut(0.05);
+      }
+      this.actions.punch
+        .reset()
+        .setEffectiveWeight(1)
+        .setEffectiveTimeScale(charged ? 1.5 : 2.1)
+        .fadeIn(0.04)
+        .play();
+      this.currentAction = this.actions.punch;
+    }
+  }
+
+  /**
+   * Fires the sweeping ice-blue Frost Staff wave VFX and cast animation.
+   */
+  public triggerFrostWaveEffect(): void {
+    this.activeWeapon = 'staff';
+    this.bladeVisibleTimer = 3.2;
+    this.syncWeaponVisibility();
+    this.frostWaveTimer = 0.38;
+    this.frostWaveMesh.visible = true;
+    this.frostWaveMesh.scale.set(1.0, 1.0, 1.0);
+    this.frostWaveMat.opacity = 0.92;
+    if (this.isLoaded && this.mixer && this.actions.slash) {
+      if (this.currentAction && this.currentAction !== this.actions.slash) {
+        this.currentAction.fadeOut(0.06);
+      }
+      this.actions.slash.reset().setEffectiveWeight(1).setEffectiveTimeScale(1.65).fadeIn(0.05).play();
+      this.currentAction = this.actions.slash;
+    }
+  }
+
+  /**
+   * Upgrades Wind Blade, Sun Bow, and Frost Staff emissive glow per Elowen's Forge Blade tier.
    */
   public setBladeUpgradeTier(tier: number): void {
     this.bladeUpgradeTier = Math.max(0, Math.min(3, tier));
+    this.sunBowMat.emissiveIntensity = 1.55 + this.bladeUpgradeTier * 0.34;
+    this.frostStaffMat.emissiveIntensity = 1.65 + this.bladeUpgradeTier * 0.34;
     if (this.bladeUpgradeTier === 0) {
       this.windBladeMat.color.setHex(0x9cfcff);
       this.windBladeMat.emissive.setHex(0x38e8df);
@@ -692,7 +931,7 @@ export class CharacterMesh {
     this.slashDuration = isDive ? 0.28 : comboStep === 2 ? 0.26 : 0.2;
     this.slashTimer = this.slashDuration;
     this.bladeVisibleTimer = 3.2;
-    this.windBladeMesh.visible = true;
+    this.syncWeaponVisibility();
     this.slashPivot.visible = true;
 
     if (this.bladeUpgradeTier === 3) {
@@ -819,6 +1058,11 @@ export class CharacterMesh {
       this.trimMat.emissive.setHex(0xffb82e);
       this.trimMat.emissiveIntensity = 1.25;
       this.sparMat.color.setHex(0xd9b04c);
+
+      this.cloakUniforms.uPrimaryColor.value.setHex(0x4b2eb8);
+      this.cloakUniforms.uTrimColor.value.setHex(0xffe066);
+      this.cloakUniforms.uEmissiveColor.value.setHex(0xffb82e);
+      this.cloakUniforms.uEmissiveIntensity.value = 0.72;
       return;
     }
 
@@ -830,6 +1074,11 @@ export class CharacterMesh {
       this.trimMat.emissive.setHex(0x2ec8f0);
       this.trimMat.emissiveIntensity = 0.72;
       this.sparMat.color.setHex(0x9fc2d9);
+
+      this.cloakUniforms.uPrimaryColor.value.setHex(0xbfefff);
+      this.cloakUniforms.uTrimColor.value.setHex(0x52e2ff);
+      this.cloakUniforms.uEmissiveColor.value.setHex(0x2ec8f0);
+      this.cloakUniforms.uEmissiveIntensity.value = 0.45;
       return;
     }
 
@@ -842,6 +1091,11 @@ export class CharacterMesh {
       this.trimMat.emissive.setHex(this.frostWingEnabled ? 0x3ec8f0 : 0x26d99a);
       this.trimMat.emissiveIntensity = 0.65;
       this.sparMat.color.setHex(0x6e8c68);
+
+      this.cloakUniforms.uPrimaryColor.value.setHex(0x2fa876);
+      this.cloakUniforms.uTrimColor.value.setHex(this.frostWingEnabled ? 0x7ef2ff : 0x9effd6);
+      this.cloakUniforms.uEmissiveColor.value.setHex(this.frostWingEnabled ? 0x3ec8f0 : 0x26d99a);
+      this.cloakUniforms.uEmissiveIntensity.value = 0.42;
     } else if (this.wingUpgradeTier === 2) {
       // Solar Gold Wings
       this.wingFabricMat.color.setHex(0xf4c24f);
@@ -851,6 +1105,11 @@ export class CharacterMesh {
       this.trimMat.emissive.setHex(this.frostWingEnabled ? 0x38d2f4 : 0xffaa2b);
       this.trimMat.emissiveIntensity = 0.78;
       this.sparMat.color.setHex(0xa86f32);
+
+      this.cloakUniforms.uPrimaryColor.value.setHex(0xe8a838);
+      this.cloakUniforms.uTrimColor.value.setHex(this.frostWingEnabled ? 0x9cf6ff : 0xfff09a);
+      this.cloakUniforms.uEmissiveColor.value.setHex(this.frostWingEnabled ? 0x38d2f4 : 0xffaa2b);
+      this.cloakUniforms.uEmissiveIntensity.value = 0.52;
     } else if (this.wingUpgradeTier === 3) {
       // Storm Violet Wings
       this.wingFabricMat.color.setHex(0x7c54e8);
@@ -860,8 +1119,13 @@ export class CharacterMesh {
       this.trimMat.emissive.setHex(this.frostWingEnabled ? 0x52e0ff : 0xb05cff);
       this.trimMat.emissiveIntensity = 0.92;
       this.sparMat.color.setHex(0x524578);
+
+      this.cloakUniforms.uPrimaryColor.value.setHex(0x6c42db);
+      this.cloakUniforms.uTrimColor.value.setHex(this.frostWingEnabled ? 0x9ef8ff : 0xe0b4ff);
+      this.cloakUniforms.uEmissiveColor.value.setHex(this.frostWingEnabled ? 0x52e0ff : 0xb05cff);
+      this.cloakUniforms.uEmissiveIntensity.value = 0.62;
     } else {
-      // Base Classic Parchment Wings
+      // Base Classic Parchment & Crimson-Terracotta Explorer Cloak
       this.wingFabricMat.color.setHex(0xf7ecd4);
       this.wingFabricMat.emissive.setHex(0x000000);
       this.wingFabricMat.emissiveIntensity = 0;
@@ -869,18 +1133,36 @@ export class CharacterMesh {
       this.trimMat.emissive.setHex(0x000000);
       this.trimMat.emissiveIntensity = 0;
       this.sparMat.color.setHex(0x8f5f38);
+
+      this.cloakUniforms.uPrimaryColor.value.setHex(0xd95a38);
+      this.cloakUniforms.uTrimColor.value.setHex(0xf7ecd4);
+      this.cloakUniforms.uEmissiveColor.value.setHex(0x000000);
+      this.cloakUniforms.uEmissiveIntensity.value = 0;
     }
   }
 
   /**
-   * Fires the swirling cyan Wind Vault boot ring effect on mid-air Double Jump.
+   * Fires the swirling cyan Wind Vault boot ring effect on mid-air Double Jump or Wall-Jump.
    */
   public triggerWindVaultEffect(): void {
+    this.windVaultMat.color.setHex(0x62faff);
     this.windVaultTimer = 0.38;
     this.windVaultRing.visible = true;
     this.windVaultRing.scale.set(0.55, 1, 0.55);
     this.windVaultRing.position.y = 0.14;
     this.windVaultMat.opacity = 0.92;
+  }
+
+  /**
+   * Fires a radiant golden spark ring on clean 360° Hoverboard Air Spin landing!
+   */
+  public triggerTrickLandRing(): void {
+    this.windVaultMat.color.setHex(0xffe066);
+    this.windVaultTimer = 0.44;
+    this.windVaultRing.visible = true;
+    this.windVaultRing.scale.set(0.75, 1, 0.75);
+    this.windVaultRing.position.y = 0.16;
+    this.windVaultMat.opacity = 0.98;
   }
 
   /**
@@ -912,54 +1194,119 @@ export class CharacterMesh {
     climbPhase = 0,
     isMounted = false,
     isHoverBoosting = false,
-    boardPitch = 0
+    boardPitch = 0,
+    isGrappling = false,
+    wallRunSide = 0,
+    airSpinProgress = 0,
+    isBridgeGrinding = false
   ): void {
-    // Animate pooled Wind Vault swirling boot ring
+    // Animate GPU Wind-Cloak / Scarf wave shader dynamically based on speed, gliding, grappling, boost & grinding
+    const targetFlow = isGrappling || isBridgeGrinding || isHoverBoosting
+      ? 1.78
+      : isGliding || wallRunSide !== 0 || isDashing || isSliding
+        ? 1.32
+        : isMounted
+          ? 0.6 + Math.min(1.0, horizSpeed / 15.0) * 0.85
+          : 0.18 + Math.min(1.0, horizSpeed / 9.5) * 0.82;
+
+    const targetPitch = isGrappling
+      ? 1.24
+      : isDiveAttacking
+        ? 1.38
+        : isGliding
+          ? 1.05
+          : isBridgeGrinding || isHoverBoosting
+            ? 1.12
+            : isMounted
+              ? 0.28 + Math.min(1.0, horizSpeed / 16.0) * 0.68
+              : wallRunSide !== 0
+                ? 0.92
+                : 0.12 + Math.min(1.0, horizSpeed / 10.0) * 0.68;
+
+    const targetSway = wallRunSide !== 0 ? -wallRunSide * 0.45 : turnBank * 1.45;
+    const cloakDamp = 1 - Math.exp(-9.5 * dt);
+    this.cloakFlow += (targetFlow - this.cloakFlow) * cloakDamp;
+    this.cloakPitch += (targetPitch - this.cloakPitch) * cloakDamp;
+    this.cloakSway += (targetSway - this.cloakSway) * cloakDamp;
+    this.cloakUniforms.uTime.value = elapsedTime;
+    this.cloakUniforms.uFlow.value = this.cloakFlow;
+    this.cloakUniforms.uTrailPitch.value = this.cloakPitch;
+    this.cloakUniforms.uTurnSway.value = this.cloakSway;
+
+    // Animate pooled Wind Vault / Golden Trick Landing ring
     if (this.windVaultTimer > 0) {
       this.windVaultTimer = Math.max(0, this.windVaultTimer - dt);
-      const p = 1 - this.windVaultTimer / 0.38;
-      const scale = 0.55 + p * 1.65;
+      const p = 1 - this.windVaultTimer / 0.42;
+      const clampedP = Math.max(0, Math.min(1, p));
+      const scale = 0.55 + clampedP * 1.85;
       this.windVaultRing.scale.set(scale, 1, scale);
       this.windVaultRing.rotation.y += dt * 11.5;
-      this.windVaultRing.position.y = 0.14 - p * 0.22;
-      this.windVaultMat.opacity = (1 - p) * (1 - p) * 0.92;
+      this.windVaultRing.position.y = 0.14 - clampedP * 0.18;
+      this.windVaultMat.opacity = (1 - clampedP) * (1 - clampedP) * 0.95;
       if (this.windVaultTimer <= 0) {
         this.windVaultRing.visible = false;
       }
     }
 
-    // Animate Wind-Hoverboard summon scale, glow pulse, and twin boost wing-trails
+    // Animate pooled Ice-Blue Sweeping Frost Wave fan
+    if (this.frostWaveTimer > 0) {
+      this.frostWaveTimer = Math.max(0, this.frostWaveTimer - dt);
+      const p = 1 - this.frostWaveTimer / 0.38;
+      const easeOut = 1 - (1 - p) * (1 - p);
+      const radius = 1.0 + easeOut * 6.4;
+      this.frostWaveMesh.scale.set(radius, 1, radius);
+      this.frostWaveMat.opacity = (1 - p) * (1 - p * 0.4) * 0.88;
+      if (this.frostWaveTimer <= 0) {
+        this.frostWaveMesh.visible = false;
+      }
+    }
+
+    // Animate Wind-Hoverboard summon scale, glow pulse, 360° air spin, Sky-Bridge grind & twin boost wing-trails
     const targetHover = isMounted ? 1 : 0;
     this.hoverBlend = THREE.MathUtils.lerp(this.hoverBlend, targetHover, 1 - Math.exp(-15 * dt));
     const hbVis = this.hoverBlend > 0.02;
     this.hoverboardGroup.visible = hbVis;
+    const spinEase =
+      airSpinProgress > 0
+        ? airSpinProgress < 0.5
+          ? 2 * airSpinProgress * airSpinProgress
+          : 1 - Math.pow(-2 * airSpinProgress + 2, 2) * 0.5
+        : 0;
+    const spinAngle = spinEase * Math.PI * 2;
+    const highEnergyHover = isHoverBoosting || isBridgeGrinding;
+
     if (hbVis) {
       const s = 0.4 + this.hoverBlend * 0.6;
-      const bob = Math.sin(elapsedTime * 5.6) * 0.045;
+      const bob = Math.sin(elapsedTime * (isBridgeGrinding ? 11.5 : 5.6)) * (isBridgeGrinding ? 0.025 : 0.045);
       this.hoverboardGroup.scale.set(s, s, s);
       this.hoverboardGroup.position.y = 0.06 + bob;
+      this.hoverboardGroup.rotation.y = spinAngle;
       this.hoverboardGroup.rotation.x = THREE.MathUtils.lerp(
         this.hoverboardGroup.rotation.x,
-        boardPitch + (isHoverBoosting ? -0.1 : 0),
+        boardPitch + (highEnergyHover ? -0.1 : 0),
         1 - Math.exp(-10 * dt)
       );
-      this.hoverGlowMat.color.setHex(isHoverBoosting ? 0xb8ffff : 0x5efcff);
-      this.hoverGlowMat.opacity = isHoverBoosting
+      this.hoverGlowMat.color.setHex(
+        isBridgeGrinding ? 0xffe97a : isHoverBoosting ? 0xb8ffff : 0x5efcff
+      );
+      this.hoverGlowMat.opacity = highEnergyHover
         ? 0.98
         : 0.78 + Math.sin(elapsedTime * 7.5) * 0.14;
 
       const speedRatio = Math.min(1, horizSpeed / 15.0);
-      const trailAlpha = isHoverBoosting
-        ? 0.88 * (0.85 + 0.15 * Math.sin(elapsedTime * 20))
+      const trailAlpha = highEnergyHover
+        ? 0.92 * (0.85 + 0.15 * Math.sin(elapsedTime * 24))
         : speedRatio > 0.25
           ? (speedRatio - 0.25) * 0.52
           : 0;
       this.hoverTrails.visible = trailAlpha > 0.02;
       if (this.hoverTrails.visible) {
         this.hoverTrailMat.opacity = trailAlpha * this.hoverBlend;
-        this.hoverTrailMat.color.setHex(isHoverBoosting ? 0xa6ffff : 0x58f4ee);
-        const lenScale = isHoverBoosting ? 1.55 : 0.65 + speedRatio * 0.55;
-        this.hoverTrails.scale.set(isHoverBoosting ? 1.35 : 1.0, 1, lenScale);
+        this.hoverTrailMat.color.setHex(
+          isBridgeGrinding ? 0xffe478 : isHoverBoosting ? 0xa6ffff : 0x58f4ee
+        );
+        const lenScale = highEnergyHover ? 1.72 : 0.65 + speedRatio * 0.55;
+        this.hoverTrails.scale.set(highEnergyHover ? 1.42 : 1.0, 1, lenScale);
       }
     }
 
@@ -988,11 +1335,12 @@ export class CharacterMesh {
       }
     }
 
-    // Update pooled Wind Blade arc slash VFX (zero allocations)
+    // Update held weapon visibility & pooled Wind Blade arc slash VFX (zero allocations)
     if (this.bladeVisibleTimer > 0) {
       this.bladeVisibleTimer -= dt;
       if (this.bladeVisibleTimer <= 0 && !isAttacking && !isDiveAttacking) {
-        this.windBladeMesh.visible = false;
+        this.bladeVisibleTimer = 0;
+        this.syncWeaponVisibility();
       }
     }
     if (this.slashTimer > 0) {
@@ -1076,22 +1424,24 @@ export class CharacterMesh {
       this.rightTrail.visible = trailAlpha > 0.01;
     }
 
-    // Smooth lean-into-turns while hoverboarding, gliding, running, sprinting, and slope-sliding!
-    const bankAngle = isMounted
-      ? turnBank * 1.25
-      : isGliding
-        ? turnBank * 1.15
-        : isClimbing || isMantling
-          ? 0
-          : turnBank;
-    this.root.rotation.z = THREE.MathUtils.lerp(this.root.rotation.z, bankAngle, 1 - Math.exp(-11 * dt));
+    // Smooth lean-into-turns & dynamic Wall-Run lean away from the wall!
+    const bankAngle = wallRunSide !== 0
+      ? -wallRunSide * 0.36
+      : isMounted
+        ? turnBank * 1.25
+        : isGliding
+          ? turnBank * 1.15
+          : isClimbing || isMantling || isGrappling
+            ? 0
+            : turnBank;
+    this.root.rotation.z = THREE.MathUtils.lerp(this.root.rotation.z, bankAngle, 1 - Math.exp(-12 * dt));
     this.gliderGroup.rotation.x = THREE.MathUtils.lerp(
       this.gliderGroup.rotation.x,
       isGliding ? 0.2 + Math.sin(elapsedTime * 2.8) * 0.03 : 0,
       1 - Math.exp(-8 * dt)
     );
 
-    // Lift explorer onto hoverboard deck with cool sideways surfer stance; crouch during Slope Slide
+    // Lift explorer onto hoverboard deck with cool sideways surfer stance + 360° air spin; crouch during Slope Slide
     const targetModelY = isMounted
       ? 0.1 + Math.sin(elapsedTime * 5.6) * 0.045
       : isSliding
@@ -1102,16 +1452,27 @@ export class CharacterMesh {
       targetModelY,
       1 - Math.exp(-14 * dt)
     );
-    const targetSurferYaw = isMounted && !isAttacking ? 0.46 : 0;
-    this.modelContainer.rotation.y = THREE.MathUtils.lerp(
-      this.modelContainer.rotation.y,
-      targetSurferYaw,
-      1 - Math.exp(-12 * dt)
-    );
+    const baseSurferYaw = isMounted && !isAttacking ? 0.46 : 0;
+    if (airSpinProgress > 0 && isMounted) {
+      this.modelContainer.rotation.y = baseSurferYaw + spinAngle;
+    } else {
+      this.modelContainer.rotation.y = THREE.MathUtils.lerp(
+        this.modelContainer.rotation.y,
+        baseSurferYaw,
+        1 - Math.exp(-12 * dt)
+      );
+    }
 
     if (this.isLoaded && this.mixer) {
       if (this.hurtAnimTimer > 0) {
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, -0.14, 1 - Math.exp(-16 * dt));
+      } else if (isGrappling) {
+        this.transitionTo('idle', 0.1);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.44, 1 - Math.exp(-15 * dt));
+      } else if (wallRunSide !== 0) {
+        this.transitionTo('run', 0.1);
+        if (this.actions.run) this.actions.run.setEffectiveTimeScale(1.42);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.18, 1 - Math.exp(-14 * dt));
       } else if (isMantling) {
         this.transitionTo('run', 0.1);
         if (this.actions.run) this.actions.run.setEffectiveTimeScale(1.3);
@@ -1121,7 +1482,7 @@ export class CharacterMesh {
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.14, 1 - Math.exp(-12 * dt));
       } else if (isMounted) {
         this.transitionTo('idle', 0.14);
-        const riderTilt = isHoverBoosting ? 0.24 : horizSpeed > 3 ? 0.14 : 0.04;
+        const riderTilt = highEnergyHover ? 0.25 : horizSpeed > 3 ? 0.14 : 0.04;
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, riderTilt, 1 - Math.exp(-12 * dt));
       } else if (isSliding) {
         this.transitionTo('idle', 0.12);
@@ -1160,8 +1521,21 @@ export class CharacterMesh {
 
       this.mixer.update(dt);
 
-      // Procedural climbing / hoverboard balance / soaring pose over the skeletal rig
-      if (isClimbing) {
+      // Procedural grapple / climbing / hoverboard balance / soaring pose over the skeletal rig
+      if (isGrappling) {
+        if (this.upperArmR) {
+          this.aimBoneInRootSpace(this.upperArmR, 0.15, 0.55, 0.85, 0.92);
+        }
+        if (this.upperArmL) {
+          this.aimBoneInRootSpace(this.upperArmL, -0.58, -0.25, -0.62, 0.75);
+        }
+        if (this.upperLegL) {
+          this.aimBoneInRootSpace(this.upperLegL, -0.1, -0.78, -0.52, 0.72);
+        }
+        if (this.upperLegR) {
+          this.aimBoneInRootSpace(this.upperLegR, 0.1, -0.68, -0.35, 0.65);
+        }
+      } else if (isClimbing) {
         const reach = Math.sin(climbPhase);
         if (this.upperArmL) {
           this.aimBoneInRootSpace(this.upperArmL, -0.32, 0.72 + reach * 0.28, 0.58, 0.85);
@@ -1205,6 +1579,13 @@ export class CharacterMesh {
       return;
     }
 
+    if (isGrappling) {
+      this.fbRightArm.rotation.x = -2.4;
+      this.fbLeftArm.rotation.x = 0.55;
+      this.fbLeftLeg.rotation.x = 0.42;
+      this.fbRightLeg.rotation.x = 0.22;
+      return;
+    }
     if (isClimbing) {
       const reach = Math.sin(climbPhase) * 0.55;
       this.fbLeftArm.rotation.x = -2.2 + reach;

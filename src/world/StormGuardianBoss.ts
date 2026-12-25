@@ -748,16 +748,18 @@ export class StormGuardianBoss {
   }
 
   /**
-   * Soft-lock helper: prioritizes floating Phase 2 Storm Shield Crystals (up to 26m)
-   * so Gust Blast and aerial Dive Attacks lock cleanly onto them, else locks onto the Guardian.
+   * Soft-lock helper: prioritizes floating Phase 2 Storm Shield Crystals (up to maxRange)
+   * so Sun Bow, Gust Blast, and aerial Dive Attacks lock cleanly onto them, else locks onto the Guardian.
    */
   public getSoftLockTarget(
     playerPos: THREE.Vector3,
     fwdX: number,
     fwdZ: number,
-    outPos: THREE.Vector3
+    outPos: THREE.Vector3,
+    maxRange = 28.0
   ): boolean {
     if (!this.active) return false;
+    const effRange = Math.max(26.0, maxRange);
 
     // 1. Prioritize active Shield Crystals in Phase 2
     let bestCrystalIdx = -1;
@@ -768,7 +770,7 @@ export class StormGuardianBoss {
       const dx = c.x - playerPos.x;
       const dz = c.z - playerPos.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > 28) continue;
+      if (dist > effRange) continue;
       const dot = dist > 0.1 ? (dx * fwdX + dz * fwdZ) / dist : 1;
       const score = dist * (1.25 - 0.35 * dot);
       if (score < bestScore) {
@@ -782,10 +784,10 @@ export class StormGuardianBoss {
       return true;
     }
 
-    // 2. Otherwise lock onto the Storm Guardian's crystal core within 26m
+    // 2. Otherwise lock onto the Storm Guardian's crystal core within range
     const dx = this.bossPos.x - playerPos.x;
     const dz = this.bossPos.z - playerPos.z;
-    if (dx * dx + dz * dz <= 26 * 26) {
+    if (dx * dx + dz * dz <= effRange * effRange) {
       outPos.set(this.bossPos.x, this.bossPos.y + 0.9, this.bossPos.z);
       return true;
     }
@@ -893,6 +895,67 @@ export class StormGuardianBoss {
     }
 
     return false;
+  }
+
+  /**
+   * Called by EnemyManager for every active Sun Bow solar arrow — ideal for sniping
+   * Phase 2 Storm Shield Crystals (1 charged shot shatters a crystal!) and Guardian core.
+   */
+  public checkSolarArrowHit(
+    x: number,
+    y: number,
+    z: number,
+    damage: number,
+    charged: boolean
+  ): boolean {
+    if (!this.active || this.state === 'intro') return false;
+
+    for (let i = 0; i < 2; i++) {
+      const c = this.crystals[i];
+      if (!c.alive) continue;
+      const dx = x - c.x;
+      const dy = y - c.y;
+      const dz = z - c.z;
+      const hitR = charged ? 2.55 : 2.25;
+      if (dx * dx + dy * dy + dz * dz <= hitR * hitR) {
+        this.damageCrystal(i, charged ? 60 : Math.max(28, damage));
+        return true;
+      }
+    }
+
+    const dx = x - this.bossPos.x;
+    const dy = y - (this.bossPos.y + 1.0);
+    const dz = z - this.bossPos.z;
+    if (dx * dx + dy * dy + dz * dz <= 2.75 * 2.75) {
+      this.damageBoss(damage, charged);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Handles Frost Staff sweeping wave against the Guardian (deals crisp frost damage; boss resists full freeze).
+   */
+  public handleFrostWave(
+    origin: THREE.Vector3,
+    facingYaw: number,
+    meleeMultiplier: number
+  ): boolean {
+    if (!this.active || this.state === 'intro') return false;
+    const dx = this.bossPos.x - origin.x;
+    const dz = this.bossPos.z - origin.z;
+    const distSq = dx * dx + dz * dz;
+    const maxR = 8.4 + 2.2;
+    if (distSq > maxR * maxR || Math.abs(origin.y - this.bossPos.y) > 5.0) return false;
+    const dist = Math.max(0.1, Math.sqrt(distSq));
+    const fwdX = Math.sin(facingYaw);
+    const fwdZ = Math.cos(facingYaw);
+    if (dist > 2.6 && (dx * fwdX + dz * fwdZ) / dist < 0.32) return false;
+
+    const dmg = Math.round(24 * meleeMultiplier);
+    this.spawnParticles(this.bossPos.x, this.bossPos.y + 1.0, this.bossPos.z, 16, 0.65, 0.96, 1.0, 6.2);
+    this.damageBoss(dmg, false);
+    return true;
   }
 
   private damageCrystal(index: number, amount: number): void {
@@ -1230,6 +1293,7 @@ export class StormGuardianBoss {
           this.spawnShockwave(this.bossPos.x, gy, this.bossPos.z, 20, 1.45);
           this.audio.playShockwaveSlam();
           nativeBridge.hapticMedium();
+          this.hooks?.onHitStop(0, 0.24);
           this.enterPhase2();
         }
       }

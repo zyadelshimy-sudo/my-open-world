@@ -74,7 +74,7 @@ const MEDAL_REWARDS = {
   gold: 60,
 } as const;
 
-const GATE_CULL_DIST_SQ = 120 * 120;
+const GATE_CULL_DIST_SQ = 64 * 64;
 const RING_PASS_RADIUS = 4.35;
 const RING_PARTICLE_POOL = 48;
 const MAX_RINGS_PER_COURSE = 10;
@@ -495,26 +495,41 @@ export class GlideTrials {
   ): void {
     this.updateParticles(dt);
 
-    // 1. Distance-cull Trial Gates when far away
-    let anyGateNear = false;
+    // 1. 3D Distance-cull & compact Trial Gates when far away
+    let visGates = 0;
     let foundNear: TrialCourse | null = null;
     for (let i = 0; i < this.courses.length; i++) {
       const c = this.courses[i];
       const dx = playerPos.x - c.gateX;
+      const dy = playerPos.y - c.gateY;
       const dz = playerPos.z - c.gateZ;
       const distSq = dx * dx + dz * dz;
-      if (distSq <= GATE_CULL_DIST_SQ) {
-        anyGateNear = true;
+      const dist3DSq = distSq + dy * dy;
+      if (dist3DSq <= GATE_CULL_DIST_SQ) {
+        const isWatchtowerSummit = c.id === 'watchtower_plunge';
+        const gateScale = isWatchtowerSummit ? 0.78 : 1.0;
+        const ySink = isWatchtowerSummit ? 0.0 : -0.25;
+        this.dummy.position.set(c.gateX, c.gateY + ySink, c.gateZ);
+        this.dummy.rotation.set(0, c.launchYaw, 0);
+        this.dummy.scale.setScalar(gateScale);
+        this.dummy.updateMatrix();
+        this.gateArchMesh.setMatrixAt(visGates, this.dummy.matrix);
+        this.gatePortalMesh.setMatrixAt(visGates, this.dummy.matrix);
+        visGates++;
       }
       const triggerR = c.id === 'watchtower_plunge' ? 3.5 : 5.2;
       const maxDy = c.id === 'watchtower_plunge' ? 2.8 : 4.5;
-      if (!this.activeCourse && distSq <= triggerR * triggerR && Math.abs(playerPos.y - c.gateY) < maxDy) {
+      if (!this.activeCourse && distSq <= triggerR * triggerR && Math.abs(dy) < maxDy) {
         foundNear = c;
       }
     }
-    this.gateArchMesh.visible = anyGateNear;
-    this.gatePortalMesh.visible = anyGateNear;
-    if (anyGateNear) {
+    this.gateArchMesh.count = visGates;
+    this.gatePortalMesh.count = visGates;
+    this.gateArchMesh.visible = visGates > 0;
+    this.gatePortalMesh.visible = visGates > 0;
+    if (visGates > 0) {
+      this.gateArchMesh.instanceMatrix.needsUpdate = true;
+      this.gatePortalMesh.instanceMatrix.needsUpdate = true;
       (this.gatePortalMesh.material as THREE.MeshBasicMaterial).opacity =
         0.5 + Math.sin(elapsedTime * 3.4) * 0.14;
     }

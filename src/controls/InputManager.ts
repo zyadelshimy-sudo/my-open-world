@@ -1,3 +1,5 @@
+import { type WeaponId } from '../player/CharacterMesh';
+
 /**
  * Unified input state combining mobile touch controls and keyboard/mouse fallback.
  * Zero per-frame allocations.
@@ -12,19 +14,25 @@ export class InputManager {
   public lookDeltaX = 0;
   public lookDeltaY = 0;
 
-  // Edge-triggered action flags + jump hold state for smooth hold-to-glide
+  // Edge-triggered action flags + hold states for smooth hold-to-glide & Sun Bow charging
   public jumpHeld = false;
+  public attackHeld = false;
   private jumpQueued = false;
   private glideDashQueued = false;
   private attackQueued = false;
+  private attackReleaseQueued = false;
   private gustQueued = false;
   private mountQueued = false;
+  private grappleQueued = false;
+  private weaponSwapQueued = false;
+  private directWeaponQueued: WeaponId | null = null;
 
   // Touch inputs written by TouchControls
   private touchMoveX = 0;
   private touchMoveY = 0;
   private touchSprint = false;
   private touchJumpHeld = false;
+  private touchAttackHeld = false;
 
   // Keyboard state
   private readonly keys = new Set<string>();
@@ -57,6 +65,13 @@ export class InputManager {
     this.touchJumpHeld = held;
   }
 
+  public setTouchAttackHeld(held: boolean): void {
+    if (this.touchAttackHeld && !held) {
+      this.attackReleaseQueued = true;
+    }
+    this.touchAttackHeld = held;
+  }
+
   public addLookDelta(dx: number, dy: number): void {
     this.lookDeltaX += dx;
     this.lookDeltaY += dy;
@@ -82,6 +97,14 @@ export class InputManager {
     this.mountQueued = true;
   }
 
+  public triggerGrapple(): void {
+    this.grappleQueued = true;
+  }
+
+  public triggerWeaponSwap(): void {
+    this.weaponSwapQueued = true;
+  }
+
   public consumeJump(): boolean {
     const val = this.jumpQueued;
     this.jumpQueued = false;
@@ -100,6 +123,12 @@ export class InputManager {
     return val;
   }
 
+  public consumeAttackRelease(): boolean {
+    const val = this.attackReleaseQueued;
+    this.attackReleaseQueued = false;
+    return val;
+  }
+
   public consumeGustBlast(): boolean {
     const val = this.gustQueued;
     this.gustQueued = false;
@@ -109,6 +138,24 @@ export class InputManager {
   public consumeMountToggle(): boolean {
     const val = this.mountQueued;
     this.mountQueued = false;
+    return val;
+  }
+
+  public consumeGrapple(): boolean {
+    const val = this.grappleQueued;
+    this.grappleQueued = false;
+    return val;
+  }
+
+  public consumeWeaponSwap(): boolean {
+    const val = this.weaponSwapQueued;
+    this.weaponSwapQueued = false;
+    return val;
+  }
+
+  public consumeDirectWeapon(): WeaponId | null {
+    const val = this.directWeaponQueued;
+    this.directWeaponQueued = null;
     return val;
   }
 
@@ -138,6 +185,7 @@ export class InputManager {
       this.sprinting = this.touchSprint;
     }
     this.jumpHeld = this.touchJumpHeld || this.keys.has('Space');
+    this.attackHeld = this.touchAttackHeld || this.keys.has('KeyJ');
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -158,17 +206,33 @@ export class InputManager {
       this.gustQueued = true;
     } else if (e.code === 'KeyC') {
       this.mountQueued = true;
+    } else if (e.code === 'KeyG') {
+      this.grappleQueued = true;
+    } else if (e.code === 'KeyX' || e.code === 'Tab') {
+      if (e.code === 'Tab') e.preventDefault();
+      this.weaponSwapQueued = true;
+    } else if (e.code === 'Digit1') {
+      this.directWeaponQueued = 'blade';
+    } else if (e.code === 'Digit2') {
+      this.directWeaponQueued = 'bow';
+    } else if (e.code === 'Digit3') {
+      this.directWeaponQueued = 'staff';
     }
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (e.code === 'KeyJ' && this.keys.has('KeyJ')) {
+      this.attackReleaseQueued = true;
+    }
     this.keys.delete(e.code);
   };
 
   private readonly onBlur = (): void => {
     this.keys.clear();
     this.touchJumpHeld = false;
+    this.touchAttackHeld = false;
     this.jumpHeld = false;
+    this.attackHeld = false;
     this.isMouseDragging = false;
   };
 
@@ -204,10 +268,11 @@ export class InputManager {
   private readonly onMouseUp = (e: MouseEvent): void => {
     if (!this.isMouseDragging) return;
     this.isMouseDragging = false;
-    // Quick left click (< 6px drag) triggers melee attack on desktop
+    // Quick left click (< 7px drag) triggers immediate attack/arrow shot on desktop
     const totalMove = Math.hypot(e.clientX - this.mouseDownX, e.clientY - this.mouseDownY);
     if (this.mouseDragDist < 7 && totalMove < 7) {
       this.attackQueued = true;
+      this.attackReleaseQueued = true;
     }
   };
 }

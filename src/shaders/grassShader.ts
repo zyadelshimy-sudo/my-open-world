@@ -3,6 +3,7 @@ import * as THREE from 'three';
 export interface GrassUniforms {
   uTime: { value: number };
   uPlayerPos: { value: THREE.Vector3 };
+  uPlayerRadius: { value: number };
   uSunDir: { value: THREE.Vector3 };
   uSunColor: { value: THREE.Color };
   uFogColor: { value: THREE.Color };
@@ -14,7 +15,8 @@ export interface GrassUniforms {
 /**
  * Lush Breath-of-the-Wild style instanced wind-swept grass material.
  * Features smooth traveling hillside wind waves, sun-tipped golden highlights,
- * moonlit night adaptation, player foot bending, and horizon-matched exponential fog.
+ * moonlit night adaptation, responsive uPlayerPos/uPlayerRadius interactive bending
+ * (boots, dodge-rolls, and Wind-Hoverboard wake), and horizon-matched exponential fog.
  */
 export function createGrassMaterial(
   sunDirection: THREE.Vector3,
@@ -27,6 +29,7 @@ export function createGrassMaterial(
   const uniforms: GrassUniforms = {
     uTime: { value: 0 },
     uPlayerPos: { value: new THREE.Vector3() },
+    uPlayerRadius: { value: 1.65 },
     uSunDir: { value: sunDirection.clone().normalize() },
     uSunColor: { value: new THREE.Color(0xffdfb0) },
     uFogColor: { value: fogColor.clone() },
@@ -41,6 +44,7 @@ export function createGrassMaterial(
     vertexShader: /* glsl */ `
       uniform float uTime;
       uniform vec3 uPlayerPos;
+      uniform float uPlayerRadius;
       uniform float uWindStrength;
 
       varying float vHeight;
@@ -77,15 +81,24 @@ export function createGrassMaterial(
         // Slight vertical droop when bent strongly by wind gusts
         worldPos.y -= abs(swayX) * 0.16;
 
-        // Gentle bend away from the player's feet
+        // Interactive parting & bending around explorer boots, dodge-rolls, and hoverboard cushion
+        float radius = max(0.05, uPlayerRadius);
         vec2 toPlayer = worldPos.xz - uPlayerPos.xz;
         float distSq = dot(toPlayer, toPlayer);
-        if (distSq < 2.56 && distSq > 0.0001) {
-          float push = (1.0 - sqrt(distSq) / 1.6) * 0.52 * vHeight;
-          vec2 pushDir = normalize(toPlayer);
-          worldPos.x += pushDir.x * push;
-          worldPos.z += pushDir.y * push;
-          worldPos.y -= push * 0.28;
+        float maxDistSq = radius * radius;
+        if (distSq < maxDistSq && distSq > 0.0001) {
+          float dy = abs(worldPos.y - uPlayerPos.y);
+          float vertMask = 1.0 - smoothstep(0.65, 2.75, dy);
+          if (vertMask > 0.001) {
+            float dist = sqrt(distSq);
+            float falloff = 1.0 - smoothstep(0.0, radius, dist);
+            float bendStrength = (0.64 + radius * 0.14) * falloff * (0.45 + 0.55 * falloff);
+            float push = bendStrength * vHeight * vertMask;
+            vec2 pushDir = toPlayer / dist;
+            worldPos.x += pushDir.x * push;
+            worldPos.z += pushDir.y * push;
+            worldPos.y -= push * 0.38;
+          }
         }
 
         vec4 mvPosition = viewMatrix * worldPos;

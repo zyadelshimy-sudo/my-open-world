@@ -7,11 +7,15 @@ import { ChunkManager, type ClimbHitInfo } from '../world/ChunkManager';
 import { CampNPCs } from '../world/CampNPCs';
 import { BiomeLandmarks } from '../world/BiomeLandmarks';
 import { LandmarkPuzzles } from '../world/LandmarkPuzzles';
-import { SkyIslands } from '../world/SkyIslands';
+import { SkyIslands, type WindBridgeGrindInfo } from '../world/SkyIslands';
+import { GrappleSystem } from '../world/GrappleSystem';
 import { WaterEffects } from '../world/WaterEffects';
 import { AudioManager, type SurfaceType } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
-import { CharacterMesh } from './CharacterMesh';
+import { CharacterMesh, type WeaponId } from './CharacterMesh';
+
+export const WEAPON_STORAGE_KEY = 'windcrest_active_weapon_v1';
+export const FROST_WAVE_COOLDOWN = 2.5;
 
 const WALK_SPEED = 5.4;
 const SPRINT_SPEED = 9.6;
@@ -22,9 +26,11 @@ const SLIDE_MAX_SPEED = 20.2;
 const HOVER_HEIGHT = 0.45;
 const HOVER_CRUISE_SPEED = 15.8;
 const HOVER_BOOST_SPEED = 23.8;
+const HOVER_BRIDGE_GRIND_SPEED = 26.8;
 const HOVER_BOOST_DURATION = 0.65;
 const HOVER_BOOST_COOLDOWN = 0.55;
 const HOVER_JUMP_VELOCITY = 12.2;
+const AIR_SPIN_DURATION = 0.48;
 const DASH_DURATION = 0.30;
 const DODGE_IFRAME_DURATION = 0.35;
 const DASH_COOLDOWN = 0.62;
@@ -35,6 +41,8 @@ const COYOTE_TIME = 0.12;
 const JUMP_BUFFER_TIME = 0.15;
 const JUMP_VELOCITY = 10.6;
 const WIND_VAULT_VELOCITY = 10.4;
+const WALL_RUN_MAX_DURATION = 2.0;
+const WALL_RUN_SPEED = 11.6;
 const CLIMB_SPEED = 4.2;
 const MANTLE_DURATION = 0.26;
 const ELEVATOR_DURATION = 1.35;
@@ -55,7 +63,8 @@ export interface PlayerCombatCallbacks {
     playerPos: THREE.Vector3,
     fwdX: number,
     fwdZ: number,
-    outPos: THREE.Vector3
+    outPos: THREE.Vector3,
+    maxRange?: number
   ) => boolean;
   onMeleeSwing: (
     origin: THREE.Vector3,
@@ -64,6 +73,14 @@ export interface PlayerCombatCallbacks {
     isDive: boolean
   ) => void;
   onDiveLand: (origin: THREE.Vector3) => void;
+  onSolarArrow: (
+    origin: THREE.Vector3,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    charged: boolean
+  ) => void;
+  onFrostWave: (origin: THREE.Vector3, facingYaw: number) => void;
   onGustBlast: (
     origin: THREE.Vector3,
     dirX: number,
@@ -73,21 +90,22 @@ export interface PlayerCombatCallbacks {
   onDodgeDust: (origin: THREE.Vector3) => void;
   onSlideSparks?: (origin: THREE.Vector3) => void;
   onWindBurst?: (origin: THREE.Vector3, count?: number) => void;
+  onGoldenBurst?: (origin: THREE.Vector3) => void;
   onLandingDip?: (strength: number) => void;
+  onWeaponChanged?: (weapon: WeaponId) => void;
   onPlayerDamaged: (health: number, maxHealth: number) => void;
   onPlayerDefeated: () => void;
 }
 
 /**
- * Handles Genshin / Breath-of-the-Wild style player locomotion & combat:
+ * Handles Genshin / Breath-of-the-Wild style player locomotion & 3-weapon elemental combat:
  * - Coyote time (0.12s) & jump buffering (0.15s)
- * - Rideable Wind-Hoverboard mount skimming ~0.45m over land, dunes, snow, Sky Islands, AND ocean
- * - Double Jump / Wind Vault with swirling cyan boot ring + hold/third-tap glider
- * - Automatic Cliff, Boulder & Ruin Climbing with smooth Ledge Mantle
- * - Downhill Slope Slide-Dash with extra downhill momentum & trailing dust sparks
- * - Mid-Air Plunge Slam (folds glider, rockets down, AoE shockwave + knockback + haptics)
- * - Watchtower Wind Elevator swirling ascent up to the Summit Balcony
- * - Smooth lean-into-turns, 3-hit Wind Blade combo, Gust Blast, stamina, and audio/haptics.
+ * - Wind-Hook Grapple Tether slingshot directly into Glider, Double Jump, or Wall-Run
+ * - Snappy Wall-Running (up to 2.0s) & high-momentum Wall-Jump vaults
+ * - Rideable Wind-Hoverboard with 360° Air Spins (+20% Stamina) & Sky-Bridge Grinding
+ * - Double Jump / Wind Vault, Cliff Climbing & Ledge Mantle, Downhill Slope Slide
+ * - 3-Weapon Elemental Combat: Wind Blade (3-hit + Plunge Slam), Sun Bow (charged solar arrows),
+ *   and Frost Staff (2.5s CD sweeping freeze wave -> Wind Blade/Plunge Frost Shatter burst!)
  */
 export class PlayerController {
   public readonly mesh: CharacterMesh;
@@ -104,14 +122,23 @@ export class PlayerController {
   public isOnElevator = false;
   public isMounted = false;
   public isHoverBoosting = false;
+  public realtimeShadowsEnabled = true;
+  public isBridgeGrinding = false;
+  public isGrappling = false;
+  public isWallRunning = false;
+  public wallRunSide = 0; // -1 wall on left, +1 wall on right
+  public readonly grappleTarget = new THREE.Vector3();
   public stamina = 1.0;
   public isExhausted = false;
   public glideSpeedMultiplier = 1.0;
   public currentGlideDuration = 0;
 
-  // Health & Combat State
+  // Health & 3-Weapon Elemental Combat State
   public maxHealth = 5;
   public health = 5;
+  public activeWeapon: WeaponId = 'blade';
+  public frostWaveCooldown = 0;
+  public bowChargeRatio = 0;
   public gustCooldown = 0;
   public gustCooldownDuration = GUST_BLAST_COOLDOWN;
   public staminaDrainMultiplier = 1.0;
@@ -138,6 +165,8 @@ export class PlayerController {
   private hoverTrailTimer = 0;
   private hoverBoostTimer = 0;
   private hoverBoostCooldown = 0;
+  private airSpinTimer = 0;
+  private airSpinReadyReward = false;
   private boardPitch = 0;
   private turnBank = 0;
   private glideBoostTimer = 0;
@@ -151,6 +180,23 @@ export class PlayerController {
   private slideTimer = 0;
   private slideTotalTimer = 0;
   private slideSparkTimer = 0;
+
+  // Wind-Hook Grapple Tether state
+  private readonly grappleStart = new THREE.Vector3();
+  private grappleElapsed = 0;
+  private grappleDuration = 0.45;
+  private grappleCooldown = 0;
+  private grappleSparkTimer = 0;
+
+  // Wall-Running state (up to 2.0s)
+  private wallRunTimer = 0;
+  private wallRunCooldown = 0;
+  private wallRunNormalX = 0;
+  private wallRunNormalZ = 1;
+  private wallRunTanX = 0;
+  private wallRunTanZ = 1;
+  private wallRunStepTimer = 0;
+  private wallRunSparkTimer = 0;
 
   // Cliff / boulder / ruin climbing & ledge mantle state
   private climbNormalX = 0;
@@ -170,12 +216,15 @@ export class PlayerController {
   private readonly elevatorEnd = new THREE.Vector3();
   private onElevatorArrive?: () => void;
 
-  // 3-hit melee combo state
+  // 3-hit melee combo & Sun Bow charge state
   private attackTimer = 0;
   private comboStep = 0;
   private comboWindowTimer = 0;
   private attackBuffered = false;
   private diveHitCooldown = 0;
+  private isBowDrawing = false;
+  private bowDrawTimer = 0;
+  private bowShotCooldown = 0;
 
   // Pre-allocated scratch objects (zero per-frame allocations)
   private readonly tmpLockPos = new THREE.Vector3();
@@ -187,10 +236,19 @@ export class PlayerController {
     normalZ: 1,
     topY: 0,
   };
+  private readonly tmpBridgeGrind: WindBridgeGrindInfo = {
+    centerX: 0,
+    centerY: 0,
+    centerZ: 0,
+    dirX: 0,
+    dirZ: 1,
+  };
   private combatCallbacks: PlayerCombatCallbacks | null = null;
 
   constructor(scene: THREE.Scene, contactShadowTexture: THREE.Texture) {
     this.mesh = new CharacterMesh(contactShadowTexture);
+    this.activeWeapon = this.loadSavedWeapon();
+    this.mesh.setActiveWeapon(this.activeWeapon, false);
     const startY = getTerrainHeight(SPAWN_X, SPAWN_Z);
     this.position.set(SPAWN_X, startY, SPAWN_Z);
     this.mesh.root.position.copy(this.position);
@@ -199,6 +257,61 @@ export class PlayerController {
     scene.add(this.mesh.root);
     scene.add(this.mesh.contactShadow);
     scene.add(this.mesh.plungeShockwave);
+  }
+
+  private loadSavedWeapon(): WeaponId {
+    try {
+      const raw = localStorage.getItem(WEAPON_STORAGE_KEY);
+      if (raw === 'blade' || raw === 'bow' || raw === 'staff') {
+        return raw;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return 'blade';
+  }
+
+  private saveActiveWeapon(weapon: WeaponId): void {
+    try {
+      localStorage.setItem(WEAPON_STORAGE_KEY, weapon);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  public setWeapon(weapon: WeaponId, audio: AudioManager): void {
+    if (this.activeWeapon === weapon) return;
+    audio.ensureUnlocked();
+    this.activeWeapon = weapon;
+    this.isBowDrawing = false;
+    this.bowDrawTimer = 0;
+    this.bowChargeRatio = 0;
+    this.mesh.setBowChargeProgress(0);
+    this.mesh.setActiveWeapon(weapon, true);
+    this.saveActiveWeapon(weapon);
+    audio.playWeaponSwap(weapon);
+    nativeBridge.hapticLight();
+    this.combatCallbacks?.onWeaponChanged?.(weapon);
+  }
+
+  public cycleWeapon(audio: AudioManager): void {
+    const next: WeaponId =
+      this.activeWeapon === 'blade' ? 'bow' : this.activeWeapon === 'bow' ? 'staff' : 'blade';
+    this.setWeapon(next, audio);
+  }
+
+  /**
+   * Returns live grass bend radius for the instanced grass vertex shader
+   * (boots, wide dodge-roll/slide parting, and hoverboard air cushion wake).
+   */
+  public getGrassBendRadius(): number {
+    if (this.isMounted) {
+      return this.isHoverBoosting || this.isBridgeGrinding ? 3.35 : 2.78;
+    }
+    if (this.isDodgeRolling || this.isSliding) {
+      return 2.45;
+    }
+    return 1.68;
   }
 
   public setCombatCallbacks(cbs: PlayerCombatCallbacks): void {
@@ -256,6 +369,19 @@ export class PlayerController {
     this.hurtIframeTimer = 0;
   }
 
+  private resetKineticStates(): void {
+    this.isGrappling = false;
+    this.isWallRunning = false;
+    this.wallRunSide = 0;
+    this.isBridgeGrinding = false;
+    this.airSpinTimer = 0;
+    this.airSpinReadyReward = false;
+    this.isBowDrawing = false;
+    this.bowDrawTimer = 0;
+    this.bowChargeRatio = 0;
+    this.mesh.setBowChargeProgress(0);
+  }
+
   /**
    * Launches the explorer smoothly up the Watchtower Wind Elevator onto the walkable Summit Balcony.
    */
@@ -266,6 +392,7 @@ export class PlayerController {
     onArrive?: () => void
   ): void {
     if (this.isOnElevator) return;
+    this.resetKineticStates();
     this.isOnElevator = true;
     this.isGrounded = false;
     this.isGliding = false;
@@ -303,6 +430,7 @@ export class PlayerController {
   public takeDamage(amount: number, sourceX: number, sourceZ: number, audio: AudioManager): boolean {
     if (this.isInvulnerable() || amount <= 0) return false;
 
+    this.resetKineticStates();
     this.health = Math.max(0, this.health - amount);
     this.hurtIframeTimer = HURT_IFRAME_DURATION;
     this.attackTimer = 0;
@@ -342,6 +470,7 @@ export class PlayerController {
   }
 
   public teleportTo(x: number, y: number, z: number): void {
+    this.resetKineticStates();
     this.position.set(x, y + 0.1, z);
     this.velocity.set(0, 0, 0);
     this.isGrounded = true;
@@ -398,6 +527,7 @@ export class PlayerController {
   }
 
   public launchIntoGlide(x: number, y: number, z: number, facingYaw: number): void {
+    this.resetKineticStates();
     this.position.set(x, y, z);
     this.facingYaw = facingYaw;
     this.isGrounded = false;
@@ -430,13 +560,17 @@ export class PlayerController {
     if (this.isMounted) {
       this.isMounted = false;
       this.isHoverBoosting = false;
+      this.isBridgeGrinding = false;
       this.hoverBoostTimer = 0;
+      this.airSpinTimer = 0;
+      this.airSpinReadyReward = false;
       audio.playHoverMount(false);
       nativeBridge.hapticLight();
       return;
     }
 
     // Summon sleek Wind-Hoverboard beneath boots with cyan energy ripple + haptic tap
+    this.resetKineticStates();
     this.isMounted = true;
     this.isGliding = false;
     this.isClimbing = false;
@@ -500,6 +634,8 @@ export class PlayerController {
 
   private beginMantle(targetX: number, targetY: number, targetZ: number, audio: AudioManager): void {
     this.isClimbing = false;
+    this.isWallRunning = false;
+    this.wallRunSide = 0;
     this.isMantling = true;
     this.mantleTimer = 0;
     this.mantleStart.copy(this.position);
@@ -544,46 +680,245 @@ export class PlayerController {
     this.combatCallbacks?.onMeleeSwing(this.position, this.facingYaw, step, false);
   }
 
+  /**
+   * Fires a glowing golden Sun Bow solar arrow toward the soft-locked aerial/ground target (up to 36m)
+   * or cleanly along camera forward if no enemy/crystal is locked.
+   */
+  private fireSolarArrow(
+    cameraYaw: number,
+    cameraPitch: number,
+    charged: boolean,
+    audio: AudioManager
+  ): void {
+    this.bowShotCooldown = charged ? 0.34 : 0.24;
+    this.attackTimer = 0.20;
+    this.isBowDrawing = false;
+    this.bowDrawTimer = 0;
+    this.bowChargeRatio = 0;
+    this.mesh.setBowChargeProgress(0);
+
+    const sinCam = Math.sin(cameraYaw);
+    const cosCam = Math.cos(cameraYaw);
+    const camFwdX = -sinCam;
+    const camFwdZ = -cosCam;
+
+    this.tmpOrigin.set(this.position.x, this.position.y + 1.32, this.position.z);
+
+    let dirX = camFwdX;
+    let dirY = clamp(-Math.sin(cameraPitch) + 0.09, -0.45, 0.72);
+    let dirZ = camFwdZ;
+    const baseLen = Math.hypot(dirX, dirY, dirZ);
+    if (baseLen > 0.001) {
+      dirX /= baseLen;
+      dirY /= baseLen;
+      dirZ /= baseLen;
+    }
+
+    if (
+      this.combatCallbacks &&
+      this.combatCallbacks.getSoftLockTarget(this.position, camFwdX, camFwdZ, this.tmpLockPos, 36.0)
+    ) {
+      const tx = this.tmpLockPos.x - this.tmpOrigin.x;
+      const ty = this.tmpLockPos.y - this.tmpOrigin.y;
+      const tz = this.tmpLockPos.z - this.tmpOrigin.z;
+      const len = Math.hypot(tx, ty, tz);
+      if (len > 0.1) {
+        dirX = tx / len;
+        dirY = ty / len;
+        dirZ = tz / len;
+      }
+    }
+
+    this.facingYaw = Math.atan2(dirX, dirZ);
+    this.tmpOrigin.x += dirX * 0.65;
+    this.tmpOrigin.z += dirZ * 0.65;
+
+    this.mesh.triggerBowShot(charged);
+    audio.playBowShot(charged);
+    if (charged) {
+      nativeBridge.hapticMedium();
+    } else {
+      nativeBridge.hapticLight();
+    }
+    this.combatCallbacks?.onSolarArrow(this.tmpOrigin, dirX, dirY, dirZ, charged);
+  }
+
+  /**
+   * Probes nearby sculpted parkour walls, ruin/boulder faces, Watchtower masonry, and steep cliff walls
+   * to latch smoothly into a snappy directional Wall-Run (up to 2.0s). Zero allocations.
+   */
+  private tryStartWallRun(
+    dirX: number,
+    dirZ: number,
+    chunkManager: ChunkManager,
+    watchtower: Watchtower,
+    findExtraWallRun?: (
+      pos: THREE.Vector3,
+      moveDirX: number,
+      moveDirZ: number,
+      radius: number,
+      outHit: ClimbHitInfo
+    ) => boolean
+  ): boolean {
+    let found = false;
+
+    // 1. Dedicated Grapple-Parkour sculpted wall-run masonry panels & canyon arches
+    if (findExtraWallRun && findExtraWallRun(this.position, dirX, dirZ, PLAYER_RADIUS, this.tmpClimbHit)) {
+      found = true;
+    }
+
+    // 2. Chunk stones, boulders, canyon spires & stone ruin pillars/arches
+    if (!found && chunkManager.findWallRunObstacle(this.position, dirX, dirZ, PLAYER_RADIUS, this.tmpClimbHit)) {
+      found = true;
+    }
+
+    // 3. Watchtower stone shaft flank
+    if (!found) {
+      const dx = this.position.x - LANDMARK_X;
+      const dz = this.position.z - LANDMARK_Z;
+      const dist = Math.hypot(dx, dz);
+      const wtBaseY = watchtower.worldPosition.y;
+      if (
+        dist > 3.35 &&
+        dist < 5.05 &&
+        this.position.y > wtBaseY + 1.8 &&
+        this.position.y < wtBaseY + 15.8
+      ) {
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const glancing = Math.abs(dirX * nx + dirZ * nz);
+        if (glancing < 0.72) {
+          this.tmpClimbHit.normalX = nx;
+          this.tmpClimbHit.normalZ = nz;
+          this.tmpClimbHit.wallX = LANDMARK_X + nx * (3.55 + PLAYER_RADIUS + 0.08);
+          this.tmpClimbHit.wallZ = LANDMARK_Z + nz * (3.55 + PLAYER_RADIUS + 0.08);
+          this.tmpClimbHit.topY = wtBaseY + 16.9;
+          found = true;
+        }
+      }
+    }
+
+    // 4. Steep terrain cliff faces & Sunstone canyon walls on left or right flank
+    if (!found) {
+      for (let side = -1; side <= 1; side += 2) {
+        // side = -1 -> player left (+dirZ, -dirX); side = +1 -> player right (-dirZ, +dirX)
+        const flankX = side === 1 ? -dirZ : dirZ;
+        const flankZ = side === 1 ? dirX : -dirX;
+        const px = this.position.x + flankX * 1.18 + dirX * 0.45;
+        const pz = this.position.z + flankZ * 1.18 + dirZ * 0.45;
+        const flankY = getTerrainHeight(px, pz);
+        const rise = flankY - this.position.y;
+        if (rise > 0.85 && rise < 6.2 && flankY > WATER_LEVEL + 1.2) {
+          const hL = getTerrainHeight(px - 0.6, pz);
+          const hR = getTerrainHeight(px + 0.6, pz);
+          const hD = getTerrainHeight(px, pz - 0.6);
+          const hU = getTerrainHeight(px, pz + 0.6);
+          const gx = hL - hR;
+          const gz = hD - hU;
+          const gLen = Math.hypot(gx, gz);
+          if (gLen / 1.2 > 0.62) {
+            const nx = gx / gLen;
+            const nz = gz / gLen;
+            if (Math.abs(dirX * nx + dirZ * nz) < 0.72) {
+              this.tmpClimbHit.normalX = nx;
+              this.tmpClimbHit.normalZ = nz;
+              this.tmpClimbHit.wallX = this.position.x;
+              this.tmpClimbHit.wallZ = this.position.z;
+              this.tmpClimbHit.topY = flankY + 1.2;
+              found = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (!found) return false;
+
+    const nx = this.tmpClimbHit.normalX;
+    const nz = this.tmpClimbHit.normalZ;
+    // Choose wall tangent aligned with the explorer's travel direction
+    let tx = -nz;
+    let tz = nx;
+    if (tx * dirX + tz * dirZ < 0) {
+      tx = -tx;
+      tz = -tz;
+    }
+
+    this.isWallRunning = true;
+    this.isGrounded = false;
+    this.isGliding = false;
+    this.isSliding = false;
+    this.isDashing = false;
+    this.hasDoubleJumped = false;
+    this.wallRunTimer = 0;
+    this.wallRunStepTimer = 0.05;
+    this.wallRunSparkTimer = 0.03;
+    this.wallRunNormalX = nx;
+    this.wallRunNormalZ = nz;
+    this.wallRunTanX = tx;
+    this.wallRunTanZ = tz;
+    // +1 wall on explorer's right (lean left), -1 wall on explorer's left (lean right)
+    this.wallRunSide = nx * tz - nz * tx >= 0 ? 1 : -1;
+    this.facingYaw = Math.atan2(tx, tz);
+    this.velocity.set(tx * WALL_RUN_SPEED, Math.max(this.velocity.y * 0.35, 2.2), tz * WALL_RUN_SPEED);
+    this.position.y = Math.max(this.position.y, getTerrainHeight(this.position.x, this.position.z) + 0.55);
+    this.combatCallbacks?.onSlideSparks?.(this.position);
+    nativeBridge.hapticLight();
+    return true;
+  }
+
   public update(
     input: InputManager,
     cameraYaw: number,
+    cameraPitch: number,
     watchtower: Watchtower,
     chunkManager: ChunkManager,
     campNpcs: CampNPCs,
     biomeLandmarks: BiomeLandmarks,
     landmarkPuzzles: LandmarkPuzzles,
     skyIslands: SkyIslands,
+    grappleSystem: GrappleSystem,
     waterEffects: WaterEffects,
     audio: AudioManager,
     dt: number,
     elapsedTime: number,
     resolveEnemyCollisions?: (pos: THREE.Vector3, radius: number) => void,
-    extraUpdraftLift = 0
+    extraUpdraftLift = 0,
+    findExtraWallRun?: (
+      pos: THREE.Vector3,
+      moveDirX: number,
+      moveDirZ: number,
+      radius: number,
+      outHit: ClimbHitInfo
+    ) => boolean
   ): void {
     const jumpPressed = input.consumeJump();
     const glideDashPressed = input.consumeGlideOrDash();
     const attackPressed = input.consumeAttack();
+    const attackReleased = input.consumeAttackRelease();
     const gustPressed = input.consumeGustBlast();
     const mountPressed = input.consumeMountToggle();
+    const grapplePressed = input.consumeGrapple();
+    const weaponSwapPressed = input.consumeWeaponSwap();
+    const directWeapon = input.consumeDirectWeapon();
 
     if (this.isRespawning) {
-      audio.updateHoverboardHum(false, 0, false);
+      audio.updateHoverboardHum(false, 0, false, false);
       this.mesh.updateAnimation(0, true, false, false, 0, dt, this.animPhase, elapsedTime, false, false, false);
       return;
     }
 
     // --- 0. Watchtower Wind Elevator swirling ascent ---
     if (this.isOnElevator) {
-      audio.updateHoverboardHum(false, 0, false);
+      audio.updateHoverboardHum(false, 0, false, false);
       this.elevatorElapsed += dt;
       const rawT = clamp(this.elevatorElapsed / ELEVATOR_DURATION, 0, 1);
-      // Smooth ease-in-out vertical rise with gentle outward bow clearing the tower edge
       const ease = rawT < 0.5
         ? 2 * rawT * rawT
         : 1 - Math.pow(-2 * rawT + 2, 2) * 0.5;
       const bow = Math.sin(rawT * Math.PI);
 
-      // Gentle spiral offset outward along front of tower so player never clips stonework
       const spiralAngle = rawT * Math.PI * 2;
       const outBowX = Math.sin(Math.atan2(-1.4, 3.6)) * bow * 2.6 + Math.cos(spiralAngle) * bow * 0.55;
       const outBowZ = Math.cos(Math.atan2(-1.4, 3.6)) * bow * 2.6 + Math.sin(spiralAngle) * bow * 0.55;
@@ -627,7 +962,14 @@ export class PlayerController {
       return;
     }
 
-    if (mountPressed && !this.isMantling) {
+    // 1-Tap Weapon Swap (Wind Blade -> Sun Bow -> Frost Staff)
+    if (directWeapon) {
+      this.setWeapon(directWeapon, audio);
+    } else if (weaponSwapPressed) {
+      this.cycleWeapon(audio);
+    }
+
+    if (mountPressed && !this.isMantling && !this.isGrappling) {
       this.toggleHoverboard(audio);
     }
 
@@ -645,6 +987,10 @@ export class PlayerController {
     if (this.dodgeIframeTimer > 0) this.dodgeIframeTimer = Math.max(0, this.dodgeIframeTimer - dt);
     if (this.hurtIframeTimer > 0) this.hurtIframeTimer = Math.max(0, this.hurtIframeTimer - dt);
     if (this.gustCooldown > 0) this.gustCooldown = Math.max(0, this.gustCooldown - dt);
+    if (this.frostWaveCooldown > 0) this.frostWaveCooldown = Math.max(0, this.frostWaveCooldown - dt);
+    if (this.bowShotCooldown > 0) this.bowShotCooldown = Math.max(0, this.bowShotCooldown - dt);
+    if (this.grappleCooldown > 0) this.grappleCooldown = Math.max(0, this.grappleCooldown - dt);
+    if (this.wallRunCooldown > 0) this.wallRunCooldown = Math.max(0, this.wallRunCooldown - dt);
     if (this.diveHitCooldown > 0) this.diveHitCooldown = Math.max(0, this.diveHitCooldown - dt);
     if (this.glideBoostTimer > 0) this.glideBoostTimer = Math.max(0, this.glideBoostTimer - dt);
     if (this.climbCooldown > 0) this.climbCooldown = Math.max(0, this.climbCooldown - dt);
@@ -661,8 +1007,131 @@ export class PlayerController {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     }
 
+    // --- 0.5. Wind-Hook Grapple Tether initiation & high-velocity slingshot zip ---
+    if (
+      grapplePressed &&
+      !this.isGrappling &&
+      !this.isMantling &&
+      this.grappleCooldown <= 0 &&
+      grappleSystem.getLockedAnchorPosition(this.grappleTarget)
+    ) {
+      this.isGrappling = true;
+      this.isGrounded = false;
+      this.isGliding = false;
+      this.isClimbing = false;
+      this.isWallRunning = false;
+      this.wallRunSide = 0;
+      this.isSliding = false;
+      this.isDashing = false;
+      this.isDiveAttacking = false;
+      this.isMounted = false;
+      this.isHoverBoosting = false;
+      this.isBridgeGrinding = false;
+      this.hoverBoostTimer = 0;
+      this.airSpinTimer = 0;
+      this.airSpinReadyReward = false;
+      this.isBowDrawing = false;
+      this.bowDrawTimer = 0;
+      this.bowChargeRatio = 0;
+      this.mesh.setBowChargeProgress(0);
+      this.attackTimer = 0;
+      this.attackBuffered = false;
+
+      this.grappleStart.copy(this.position);
+      const dist = this.grappleStart.distanceTo(this.grappleTarget);
+      this.grappleDuration = clamp(dist / 31.0, 0.24, 0.72);
+      this.grappleElapsed = 0;
+      this.grappleSparkTimer = 0;
+      const gdx = this.grappleTarget.x - this.position.x;
+      const gdz = this.grappleTarget.z - this.position.z;
+      if (gdx * gdx + gdz * gdz > 0.04) {
+        this.facingYaw = Math.atan2(gdx, gdz);
+      }
+      audio.playGrappleZip();
+      nativeBridge.hapticMedium();
+      this.combatCallbacks?.onWindBurst?.(this.position, 14);
+    }
+
+    if (this.isGrappling) {
+      audio.updateHoverboardHum(false, 0, false, false);
+      this.grappleElapsed += dt;
+      const rawT = clamp(this.grappleElapsed / this.grappleDuration, 0, 1);
+      // Fast slingshot pull curve with gentle upward arc clearing overhangs cleanly
+      const ease = 0.28 * rawT + 0.72 * rawT * rawT;
+      this.position.lerpVectors(this.grappleStart, this.grappleTarget, ease);
+      this.position.y += Math.sin(rawT * Math.PI) * 1.45;
+
+      this.grappleSparkTimer += dt;
+      if (this.grappleSparkTimer >= 0.06) {
+        this.grappleSparkTimer = 0;
+        this.combatCallbacks?.onWindBurst?.(this.position, 5);
+      }
+
+      const gFloor = Math.max(
+        getTerrainHeight(this.position.x, this.position.z),
+        skyIslands.getFloorHeight(this.position.x, this.position.z, this.position.y),
+        WATER_LEVEL
+      );
+      this.mesh.root.position.copy(this.position);
+      this.mesh.root.rotation.y = this.facingYaw;
+      this.mesh.contactShadow.position.set(this.position.x, gFloor + 0.055, this.position.z);
+      (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
+        clamp(0.62 - Math.max(0, this.position.y - gFloor) * 0.05, 0.06, 0.55);
+
+      const earlyRelease = jumpPressed && rawT > 0.28;
+      if (rawT >= 1.0 || earlyRelease) {
+        this.isGrappling = false;
+        this.grappleCooldown = 0.24;
+        this.hasDoubleJumped = false;
+        this.airTime = 0.16;
+        this.jumpBufferTimer = 0;
+        this.refillStamina(0.16);
+
+        const gx = this.grappleTarget.x - this.grappleStart.x;
+        const gz = this.grappleTarget.z - this.grappleStart.z;
+        const gHoriz = Math.hypot(gx, gz);
+        const launchDirX = gHoriz > 0.2 ? gx / gHoriz : Math.sin(this.facingYaw);
+        const launchDirZ = gHoriz > 0.2 ? gz / gHoriz : Math.cos(this.facingYaw);
+        this.facingYaw = Math.atan2(launchDirX, launchDirZ);
+        this.velocity.set(launchDirX * 13.8, 11.4, launchDirZ * 13.8);
+        this.position.y += 0.45;
+        this.mesh.triggerWindVaultEffect();
+        this.combatCallbacks?.onWindBurst?.(this.position, 14);
+        nativeBridge.hapticLight();
+      }
+
+      this.mesh.updateAnimation(
+        24.0,
+        false,
+        false,
+        false,
+        0,
+        dt,
+        this.animPhase,
+        elapsedTime,
+        false,
+        this.hurtIframeTimer > 0,
+        false,
+        false,
+        false,
+        false,
+        0,
+        false,
+        false,
+        0,
+        this.isGrappling,
+        0,
+        0,
+        false
+      );
+      this.wasGrounded = false;
+      this.wasGliding = false;
+      return;
+    }
+
     // --- 1. Smooth Ledge Mantle completion ---
     if (this.isMantling) {
+      audio.updateHoverboardHum(false, 0, false, false);
       this.mantleTimer += dt;
       const t = clamp(this.mantleTimer / MANTLE_DURATION, 0, 1);
       const ease = 1 - (1 - t) * (1 - t);
@@ -691,8 +1160,196 @@ export class PlayerController {
     const wishX = input.moveX * cosCam - input.moveY * sinCam;
     const wishZ = -input.moveX * sinCam - input.moveY * cosCam;
 
+    // --- 1.5. Active Wall-Running & Wall-Jump Vaults (up to 2.0s) ---
+    if (this.isWallRunning) {
+      audio.updateHoverboardHum(false, 0, false, false);
+      this.isSprinting = false;
+      this.isSliding = false;
+      this.isGliding = false;
+      this.isGrounded = false;
+      this.wallRunTimer += dt;
+
+      const pullingAway =
+        moveMag > 0.25 && wishX * this.wallRunNormalX + wishZ * this.wallRunNormalZ > 0.65;
+
+      if (jumpPressed || this.jumpBufferTimer > 0) {
+        // High-momentum Wall-Jump Vault kicking cleanly off the wall!
+        const kickX = this.wallRunNormalX * 8.2 + this.wallRunTanX * 10.6;
+        const kickZ = this.wallRunNormalZ * 8.2 + this.wallRunTanZ * 10.6;
+        this.velocity.set(kickX, 11.6, kickZ);
+        this.facingYaw = Math.atan2(kickX, kickZ);
+        this.isWallRunning = false;
+        this.wallRunSide = 0;
+        this.wallRunCooldown = 0.28;
+        this.jumpBufferTimer = 0;
+        this.hasDoubleJumped = false;
+        this.airTime = 0.08;
+        this.mesh.triggerWindVaultEffect();
+        this.combatCallbacks?.onWindBurst?.(this.position, 14);
+        audio.playWallJump();
+        nativeBridge.hapticMedium();
+      } else if (
+        this.wallRunTimer >= WALL_RUN_MAX_DURATION ||
+        this.isExhausted ||
+        this.stamina <= 0.02 ||
+        pullingAway
+      ) {
+        this.isWallRunning = false;
+        this.wallRunSide = 0;
+        this.wallRunCooldown = 0.30;
+        this.velocity.set(
+          this.wallRunTanX * 8.4 + this.wallRunNormalX * 2.8,
+          Math.max(this.velocity.y, 1.8),
+          this.wallRunTanZ * 8.4 + this.wallRunNormalZ * 2.8
+        );
+      } else {
+        const normT = this.wallRunTimer / WALL_RUN_MAX_DURATION;
+        this.velocity.x = this.wallRunTanX * WALL_RUN_SPEED;
+        this.velocity.z = this.wallRunTanZ * WALL_RUN_SPEED;
+        this.velocity.y = 2.0 - normT * 3.8;
+
+        this.position.x += (this.velocity.x - this.wallRunNormalX * 1.5) * dt;
+        this.position.y += this.velocity.y * dt;
+        this.position.z += (this.velocity.z - this.wallRunNormalZ * 1.5) * dt;
+
+        // Keep flush against world & parkour masonry walls
+        chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
+        watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
+        biomeLandmarks.resolveCollisions(this.position, PLAYER_RADIUS);
+        skyIslands.resolveCollisions(this.position, PLAYER_RADIUS);
+        if (resolveEnemyCollisions) {
+          resolveEnemyCollisions(this.position, PLAYER_RADIUS);
+        }
+
+        // Verify the wall still supports the explorer on their running flank
+        let wallStillPresent = false;
+        if (
+          findExtraWallRun &&
+          findExtraWallRun(this.position, this.wallRunTanX, this.wallRunTanZ, PLAYER_RADIUS, this.tmpClimbHit)
+        ) {
+          wallStillPresent = true;
+        } else if (
+          chunkManager.findWallRunObstacle(
+            this.position,
+            this.wallRunTanX,
+            this.wallRunTanZ,
+            PLAYER_RADIUS,
+            this.tmpClimbHit
+          )
+        ) {
+          wallStillPresent = true;
+        } else {
+          // Check Watchtower shaft flank or steep cliff flank along -wallRunNormal
+          const wtDist = Math.hypot(this.position.x - LANDMARK_X, this.position.z - LANDMARK_Z);
+          const wtBaseY = watchtower.worldPosition.y;
+          if (
+            wtDist > 3.25 &&
+            wtDist < 5.35 &&
+            this.position.y > wtBaseY + 1.4 &&
+            this.position.y < wtBaseY + 16.4
+          ) {
+            wallStillPresent = true;
+            const invD = 1 / wtDist;
+            this.wallRunNormalX = (this.position.x - LANDMARK_X) * invD;
+            this.wallRunNormalZ = (this.position.z - LANDMARK_Z) * invD;
+            let tx = -this.wallRunNormalZ;
+            let tz = this.wallRunNormalX;
+            if (tx * this.wallRunTanX + tz * this.wallRunTanZ < 0) {
+              tx = -tx;
+              tz = -tz;
+            }
+            this.wallRunTanX = tx;
+            this.wallRunTanZ = tz;
+          } else {
+            const checkX = this.position.x - this.wallRunNormalX * 1.45;
+            const checkZ = this.position.z - this.wallRunNormalZ * 1.45;
+            const flankY = getTerrainHeight(checkX, checkZ);
+            if (flankY - this.position.y > 0.45 && flankY > WATER_LEVEL + 1.0) {
+              wallStillPresent = true;
+            }
+          }
+        }
+
+        this.stamina = Math.max(0, this.stamina - 0.12 * this.staminaDrainMultiplier * dt);
+        this.staminaRegenDelay = this.staminaRegenDelayBase;
+        if (this.stamina <= 0.001) this.isExhausted = true;
+
+        this.facingYaw = lerpAngle(
+          this.facingYaw,
+          Math.atan2(this.wallRunTanX, this.wallRunTanZ),
+          1 - Math.exp(-16 * dt)
+        );
+        this.animPhase += dt * 13.5;
+
+        this.wallRunSparkTimer -= dt;
+        if (this.wallRunSparkTimer <= 0) {
+          this.wallRunSparkTimer = 0.09;
+          this.combatCallbacks?.onSlideSparks?.(this.position);
+        }
+        this.wallRunStepTimer -= dt;
+        if (this.wallRunStepTimer <= 0) {
+          this.wallRunStepTimer = 0.17;
+          audio.playFootstep('stone', true);
+        }
+
+        const gFloor = Math.max(
+          getTerrainHeight(this.position.x, this.position.z),
+          watchtower.getFloorHeight(this.position.x, this.position.z, this.position.y),
+          skyIslands.getFloorHeight(this.position.x, this.position.z, this.position.y)
+        );
+
+        if (!wallStillPresent) {
+          this.isWallRunning = false;
+          this.wallRunSide = 0;
+          this.wallRunCooldown = 0.24;
+          this.velocity.y = Math.max(this.velocity.y, 2.4);
+        } else if (this.position.y <= gFloor + 0.08 && this.velocity.y <= 0) {
+          this.position.y = gFloor;
+          this.velocity.y = 0;
+          this.isWallRunning = false;
+          this.wallRunSide = 0;
+          this.wallRunCooldown = 0.22;
+          this.isGrounded = true;
+        }
+
+        this.mesh.root.position.copy(this.position);
+        this.mesh.root.rotation.y = this.facingYaw;
+        this.mesh.contactShadow.position.set(this.position.x, gFloor + 0.055, this.position.z);
+        (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
+          clamp(0.62 - Math.max(0, this.position.y - gFloor) * 0.08, 0.08, 0.62);
+        this.mesh.updateAnimation(
+          WALL_RUN_SPEED,
+          false,
+          false,
+          false,
+          0,
+          dt,
+          this.animPhase,
+          elapsedTime,
+          false,
+          this.hurtIframeTimer > 0,
+          false,
+          false,
+          false,
+          false,
+          0,
+          false,
+          false,
+          0,
+          false,
+          this.wallRunSide,
+          0,
+          false
+        );
+        this.wasGrounded = this.isGrounded;
+        this.wasGliding = false;
+        return;
+      }
+    }
+
     // --- 2. Active Cliff / Boulder / Ruin Climbing ---
     if (this.isClimbing) {
+      audio.updateHoverboardHum(false, 0, false, false);
       this.isSprinting = false;
       this.isSliding = false;
       this.isGliding = false;
@@ -753,7 +1410,6 @@ export class PlayerController {
             this.beginMantle(lipX, Math.max(lipTerrainY, this.position.y + 0.35), lipZ, audio);
             return;
           }
-          // Stay snug against the cliff slope
           const feetY = getTerrainHeight(this.position.x, this.position.z);
           if (this.position.y < feetY) {
             this.position.y = feetY;
@@ -761,14 +1417,12 @@ export class PlayerController {
             this.isGrounded = true;
           }
         } else {
-          // Boulder, ruin wall, or Watchtower plinth lip
           if (this.climbTargetTopY - this.position.y <= 1.25) {
             const landX = this.position.x + intoX * 1.05;
             const landZ = this.position.z + intoZ * 1.05;
             this.beginMantle(landX, this.climbTargetTopY, landZ, audio);
             return;
           }
-          // Dropped back down to ground
           const gY = getTerrainHeight(this.position.x, this.position.z);
           if (this.position.y <= gY + 0.05 && pushIntoWall <= 0) {
             this.position.y = gY;
@@ -822,6 +1476,16 @@ export class PlayerController {
       }
     }
 
+    // Hoverboard 360° Air Spin progress
+    let airSpinProgress = 0;
+    if (this.airSpinTimer > 0) {
+      this.airSpinTimer = Math.max(0, this.airSpinTimer - dt);
+      airSpinProgress = clamp(1 - this.airSpinTimer / AIR_SPIN_DURATION, 0, 1);
+      if (airSpinProgress >= 0.80 && !this.isGrounded && this.isMounted) {
+        this.airSpinReadyReward = true;
+      }
+    }
+
     // Compute slope along current movement direction for Downhill Slope Slide detection
     const curHorizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     const probeDirX = moveMag > 0.08 ? wishX / moveMag : Math.sin(this.facingYaw);
@@ -830,7 +1494,7 @@ export class PlayerController {
     const aheadTerrainY = getTerrainHeight(this.position.x + probeDirX * 1.15, this.position.z + probeDirZ * 1.15);
     const slopeAlongMove = (aheadTerrainY - curTerrainY) / 1.15;
 
-    // --- 3. Wind-Hoverboard Boost / Dodge-Roll / Downhill Slope Slide-Dash / Airborne Glide toggle ---
+    // --- 3. Wind-Hoverboard Boost / 360° Air Spin / Dodge-Roll / Slope Slide / Airborne Glide ---
     if (glideDashPressed) {
       if (this.isMounted) {
         if (this.isGrounded) {
@@ -850,13 +1514,14 @@ export class PlayerController {
             audio.playHoverBoost();
             nativeBridge.hapticLight();
           }
-        } else if (!this.isExhausted) {
-          // Mid-air while mounted: smoothly dismount straight into the backpack glider!
-          this.isMounted = false;
-          this.isHoverBoosting = false;
-          this.hoverBoostTimer = 0;
-          this.isGliding = true;
-          this.hasDoubleJumped = true;
+        } else if (this.airTime > 0.08 && this.airSpinTimer <= 0) {
+          // Stylish Airborne Hoverboard 360° Air Spin! Clean landing refills +20% Stamina + golden spark ring!
+          this.airSpinTimer = AIR_SPIN_DURATION;
+          this.airSpinReadyReward = false;
+          this.velocity.y = Math.max(this.velocity.y, 2.8);
+          this.combatCallbacks?.onWindBurst?.(this.position, 10);
+          audio.playHoverBoost();
+          nativeBridge.hapticLight();
         }
       } else if (this.isGrounded) {
         const wantsDownhillSlide =
@@ -865,7 +1530,6 @@ export class PlayerController {
           !this.isSliding;
 
         if (wantsDownhillSlide && this.dashCooldown <= 0 && !this.isExhausted && this.stamina >= 0.12) {
-          // Fast Downhill Slope Slide with extra momentum & trailing dust sparks!
           this.isSliding = true;
           this.slideTimer = 0.72;
           this.slideTotalTimer = 0;
@@ -917,7 +1581,6 @@ export class PlayerController {
         this.slideSparkTimer = 0;
         this.combatCallbacks?.onSlideSparks?.(this.position);
       }
-      // Extend slide gently while racing down a steep hill (up to 1.45s)
       if (slopeAlongMove < -0.18 && this.slideTotalTimer < 1.45) {
         this.slideTimer = Math.max(this.slideTimer, 0.2);
       }
@@ -929,11 +1592,11 @@ export class PlayerController {
     // --- 4. Jump (Hoverboard Big-Air Launch + Jump-to-Glider OR Coyote + Wind Vault + Glider) ---
     if (this.jumpBufferTimer > 0 && (this.isGrounded || this.coyoteTimer > 0)) {
       if (this.isMounted) {
-        // Launch cleanly off hills/ocean into big air preserving hover momentum!
         const rampLift = clamp(slopeAlongMove * 4.5, 0, 3.2);
         this.velocity.y = HOVER_JUMP_VELOCITY + rampLift;
         this.isGrounded = false;
         this.isGliding = false;
+        this.isBridgeGrinding = false;
         this.coyoteTimer = 0;
         this.jumpBufferTimer = 0;
         this.airTime = 0;
@@ -951,7 +1614,10 @@ export class PlayerController {
         // Tapping Jump mid-air on Hoverboard smoothly transitions straight into the backpack glider!
         this.isMounted = false;
         this.isHoverBoosting = false;
+        this.isBridgeGrinding = false;
         this.hoverBoostTimer = 0;
+        this.airSpinTimer = 0;
+        this.airSpinReadyReward = false;
         this.isGliding = true;
         this.hasDoubleJumped = true;
         this.jumpBufferTimer = 0;
@@ -980,60 +1646,142 @@ export class PlayerController {
       if (this.jumpHoldAirTimer >= 0.18) {
         this.isMounted = false;
         this.isHoverBoosting = false;
+        this.isBridgeGrinding = false;
         this.hoverBoostTimer = 0;
+        this.airSpinTimer = 0;
+        this.airSpinReadyReward = false;
         this.isGliding = true;
       }
     } else {
       this.jumpHoldAirTimer = 0;
     }
 
-    // --- 5. Melee Attack (3-hit grounded combo OR Mid-Air Plunge Slam!) ---
-    if (attackPressed) {
-      if (this.isMounted) {
-        // Auto-dismount cleanly if the explorer swings their Wind Blade
-        this.isMounted = false;
-        this.isHoverBoosting = false;
-        this.hoverBoostTimer = 0;
+    // --- 5. Three-Weapon Elemental Combat (Wind Blade / Sun Bow / Frost Staff) ---
+    if (this.activeWeapon === 'blade') {
+      if (attackPressed) {
+        if (this.isMounted) {
+          this.isMounted = false;
+          this.isHoverBoosting = false;
+          this.isBridgeGrinding = false;
+          this.hoverBoostTimer = 0;
+          this.airSpinTimer = 0;
+          this.airSpinReadyReward = false;
+        }
+        if (!this.isGrounded && (this.isGliding || this.airTime > 0.08) && !this.isDiveAttacking) {
+          this.isDiveAttacking = true;
+          this.isGliding = false;
+          this.isSliding = false;
+          this.velocity.y = DIVE_FALL_SPEED;
+          const fwdX = Math.sin(this.facingYaw);
+          const fwdZ = Math.cos(this.facingYaw);
+          if (
+            this.combatCallbacks &&
+            this.combatCallbacks.getSoftLockTarget(this.position, fwdX, fwdZ, this.tmpLockPos)
+          ) {
+            const tx = this.tmpLockPos.x - this.position.x;
+            const tz = this.tmpLockPos.z - this.position.z;
+            const d = Math.hypot(tx, tz);
+            if (d > 0.2) {
+              this.facingYaw = Math.atan2(tx, tz);
+              this.velocity.x = (tx / d) * Math.min(12, d * 2.6);
+              this.velocity.z = (tz / d) * Math.min(12, d * 2.6);
+            }
+          }
+          this.mesh.triggerSlashEffect(2, true);
+          this.combatCallbacks?.onWindBurst?.(this.position, 10);
+          audio.playSwordSwing(2);
+          nativeBridge.hapticMedium();
+          this.combatCallbacks?.onMeleeSwing(this.position, this.facingYaw, 2, true);
+          this.diveHitCooldown = 0.16;
+        } else if (this.isGrounded && !this.isDashing) {
+          this.isSliding = false;
+          if (this.attackTimer <= 0.04) {
+            this.performMeleeSwing(audio);
+          } else if (this.attackTimer <= 0.13) {
+            this.attackBuffered = true;
+          }
+        }
       }
-      if (!this.isGrounded && (this.isGliding || this.airTime > 0.08) && !this.isDiveAttacking) {
-        this.isDiveAttacking = true;
-        this.isGliding = false;
+
+      if (this.attackBuffered && this.attackTimer <= 0 && this.isGrounded && !this.isDashing) {
+        this.attackBuffered = false;
+        this.performMeleeSwing(audio);
+      }
+    } else if (this.activeWeapon === 'bow') {
+      if (attackPressed && this.bowShotCooldown <= 0 && !this.isDashing) {
+        if (this.isMounted) {
+          this.isMounted = false;
+          this.isHoverBoosting = false;
+          this.isBridgeGrinding = false;
+          this.hoverBoostTimer = 0;
+          this.airSpinTimer = 0;
+          this.airSpinReadyReward = false;
+        }
         this.isSliding = false;
-        this.velocity.y = DIVE_FALL_SPEED;
+        this.isBowDrawing = true;
+        this.bowDrawTimer = 0;
+        this.bowChargeRatio = 0.08;
+        this.mesh.setBowChargeProgress(this.bowChargeRatio);
+      }
+
+      if (this.isBowDrawing) {
+        if (input.attackHeld && !attackReleased) {
+          this.bowDrawTimer = Math.min(0.65, this.bowDrawTimer + dt);
+          this.bowChargeRatio = clamp(this.bowDrawTimer / 0.42, 0.08, 1.0);
+          this.mesh.setBowChargeProgress(this.bowChargeRatio);
+
+          // Gently orient explorer toward locked target or camera aim while drawing Sun Bow
+          const camFwdX = -sinCam;
+          const camFwdZ = -cosCam;
+          let aimYaw = Math.atan2(camFwdX, camFwdZ);
+          if (
+            this.combatCallbacks &&
+            this.combatCallbacks.getSoftLockTarget(this.position, camFwdX, camFwdZ, this.tmpLockPos, 36.0)
+          ) {
+            const tx = this.tmpLockPos.x - this.position.x;
+            const tz = this.tmpLockPos.z - this.position.z;
+            if (tx * tx + tz * tz > 0.04) aimYaw = Math.atan2(tx, tz);
+          }
+          this.facingYaw = lerpAngle(this.facingYaw, aimYaw, 1 - Math.exp(-16 * dt));
+        } else {
+          const charged = this.bowDrawTimer >= 0.34;
+          this.fireSolarArrow(cameraYaw, cameraPitch, charged, audio);
+        }
+      }
+    } else {
+      // Frost Staff (Ice Blue — Control): 2.5s CD sweeping frost wave freezing normal foes solid for 3.5s
+      if (attackPressed && this.frostWaveCooldown <= 0 && !this.isDashing) {
+        if (this.isMounted) {
+          this.isMounted = false;
+          this.isHoverBoosting = false;
+          this.isBridgeGrinding = false;
+          this.hoverBoostTimer = 0;
+          this.airSpinTimer = 0;
+          this.airSpinReadyReward = false;
+        }
+        this.isSliding = false;
+        this.isGliding = false;
+        this.frostWaveCooldown = FROST_WAVE_COOLDOWN;
+        this.attackTimer = 0.28;
+
         const fwdX = Math.sin(this.facingYaw);
         const fwdZ = Math.cos(this.facingYaw);
         if (
           this.combatCallbacks &&
-          this.combatCallbacks.getSoftLockTarget(this.position, fwdX, fwdZ, this.tmpLockPos)
+          this.combatCallbacks.getSoftLockTarget(this.position, fwdX, fwdZ, this.tmpLockPos, 10.5)
         ) {
           const tx = this.tmpLockPos.x - this.position.x;
           const tz = this.tmpLockPos.z - this.position.z;
-          const d = Math.hypot(tx, tz);
-          if (d > 0.2) {
+          if (tx * tx + tz * tz > 0.04) {
             this.facingYaw = Math.atan2(tx, tz);
-            this.velocity.x = (tx / d) * Math.min(12, d * 2.6);
-            this.velocity.z = (tz / d) * Math.min(12, d * 2.6);
           }
         }
-        this.mesh.triggerSlashEffect(2, true);
-        this.combatCallbacks?.onWindBurst?.(this.position, 10);
-        audio.playSwordSwing(2);
-        nativeBridge.hapticMedium();
-        this.combatCallbacks?.onMeleeSwing(this.position, this.facingYaw, 2, true);
-        this.diveHitCooldown = 0.16;
-      } else if (this.isGrounded && !this.isDashing) {
-        this.isSliding = false;
-        if (this.attackTimer <= 0.04) {
-          this.performMeleeSwing(audio);
-        } else if (this.attackTimer <= 0.13) {
-          this.attackBuffered = true;
-        }
-      }
-    }
 
-    if (this.attackBuffered && this.attackTimer <= 0 && this.isGrounded && !this.isDashing) {
-      this.attackBuffered = false;
-      this.performMeleeSwing(audio);
+        this.mesh.triggerFrostWaveEffect();
+        audio.playFrostWave();
+        nativeBridge.hapticMedium();
+        this.combatCallbacks?.onFrostWave(this.position, this.facingYaw);
+      }
     }
 
     if (this.isDiveAttacking && this.diveHitCooldown <= 0) {
@@ -1088,7 +1836,34 @@ export class PlayerController {
       this.currentGlideDuration = 0;
     }
 
-    const isAttacking = this.attackTimer > 0;
+    // Sky-Bridge Grinding detection when riding Wind-Hoverboard onto any glowing Sky Island Wind Bridge
+    let grindingBridge = false;
+    let bridgeDirX = 0;
+    let bridgeDirZ = 0;
+    if (
+      this.isMounted &&
+      this.velocity.y <= 3.5 &&
+      skyIslands.getWindBridgeGrindInfo(
+        this.position.x,
+        this.position.y,
+        this.position.z,
+        this.tmpBridgeGrind
+      )
+    ) {
+      grindingBridge = true;
+      const refX = moveMag > 0.12 ? wishX : Math.sin(this.facingYaw);
+      const refZ = moveMag > 0.12 ? wishZ : Math.cos(this.facingYaw);
+      const sign = refX * this.tmpBridgeGrind.dirX + refZ * this.tmpBridgeGrind.dirZ >= 0 ? 1 : -1;
+      bridgeDirX = this.tmpBridgeGrind.dirX * sign;
+      bridgeDirZ = this.tmpBridgeGrind.dirZ * sign;
+      if (!this.isBridgeGrinding) {
+        nativeBridge.hapticMedium();
+      }
+      this.refillStamina(0.18 * dt);
+    }
+    this.isBridgeGrinding = grindingBridge;
+
+    const isAttacking = this.attackTimer > 0 || this.isBowDrawing;
     const wantsSprint =
       !this.isMounted &&
       input.sprinting &&
@@ -1131,7 +1906,9 @@ export class PlayerController {
 
     let targetSpeed = 0;
     if (this.isMounted) {
-      if (this.isHoverBoosting) {
+      if (this.isBridgeGrinding) {
+        targetSpeed = HOVER_BRIDGE_GRIND_SPEED;
+      } else if (this.isHoverBoosting) {
         targetSpeed = HOVER_BOOST_SPEED;
       } else if (moveMag > 0.05) {
         const hoverCruise = input.sprinting ? HOVER_CRUISE_SPEED : HOVER_CRUISE_SPEED * (0.45 + 0.55 * moveMag);
@@ -1145,7 +1922,7 @@ export class PlayerController {
     } else if (this.isDashing) {
       targetSpeed = DASH_SPEED;
     } else if (isAttacking) {
-      targetSpeed = moveMag > 0.15 ? 2.2 : 0;
+      targetSpeed = moveMag > 0.15 ? (this.isBowDrawing ? 3.2 : 2.2) : 0;
     } else if (this.isGliding) {
       const baseGlide = GLIDE_SPEED * this.glideSpeedMultiplier * this.upgradeGlideSpeedMultiplier;
       const effGlide = this.glideBoostTimer > 0 ? Math.max(baseGlide, this.glideBoostSpeed) : baseGlide;
@@ -1154,18 +1931,28 @@ export class PlayerController {
       targetSpeed = wantsSprint ? SPRINT_SPEED : WALK_SPEED * (0.4 + 0.6 * moveMag);
     }
 
-    const dirX = moveMag > 0.05 ? wishX / moveMag : Math.sin(this.facingYaw);
-    const dirZ = moveMag > 0.05 ? wishZ / moveMag : Math.cos(this.facingYaw);
+    const dirX = this.isBridgeGrinding
+      ? bridgeDirX
+      : moveMag > 0.05
+        ? wishX / moveMag
+        : Math.sin(this.facingYaw);
+    const dirZ = this.isBridgeGrinding
+      ? bridgeDirZ
+      : moveMag > 0.05
+        ? wishZ / moveMag
+        : Math.cos(this.facingYaw);
 
     const targetVx = targetSpeed > 0 ? dirX * targetSpeed : 0;
     const targetVz = targetSpeed > 0 ? dirZ * targetSpeed : 0;
 
     const accel = this.isMounted
-      ? this.isHoverBoosting
-        ? 8.5
-        : moveMag > 0.05
-          ? 5.8
-          : 2.8
+      ? this.isBridgeGrinding
+        ? 11.0
+        : this.isHoverBoosting
+          ? 8.5
+          : moveMag > 0.05
+            ? 5.8
+            : 2.8
       : this.isSliding
         ? 4.2
         : isAttacking
@@ -1205,8 +1992,31 @@ export class PlayerController {
     this.position.y += this.velocity.y * dt;
     this.position.z += this.velocity.z * dt;
 
-    // --- 7. Automatic Cliff, Boulder, Ruin & Plinth Climb Latch (disabled on Hoverboard) ---
+    // Smooth rail centering while Sky-Bridge Grinding
+    if (this.isBridgeGrinding) {
+      this.position.x = damp(this.position.x, this.tmpBridgeGrind.centerX, 8.5, dt);
+      this.position.z = damp(this.position.z, this.tmpBridgeGrind.centerZ, 8.5, dt);
+    }
+
+    // --- 7. Wall-Run Latch (diagonal sprint/jump alongside walls) OR Head-On Cliff/Ruin Climb Latch ---
+    let startedWallRun = false;
     if (
+      !this.isMounted &&
+      this.wallRunCooldown <= 0 &&
+      !this.isExhausted &&
+      this.stamina > 0.12 &&
+      !this.isDiveAttacking &&
+      !this.isSliding &&
+      !this.isDashing &&
+      !isAttacking &&
+      moveMag > 0.25 &&
+      (!this.isGrounded || input.sprinting || curHorizSpeed > 5.0)
+    ) {
+      startedWallRun = this.tryStartWallRun(dirX, dirZ, chunkManager, watchtower, findExtraWallRun);
+    }
+
+    if (
+      !startedWallRun &&
       !this.isMounted &&
       this.climbCooldown <= 0 &&
       !this.isExhausted &&
@@ -1292,7 +2102,6 @@ export class PlayerController {
     const snapTolerance = this.isMounted ? 0.72 : 0.55;
     if (this.position.y <= floorY + 0.06 && this.velocity.y <= 0) {
       if (this.isMounted) {
-        // Smooth springy hover suspension cushion (~0.45m above terrain & ocean)
         this.position.y = damp(this.position.y, floorY, 22, dt);
         if (this.position.y < floorY - 0.12) this.position.y = floorY - 0.12;
       } else {
@@ -1303,6 +2112,20 @@ export class PlayerController {
       this.isGliding = false;
       this.airTime = 0;
       this.hasDoubleJumped = false;
+
+      // Clean 360° Hoverboard Air Spin Landing reward (+20% Stamina, golden spark ring & chime!)
+      if (this.isMounted && this.airSpinReadyReward) {
+        this.airSpinReadyReward = false;
+        this.airSpinTimer = 0;
+        this.mesh.triggerTrickLandRing();
+        this.combatCallbacks?.onGoldenBurst?.(this.position);
+        audio.playTrickLandChime();
+        nativeBridge.hapticSuccess();
+        this.refillStamina(0.20);
+      } else if (this.airSpinTimer > 0) {
+        this.airSpinTimer = 0;
+      }
+
       if (this.isDiveAttacking) {
         this.isDiveAttacking = false;
         this.attackTimer = 0.16;
@@ -1338,11 +2161,15 @@ export class PlayerController {
 
     const shadowSurfaceY = this.isMounted ? Math.max(baseSurfaceY, WATER_LEVEL) : floorY;
     const heightAboveFloor = Math.max(0, this.position.y - shadowSurfaceY);
-    const shadowScale = clamp(1.0 - heightAboveFloor * 0.08, 0.35, 1.0);
-    this.mesh.contactShadow.position.set(this.position.x, shadowSurfaceY + 0.055, this.position.z);
-    this.mesh.contactShadow.scale.set(shadowScale, 1, shadowScale);
-    (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
-      clamp(0.72 - heightAboveFloor * 0.075, 0.08, 0.72);
+    const showContactShadow = !this.realtimeShadowsEnabled || !this.isGrounded || this.isMounted;
+    this.mesh.contactShadow.visible = showContactShadow;
+    if (showContactShadow) {
+      const shadowScale = clamp(1.0 - heightAboveFloor * 0.08, 0.35, 1.0);
+      this.mesh.contactShadow.position.set(this.position.x, shadowSurfaceY + 0.055, this.position.z);
+      this.mesh.contactShadow.scale.set(shadowScale, 1, shadowScale);
+      (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
+        clamp(0.72 - heightAboveFloor * 0.075, 0.08, 0.72);
+    }
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     let yawDiff = 0;
@@ -1350,7 +2177,9 @@ export class PlayerController {
       const targetFacing = Math.atan2(this.velocity.x, this.velocity.z);
       const prevYaw = this.facingYaw;
       const turnRate = this.isMounted
-        ? 8.2
+        ? this.isBridgeGrinding
+          ? 14.0
+          : 8.2
         : this.isGliding
           ? 5.5
           : this.isSliding
@@ -1379,16 +2208,23 @@ export class PlayerController {
       : 0;
     this.boardPitch = damp(this.boardPitch, targetBoardPitch, 10, dt);
 
-    // Continuous Web Audio Wind-Hoverboard hum
+    // Continuous Web Audio Wind-Hoverboard & Sky-Bridge Grind harmonic hum
     audio.updateHoverboardHum(
       this.isMounted,
-      clamp(horizSpeed / HOVER_CRUISE_SPEED, 0, 1.35),
-      this.isHoverBoosting
+      clamp(horizSpeed / HOVER_CRUISE_SPEED, 0, 1.45),
+      this.isHoverBoosting,
+      this.isBridgeGrinding
     );
 
-    // Wind-Hoverboard water wake ripples & warm land dust/spark trails OR footstep audio
+    // Wind-Hoverboard water wake ripples, bridge-grind energy sparks, dust trails OR footstep audio
     if (this.isMounted) {
-      if (this.isGrounded && horizSpeed > 1.8) {
+      if (this.isBridgeGrinding) {
+        this.hoverTrailTimer += dt;
+        if (this.hoverTrailTimer >= 0.045) {
+          this.hoverTrailTimer = 0;
+          this.combatCallbacks?.onSlideSparks?.(this.position);
+        }
+      } else if (this.isGrounded && horizSpeed > 1.8) {
         if (overWater) {
           this.rippleTimer += dt;
           const wakeInterval = this.isHoverBoosting ? 0.08 : 0.12;
@@ -1466,7 +2302,11 @@ export class PlayerController {
       this.climbPhase,
       this.isMounted,
       this.isHoverBoosting,
-      this.boardPitch
+      this.boardPitch,
+      false,
+      0,
+      airSpinProgress,
+      this.isBridgeGrinding
     );
 
     this.wasGrounded = this.isGrounded;

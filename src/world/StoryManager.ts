@@ -22,6 +22,9 @@ export type TrackTargetId =
   | 'trial_watchtower'
   | 'trial_canyon'
   | 'trial_frostpeak'
+  | 'parkour_watchtower'
+  | 'parkour_canyon'
+  | 'parkour_skybound'
   | 'none';
 
 export interface StorySaveState {
@@ -397,7 +400,8 @@ export class StoryManager {
     watchtowerPos: THREE.Vector3,
     sideQuestState: { elowen: string; rowan: string; sol: string; shards: number; bestGlide: number },
     outPos: THREE.Vector3,
-    getTrialGatePos?: (id: 'watchtower_plunge' | 'canyon_run' | 'frostpeak_descent', out: THREE.Vector3) => boolean
+    getTrialGatePos?: (id: 'watchtower_plunge' | 'canyon_run' | 'frostpeak_descent', out: THREE.Vector3) => boolean,
+    getParkourGatePos?: (id: 'watchtower_cliff_run' | 'sunstone_slingshot' | 'skybound_ascent', out: THREE.Vector3) => boolean
   ): TrackedWaypointInfo | null {
     const t = this.state.trackedTarget;
     if (t === 'none') return null;
@@ -410,6 +414,15 @@ export class StoryManager {
     }
     if (t === 'trial_frostpeak' && getTrialGatePos?.('frostpeak_descent', outPos)) {
       return { label: 'Frost Gate', color: '#ffdf5c' };
+    }
+    if (t === 'parkour_watchtower' && getParkourGatePos?.('watchtower_cliff_run', outPos)) {
+      return { label: 'Cliff Parkour', color: '#52ffde' };
+    }
+    if (t === 'parkour_canyon' && getParkourGatePos?.('sunstone_slingshot', outPos)) {
+      return { label: 'Canyon Hook', color: '#52ffde' };
+    }
+    if (t === 'parkour_skybound' && getParkourGatePos?.('skybound_ascent', outPos)) {
+      return { label: 'Sky Parkour', color: '#52ffde' };
     }
 
     if (t === 'side_elowen') {
@@ -526,6 +539,9 @@ export class StoryManager {
         p.trackedTarget === 'trial_watchtower' ||
         p.trackedTarget === 'trial_canyon' ||
         p.trackedTarget === 'trial_frostpeak' ||
+        p.trackedTarget === 'parkour_watchtower' ||
+        p.trackedTarget === 'parkour_canyon' ||
+        p.trackedTarget === 'parkour_skybound' ||
         p.trackedTarget === 'none'
       ) {
         this.state.trackedTarget = p.trackedTarget;

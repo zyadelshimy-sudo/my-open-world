@@ -27,6 +27,7 @@ interface PillarCollider {
 
 const RINGS_PER_UPDRAFT = 3;
 const EFFECT_CULL_DIST_SQ = 110 * 110;
+const LANDMARK_CULL_DIST_SQ = 165 * 165;
 
 /**
  * Hero landmarks for the 2 expanded biomes (zero extra PointLights, merged static meshes):
@@ -39,6 +40,8 @@ export class BiomeLandmarks {
   public readonly obeliskTopPos = new THREE.Vector3();
   public readonly frostShrinePos = new THREE.Vector3();
 
+  private readonly sunGroup: THREE.Group;
+  private readonly frostGroup: THREE.Group;
   private readonly sunCrystal: THREE.Mesh;
   private readonly frostCrystal: THREE.Mesh;
   private readonly updrafts: UpdraftColumn[] = [];
@@ -89,7 +92,8 @@ export class BiomeLandmarks {
       flatShading: true,
     });
 
-    const sunGroup = new THREE.Group();
+    this.sunGroup = new THREE.Group();
+    const sunGroup = this.sunGroup;
     sunGroup.position.set(SUNSTONE_X, sunY, SUNSTONE_Z);
     sunGroup.rotation.y = -0.6;
 
@@ -166,7 +170,8 @@ export class BiomeLandmarks {
       flatShading: true,
     });
 
-    const frostGroup = new THREE.Group();
+    this.frostGroup = new THREE.Group();
+    const frostGroup = this.frostGroup;
     frostGroup.position.set(FROSTPEAK_X, frostY, FROSTPEAK_Z);
 
     const shrineBaseGeom = new THREE.CylinderGeometry(5.8, 7.2, 2.8, 6);
@@ -292,10 +297,12 @@ export class BiomeLandmarks {
   }
 
   public update(playerPos: THREE.Vector3, elapsedTime: number, nightFactor: number): void {
-    // Animate Sunstone & Frostpeak beacon crystals only within 110m
+    // Distance-cull distant biome landmarks beyond fog horizon (165m) and animate crystals within 110m
     const sdx = playerPos.x - SUNSTONE_X;
     const sdz = playerPos.z - SUNSTONE_Z;
-    if (sdx * sdx + sdz * sdz <= EFFECT_CULL_DIST_SQ) {
+    const sunDistSq = sdx * sdx + sdz * sdz;
+    this.sunGroup.visible = sunDistSq <= LANDMARK_CULL_DIST_SQ;
+    if (sunDistSq <= EFFECT_CULL_DIST_SQ) {
       this.sunCrystal.rotation.y = elapsedTime * 0.8;
       this.sunCrystal.position.y = 5.4 + Math.sin(elapsedTime * 1.9) * 0.4;
       (this.sunCrystal.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.9 + nightFactor * 1.6;
@@ -303,7 +310,9 @@ export class BiomeLandmarks {
 
     const fdx = playerPos.x - FROSTPEAK_X;
     const fdz = playerPos.z - FROSTPEAK_Z;
-    if (fdx * fdx + fdz * fdz <= EFFECT_CULL_DIST_SQ) {
+    const frostDistSq = fdx * fdx + fdz * fdz;
+    this.frostGroup.visible = frostDistSq <= LANDMARK_CULL_DIST_SQ;
+    if (frostDistSq <= EFFECT_CULL_DIST_SQ) {
       this.frostCrystal.rotation.y = -elapsedTime * 0.9;
       this.frostCrystal.position.y = 5.2 + Math.sin(elapsedTime * 2.1 + 1.0) * 0.38;
       (this.frostCrystal.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.0 + nightFactor * 1.6;

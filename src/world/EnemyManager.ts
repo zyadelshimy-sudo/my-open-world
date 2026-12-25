@@ -53,7 +53,38 @@ interface EnemyEntity {
   lungeHitDone: boolean;
   slamDone: boolean;
   staggerDropY: number;
+  frozenTimer: number;
   essenceDrops: number;
+}
+
+interface SolarArrow {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  charged: boolean;
+}
+
+interface IceShard {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  vrx: number;
+  vry: number;
+  life: number;
+  maxLife: number;
+  scale: number;
 }
 
 interface GustProjectile {
@@ -108,16 +139,26 @@ export interface EnemyCombatHooks {
   onEssenceCollected: (amount: number) => void;
   onEnemyDefeated?: (type: EnemyType, x: number, z: number) => void;
   onCheckExternalGustHit?: (x: number, y: number, z: number, gustMultiplier: number) => boolean;
+  onCheckExternalArrowHit?: (
+    x: number,
+    y: number,
+    z: number,
+    damage: number,
+    charged: boolean
+  ) => boolean;
+  onFrostShatter?: () => void;
 }
 
 const ENEMY_CULL_DIST_SQ = 75 * 75;
 const HP_BAR_DIST_SQ = 48 * 48;
 const LOCK_ON_RANGE = 10.0;
-const LOCK_ON_RANGE_SQ = LOCK_ON_RANGE * LOCK_ON_RANGE;
 const RESPAWN_TIME = 45.0;
 const RESPAWN_SAFE_DIST_SQ = 28 * 28;
+const FREEZE_DURATION = 3.5;
 
 const MAX_GUST_PROJ = 4;
+const MAX_SOLAR_ARROWS = 8;
+const MAX_ICE_SHARDS = 36;
 const MAX_ICE_BOLTS = 10;
 const MAX_SHOCKWAVES = 5;
 const MAX_ESSENCE_ORBS = 32;
@@ -185,13 +226,15 @@ function ensureDrySpawn(tx: number, tz: number): { x: number; z: number; y: numb
 }
 
 /**
- * Modular, zero-allocation enemy & combat encounter system across all 3 Windcrest biomes:
- * - Emerald Coast: 5 nimble Moss Stalkers (patrol, chase <= 14m, orange lunge telegraph)
- * - Sunstone Canyon: 5 heavy Sandstone Golems (high HP, orange ground-slam shockwave ring)
- * - Frostpeak Summit: 5 hovering Frost Wisps (orbit ridges, dodgeable ice bolts, vulnerable to Gust Blast & dive-attacks)
+ * Modular, zero-allocation enemy & 3-weapon elemental combat system across all 4 Windcrest realms:
+ * - Emerald Coast: 5 nimble Moss Stalkers
+ * - Sunstone Canyon: 5 heavy Sandstone Golems
+ * - Frostpeak Summit: 5 hovering Frost Wisps
+ * - Skybound Archipelago: 4 agile crystal-ring Sky Sentinels
  *
- * Strictly distance-culled beyond 75m, zero extra PointLights, instanced bodies/HP bars/projectiles/orbs,
- * and a single shared vertex-colored particle pool for dust bursts, hit sparks, and death shatters.
+ * Supports Wind Blade 3-hit + Plunge Slam, Sun Bow Solar Arrows (normal & charged),
+ * Frost Staff Freeze (translucent crystalline ice prisons for 3.5s), and Frost Shatter
+ * burst combos with pooled tumbling 3D ice shards. Zero extra PointLights, zero idle draw calls.
  */
 export class EnemyManager {
   private readonly enemies: EnemyEntity[] = [];
@@ -208,17 +251,25 @@ export class EnemyManager {
   private readonly sentinelBody: THREE.InstancedMesh;
   private readonly sentinelAura: THREE.InstancedMesh;
 
+  // Pooled Translucent Frost-Freeze Ice Blocks & Shatter Shards (0 draw calls when idle)
+  private readonly icePrisonMesh: THREE.InstancedMesh;
+  private readonly iceShardMesh: THREE.InstancedMesh;
+  private readonly iceShards: IceShard[] = [];
+
   // Instanced World-Space HP Bars (visible ONLY when damaged!)
   private readonly hpBarBg: THREE.InstancedMesh;
   private readonly hpBarFill: THREE.InstancedMesh;
 
-  // Soft Target Lock-On Reticle (1 draw call, hidden when no target within 10m)
+  // Soft Target Lock-On Reticle (1 draw call, hidden when no target in range)
   private readonly lockReticle: THREE.Mesh;
+  private readonly lockReticleMat: THREE.MeshBasicMaterial;
   private lockedEnemyId = -1;
 
   // Pooled Combat Projectiles & Shockwave Rings
   private readonly gustMesh: THREE.InstancedMesh;
   private readonly gustProjs: GustProjectile[] = [];
+  private readonly solarArrowMesh: THREE.InstancedMesh;
+  private readonly solarArrows: SolarArrow[] = [];
   private readonly iceBoltMesh: THREE.InstancedMesh;
   private readonly iceBolts: IceBolt[] = [];
   private readonly shockwaveMesh: THREE.InstancedMesh;
@@ -244,6 +295,8 @@ export class EnemyManager {
   private readonly tmpColor = new THREE.Color();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpDir = new THREE.Vector3();
+  private readonly upAxis = new THREE.Vector3(0, 1, 0);
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
   private readonly colorWhite = new THREE.Color(0xffffff);
@@ -255,6 +308,7 @@ export class EnemyManager {
   private readonly colorWispStagger = new THREE.Color(0xffd066);
   private readonly colorSentinelCore = new THREE.Color(0x64faff);
   private readonly colorOwlStun = new THREE.Color(0x52f8ff);
+  private readonly colorFrozen = new THREE.Color(0x76e8ff);
 
   constructor(scene: THREE.Scene, particleTexture: THREE.Texture, audio: AudioManager) {
     this.audio = audio;
@@ -361,6 +415,7 @@ export class EnemyManager {
         lungeHitDone: false,
         slamDone: false,
         staggerDropY: 0,
+        frozenTimer: 0,
         essenceDrops: 2,
       });
     }
@@ -394,6 +449,7 @@ export class EnemyManager {
         lungeHitDone: false,
         slamDone: false,
         staggerDropY: 0,
+        frozenTimer: 0,
         essenceDrops: 4,
       });
     }
@@ -428,6 +484,7 @@ export class EnemyManager {
         lungeHitDone: false,
         slamDone: false,
         staggerDropY: 0,
+        frozenTimer: 0,
         essenceDrops: 3,
       });
     }
@@ -466,7 +523,59 @@ export class EnemyManager {
         lungeHitDone: false,
         slamDone: false,
         staggerDropY: 0,
+        frozenTimer: 0,
         essenceDrops: 4,
+      });
+    }
+
+    // --- 2.5. Pooled Translucent Ice Prisons (Frost Staff) & Shatter Shards (0 draw calls when idle) ---
+    const prisonGeom = new THREE.CylinderGeometry(0.84, 1.02, 1.0, 6);
+    prisonGeom.translate(0, 0.5, 0);
+    const prisonMat = new THREE.MeshStandardMaterial({
+      color: 0xa4f4ff,
+      emissive: 0x3ec8f8,
+      emissiveIntensity: 0.48,
+      roughness: 0.16,
+      metalness: 0.12,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    });
+    this.icePrisonMesh = this.createEnemyInstancedMesh(prisonGeom, prisonMat, this.enemies.length);
+    this.icePrisonMesh.renderOrder = 4;
+    scene.add(this.icePrisonMesh);
+
+    const shardGeom = new THREE.OctahedronGeometry(0.24, 0);
+    shardGeom.scale(0.62, 1.48, 0.52);
+    const shardMat = new THREE.MeshBasicMaterial({
+      color: 0xc2f8ff,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.iceShardMesh = this.createEnemyInstancedMesh(shardGeom, shardMat, MAX_ICE_SHARDS);
+    this.iceShardMesh.renderOrder = 6;
+    scene.add(this.iceShardMesh);
+    for (let i = 0; i < MAX_ICE_SHARDS; i++) {
+      this.iceShards.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        vrx: 0,
+        vry: 0,
+        life: 0,
+        maxLife: 0.7,
+        scale: 1,
       });
     }
 
@@ -497,7 +606,7 @@ export class EnemyManager {
 
     // --- 4. Soft Target Lock-On Reticle Ring ---
     const reticleGeom = new THREE.RingGeometry(0.64, 0.78, 24);
-    const reticleMat = new THREE.MeshBasicMaterial({
+    this.lockReticleMat = new THREE.MeshBasicMaterial({
       color: 0x62f8ef,
       transparent: true,
       opacity: 0.85,
@@ -506,12 +615,12 @@ export class EnemyManager {
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
-    this.lockReticle = new THREE.Mesh(reticleGeom, reticleMat);
+    this.lockReticle = new THREE.Mesh(reticleGeom, this.lockReticleMat);
     this.lockReticle.visible = false;
     this.lockReticle.renderOrder = 8;
     scene.add(this.lockReticle);
 
-    // --- 5. Pooled Player Gust Blast Projectiles ---
+    // --- 5. Pooled Player Gust Blast & Sun Bow Solar Arrow Projectiles ---
     const gustCore = new THREE.OctahedronGeometry(0.36, 0);
     const gustHalo = new THREE.TorusGeometry(0.56, 0.075, 5, 14);
     const gustMerged = buildColoredMergedGeometry([
@@ -534,6 +643,44 @@ export class EnemyManager {
     scene.add(this.gustMesh);
     for (let i = 0; i < MAX_GUST_PROJ; i++) {
       this.gustProjs.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0 });
+    }
+
+    const arrowTipG = new THREE.ConeGeometry(0.16, 0.56, 5);
+    const arrowShaftG = new THREE.CylinderGeometry(0.055, 0.032, 1.35, 5);
+    const arrowFletchG = new THREE.OctahedronGeometry(0.18, 0);
+    const arrowMerged = buildColoredMergedGeometry([
+      { geometry: arrowTipG, matrix: new THREE.Matrix4().makeTranslation(0, 0.72, 0), color: 0xfff8b8 },
+      { geometry: arrowShaftG, matrix: new THREE.Matrix4().makeTranslation(0, -0.05, 0), color: 0xffc842 },
+      { geometry: arrowFletchG, matrix: new THREE.Matrix4().makeTranslation(0, -0.68, 0), color: 0xff9428 },
+    ]);
+    arrowTipG.dispose();
+    arrowShaftG.dispose();
+    arrowFletchG.dispose();
+
+    const arrowMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    this.solarArrowMesh = this.createEnemyInstancedMesh(arrowMerged, arrowMat, MAX_SOLAR_ARROWS);
+    this.solarArrowMesh.renderOrder = 6;
+    scene.add(this.solarArrowMesh);
+    for (let i = 0; i < MAX_SOLAR_ARROWS; i++) {
+      this.solarArrows.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        charged: false,
+      });
     }
 
     // --- 6. Pooled Frost Wisp Ice Bolts ---
@@ -924,31 +1071,34 @@ export class EnemyManager {
   }
 
   /**
-   * Finds the closest alive enemy within 10m in front of the player for soft lock-on.
+   * Finds the closest alive enemy within `maxRange` in front of the player for soft lock-on.
    * Writes the enemy's 3D center mass into `outPos` (zero allocations).
    */
   public getSoftLockTarget(
     playerPos: THREE.Vector3,
     fwdX: number,
     fwdZ: number,
-    outPos: THREE.Vector3
+    outPos: THREE.Vector3,
+    maxRange = LOCK_ON_RANGE
   ): boolean {
     let bestEnemy: EnemyEntity | null = null;
     let bestScore = Infinity;
+    const maxRangeSq = maxRange * maxRange;
+    const maxVertical = maxRange > 14 ? 22.0 : 7.5;
 
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.alive) continue;
-      if (Math.abs(e.y - playerPos.y) > 7.5) continue;
+      if (Math.abs(e.y - playerPos.y) > maxVertical) continue;
       const dx = e.x - playerPos.x;
       const dz = e.z - playerPos.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq > LOCK_ON_RANGE_SQ || distSq < 0.0001) continue;
+      if (distSq > maxRangeSq || distSq < 0.0001) continue;
 
       const dist = Math.sqrt(distSq);
       const dot = (dx * fwdX + dz * fwdZ) / dist;
-      // Accept targets in front cone (> 0.12) OR very close within 4.5m so melee feels forgiving
-      if (dot < 0.12 && dist > 4.5) continue;
+      const minDot = maxRange > 14 ? 0.42 : 0.12;
+      if (dot < minDot && dist > 4.5) continue;
 
       const score = dist * (1.25 - Math.max(0, dot) * 0.45);
       if (score < bestScore) {
@@ -992,7 +1142,65 @@ export class EnemyManager {
   }
 
   /**
-   * Applies 3-hit melee combo or aerial dive-attack hit detection with knockback & hit-stop.
+   * Triggers a high-damage Frost Shatter burst when hitting a frozen enemy with Wind Blade or Plunge Slam!
+   */
+  private triggerFrostShatter(e: EnemyEntity, dirX: number, dirZ: number): void {
+    e.frozenTimer = 0;
+    const isHover = e.type === 'wisp' || e.type === 'sentinel';
+    const burstY = isHover ? e.y : e.y + e.height * 0.56;
+    const shatterBonus = Math.round(58 * this.meleeDamageMultiplier);
+
+    this.spawnIceShards(e.x, burstY, e.z, 16);
+    this.spawnParticles(e.x, burstY, e.z, 22, 0.72, 0.96, 1.0, 8.2);
+    this.audio.playFrostShatter();
+    nativeBridge.hapticHeavy();
+    this.hooks?.onHitStop(0.055, 0.28);
+    this.hooks?.onFrostShatter?.();
+
+    this.damageEnemy(e, shatterBonus, dirX, dirZ, 15.0, true);
+
+    // Small 3.8m radial shatter AoE splashing adjacent foes
+    const splashDmg = Math.round(26 * this.meleeDamageMultiplier);
+    for (let j = 0; j < this.enemies.length; j++) {
+      const other = this.enemies[j];
+      if (!other.alive || other.id === e.id) continue;
+      const sdx = other.x - e.x;
+      const sdz = other.z - e.z;
+      const sDistSq = sdx * sdx + sdz * sdz;
+      if (sDistSq > 3.8 * 3.8 || Math.abs(other.y - e.y) > 3.6) continue;
+      const sDist = Math.max(0.1, Math.sqrt(sDistSq));
+      this.damageEnemy(other, splashDmg, sdx / sDist, sdz / sDist, 9.5, false);
+    }
+  }
+
+  private spawnIceShards(x: number, y: number, z: number, count: number): void {
+    let spawned = 0;
+    for (let i = 0; i < MAX_ICE_SHARDS && spawned < count; i++) {
+      const s = this.iceShards[i];
+      if (s.active) continue;
+      const a = (spawned / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.5;
+      const spd = 4.2 + Math.random() * 5.6;
+      s.active = true;
+      s.x = x + (Math.random() - 0.5) * 0.55;
+      s.y = y + (Math.random() - 0.5) * 0.55;
+      s.z = z + (Math.random() - 0.5) * 0.55;
+      s.vx = Math.cos(a) * spd;
+      s.vy = 3.2 + Math.random() * 5.8;
+      s.vz = Math.sin(a) * spd;
+      s.rx = Math.random() * Math.PI * 2;
+      s.ry = Math.random() * Math.PI * 2;
+      s.rz = Math.random() * Math.PI * 2;
+      s.vrx = (Math.random() - 0.5) * 14.0;
+      s.vry = (Math.random() - 0.5) * 14.0;
+      s.maxLife = 0.52 + Math.random() * 0.34;
+      s.life = s.maxLife;
+      s.scale = 0.72 + Math.random() * 0.65;
+      spawned++;
+    }
+  }
+
+  /**
+   * Applies 3-hit melee combo or aerial dive-attack hit detection with Frost Shatter, knockback & hit-stop.
    */
   public handleMeleeSwing(
     origin: THREE.Vector3,
@@ -1007,6 +1215,7 @@ export class EnemyManager {
     const fwdX = Math.sin(facingYaw);
     const fwdZ = Math.cos(facingYaw);
     let anyHit = false;
+    let anyShatter = false;
 
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
@@ -1028,26 +1237,31 @@ export class EnemyManager {
         if (dot < -0.1) continue;
       }
 
-      // Frost Wisps & Sky Sentinels take bonus damage & stagger from aerial dive-attacks!
       const dmg = isDive && isHover ? Math.round(baseDmg * 1.8) : baseDmg;
       const dirX = dist > 0.05 ? dx / dist : fwdX;
       const dirZ = dist > 0.05 ? dz / dist : fwdZ;
+      const wasFrozen = e.frozenTimer > 0;
       this.damageEnemy(e, dmg, dirX, dirZ, knockForce, isDive && isHover);
+      if (wasFrozen) {
+        this.triggerFrostShatter(e, dirX, dirZ);
+        anyShatter = true;
+      }
       anyHit = true;
     }
 
-    if (anyHit) {
+    if (anyHit && !anyShatter) {
       this.audio.playHitImpact(comboStep === 2 || isDive);
       this.hooks?.onHitStop(0.035, comboStep === 2 || isDive ? 0.16 : 0.09);
     }
   }
 
   /**
-   * Radial cyan wind shockwave AoE burst when landing a Mid-Air Plunge Slam.
+   * Radial cyan wind shockwave AoE burst when landing a Mid-Air Plunge Slam (shatters frozen foes!).
    */
   public handleDiveLand(origin: THREE.Vector3): void {
     this.spawnParticles(origin.x, origin.y + 0.35, origin.z, 26, 0.38, 0.98, 1.0, 7.2);
     let anyHit = false;
+    let anyShatter = false;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.alive) continue;
@@ -1060,11 +1274,107 @@ export class EnemyManager {
       const dist = Math.max(0.1, Math.sqrt(distSq));
       const isHover = e.type === 'wisp' || e.type === 'sentinel';
       const dmg = Math.round((isHover ? 52 : 40) * this.meleeDamageMultiplier);
+      const wasFrozen = e.frozenTimer > 0;
       this.damageEnemy(e, dmg, dx / dist, dz / dist, 16.5, isHover);
+      if (wasFrozen) {
+        this.triggerFrostShatter(e, dx / dist, dz / dist);
+        anyShatter = true;
+      }
       anyHit = true;
     }
-    if (anyHit) {
-      this.hooks?.onHitStop(0.04, 0.28);
+    if (!anyShatter) {
+      this.hooks?.onHitStop(anyHit ? 0.04 : 0, anyHit ? 0.28 : 0.18);
+    }
+  }
+
+  /**
+   * Launches a pooled fast glowing golden Sun Bow solar arrow (snipes aerial foes & Boss Shield Crystals).
+   */
+  public spawnSolarArrow(
+    origin: THREE.Vector3,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    charged: boolean
+  ): void {
+    for (let i = 0; i < MAX_SOLAR_ARROWS; i++) {
+      const a = this.solarArrows[i];
+      if (a.active) continue;
+      const spd = charged ? 48.0 : 38.0;
+      a.active = true;
+      a.x = origin.x;
+      a.y = origin.y;
+      a.z = origin.z;
+      a.vx = dirX * spd;
+      a.vy = dirY * spd;
+      a.vz = dirZ * spd;
+      a.life = 1.6;
+      a.charged = charged;
+      this.spawnParticles(origin.x, origin.y, origin.z, charged ? 10 : 5, 1.0, 0.88, 0.36, 3.6);
+      return;
+    }
+  }
+
+  /**
+   * Casts the Frost Staff's short-range sweeping ice wave, freezing normal foes solid for 3.5s!
+   */
+  public handleFrostWave(origin: THREE.Vector3, facingYaw: number): void {
+    const reach = 7.6 + this.meleeReachBonus;
+    const chillDmg = Math.round(16 * this.meleeDamageMultiplier);
+    const fwdX = Math.sin(facingYaw);
+    const fwdZ = Math.cos(facingYaw);
+
+    this.spawnParticles(
+      origin.x + fwdX * 1.8,
+      origin.y + 1.0,
+      origin.z + fwdZ * 1.8,
+      18,
+      0.56,
+      0.92,
+      1.0,
+      6.4
+    );
+
+    let frozeAny = false;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.alive) continue;
+      const dx = e.x - origin.x;
+      const dz = e.z - origin.z;
+      const maxR = reach + e.radius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq > maxR * maxR) continue;
+      if (Math.abs(e.y - origin.y) > 4.2) continue;
+
+      const dist = Math.sqrt(distSq);
+      if (dist > 2.2) {
+        const dot = (dx * fwdX + dz * fwdZ) / dist;
+        if (dot < 0.36) continue;
+      }
+
+      const dirX = dist > 0.05 ? dx / dist : fwdX;
+      const dirZ = dist > 0.05 ? dz / dist : fwdZ;
+      this.damageEnemy(e, chillDmg, dirX, dirZ, 2.2, false);
+      if (e.alive) {
+        e.frozenTimer = FREEZE_DURATION;
+        e.vx = 0;
+        e.vz = 0;
+        e.aiState = 'recover';
+        e.stateTimer = 0.4;
+        e.lungeHitDone = false;
+        e.slamDone = false;
+        if (e.type === 'wisp' || e.type === 'sentinel') {
+          e.staggerDropY = 1.45;
+        }
+        const burstY = e.type === 'wisp' || e.type === 'sentinel' ? e.y : e.y + e.height * 0.55;
+        this.spawnParticles(e.x, burstY, e.z, 12, 0.68, 0.96, 1.0, 4.2);
+        frozeAny = true;
+      }
+    }
+
+    if (frozeAny) {
+      nativeBridge.hapticMedium();
+      this.hooks?.onHitStop(0.025, 0.1);
     }
   }
 
@@ -1096,17 +1406,24 @@ export class EnemyManager {
   }
 
   /**
-   * Spawns trailing dust & amber sparks during a Downhill Slope Slide.
+   * Spawns trailing dust & amber sparks during a Downhill Slope Slide, Wall-Run, or Bridge Grind.
    */
   public spawnSlideSparks(origin: THREE.Vector3): void {
     this.spawnParticles(origin.x, origin.y + 0.14, origin.z, 5, 0.96, 0.84, 0.56, 3.2);
   }
 
   /**
-   * Spawns a crisp swirling cyan wind burst for Wind Vault double-jump and Wind Elevator ascent.
+   * Spawns a crisp swirling cyan wind burst for Wind Vault double-jump, Grapple zip, and Wind Elevator.
    */
   public spawnWindBurst(origin: THREE.Vector3, count = 12): void {
     this.spawnParticles(origin.x, origin.y + 0.25, origin.z, count, 0.42, 0.98, 1.0, 4.4);
+  }
+
+  /**
+   * Spawns a celebratory golden spark burst on clean 360° Hoverboard Air Spin landing!
+   */
+  public spawnGoldenBurst(origin: THREE.Vector3): void {
+    this.spawnParticles(origin.x, origin.y + 0.32, origin.z, 18, 1.0, 0.88, 0.34, 5.6);
   }
 
   /**
@@ -1122,11 +1439,13 @@ export class EnemyManager {
   public resetAllAggro(): void {
     for (let i = 0; i < MAX_ICE_BOLTS; i++) this.iceBolts[i].active = false;
     for (let i = 0; i < MAX_SHOCKWAVES; i++) this.shockwaves[i].active = false;
+    for (let i = 0; i < MAX_SOLAR_ARROWS; i++) this.solarArrows[i].active = false;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.alive) continue;
       e.aiState = 'patrol';
       e.stateTimer = 0;
+      e.frozenTimer = 0;
       e.attackCooldown = 1.2;
       e.vx = 0;
       e.vz = 0;
@@ -1279,12 +1598,29 @@ export class EnemyManager {
     camera: THREE.PerspectiveCamera,
     dt: number,
     elapsedTime: number,
-    paused: boolean
+    paused: boolean,
+    activeWeapon: 'blade' | 'bow' | 'staff' = 'blade'
   ): void {
-    // 1. Soft Lock-On Reticle update (smoothly tracks closest enemy within 10m)
-    const fwdX = Math.sin(playerFacingYaw);
-    const fwdZ = Math.cos(playerFacingYaw);
-    const hasTarget = this.getSoftLockTarget(playerPos, fwdX, fwdZ, this.tmpVec);
+    // 1. Soft Lock-On Reticle update (36m camera-ahead for Sun Bow, 10m for Blade/Staff)
+    let lockFwdX = Math.sin(playerFacingYaw);
+    let lockFwdZ = Math.cos(playerFacingYaw);
+    let lockRange = LOCK_ON_RANGE;
+    if (activeWeapon === 'bow') {
+      camera.getWorldDirection(this.tmpDir);
+      const horizLen = Math.hypot(this.tmpDir.x, this.tmpDir.z);
+      if (horizLen > 0.01) {
+        lockFwdX = this.tmpDir.x / horizLen;
+        lockFwdZ = this.tmpDir.z / horizLen;
+      }
+      lockRange = 36.0;
+      this.lockReticleMat.color.setHex(0xffd65c);
+    } else if (activeWeapon === 'staff') {
+      this.lockReticleMat.color.setHex(0x82f2ff);
+    } else {
+      this.lockReticleMat.color.setHex(0x62f8ef);
+    }
+
+    const hasTarget = this.getSoftLockTarget(playerPos, lockFwdX, lockFwdZ, this.tmpVec, lockRange);
     this.lockReticle.visible = hasTarget;
     if (hasTarget) {
       this.lockReticle.position.copy(this.tmpVec);
@@ -1301,6 +1637,7 @@ export class EnemyManager {
     let anyGolemVis = false;
     let anyWispVis = false;
     let anySentinelVis = false;
+    let anyIcePrisonVis = false;
     let anyHpBarVis = false;
 
     this.tmpQuat.copy(camera.quaternion);
@@ -1334,6 +1671,7 @@ export class EnemyManager {
             e.hitFlashTimer = 0;
             e.stunFlashTimer = 0;
             e.staggerDropY = 0;
+            e.frozenTimer = 0;
           }
         }
         this.hideEnemySlot(e, i);
@@ -1357,19 +1695,26 @@ export class EnemyManager {
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
       if (e.stunFlashTimer > 0) e.stunFlashTimer = Math.max(0, e.stunFlashTimer - dt);
 
-      // Apply damped knockback physics
-      if (e.vx !== 0 || e.vz !== 0) {
-        e.x += e.vx * dt;
-        e.z += e.vz * dt;
-        const dampK = Math.exp(-8.5 * dt);
-        e.vx *= dampK;
-        e.vz *= dampK;
-        if (Math.abs(e.vx) < 0.04) e.vx = 0;
-        if (Math.abs(e.vz) < 0.04) e.vz = 0;
-      }
+      const isFrozen = e.frozenTimer > 0;
+      if (isFrozen) {
+        e.frozenTimer = Math.max(0, e.frozenTimer - dt);
+        e.vx = 0;
+        e.vz = 0;
+      } else {
+        // Apply damped knockback physics
+        if (e.vx !== 0 || e.vz !== 0) {
+          e.x += e.vx * dt;
+          e.z += e.vz * dt;
+          const dampK = Math.exp(-8.5 * dt);
+          e.vx *= dampK;
+          e.vz *= dampK;
+          if (Math.abs(e.vx) < 0.04) e.vx = 0;
+          if (Math.abs(e.vz) < 0.04) e.vz = 0;
+        }
 
-      // Run species-specific AI
-      this.updateEnemyAI(e, playerPos, pdx, pdz, dist, dt, elapsedTime);
+        // Run species-specific AI
+        this.updateEnemyAI(e, playerPos, pdx, pdz, dist, dt, elapsedTime);
+      }
 
       // Ground or hover height update
       const groundY =
@@ -1377,25 +1722,48 @@ export class EnemyManager {
           ? e.fixedBaseY
           : Math.max(getTerrainHeight(e.x, e.z), WATER_LEVEL + 0.1);
       if (e.type === 'wisp' || e.type === 'sentinel') {
-        const dropTarget = e.aiState === 'stagger' ? (e.type === 'sentinel' ? 1.35 : 1.85) : 0;
+        const dropTarget =
+          isFrozen || e.aiState === 'stagger' ? (e.type === 'sentinel' ? 1.35 : 1.85) : 0;
         e.staggerDropY += (dropTarget - e.staggerDropY) * Math.min(1, dt * 7);
-        const hoverBob = e.aiState === 'stagger' ? Math.sin(elapsedTime * 18) * 0.08 : Math.sin(elapsedTime * 2.6 + e.id) * 0.28;
+        const hoverBob = isFrozen
+          ? 0
+          : e.aiState === 'stagger'
+            ? Math.sin(elapsedTime * 18) * 0.08
+            : Math.sin(elapsedTime * 2.6 + e.id) * 0.28;
         const baseHover = e.type === 'sentinel' ? 2.25 : 2.65;
         e.y = groundY + baseHover - e.staggerDropY + hoverBob;
       } else {
         e.y = groundY;
       }
 
-      // Write instanced transforms + hit-flash / telegraph / Owl cyan stun colors
+      // Translucent Crystalline Ice Prison around frozen enemies (0 draw calls when none frozen)
+      if (isFrozen) {
+        anyIcePrisonVis = true;
+        const isHover = e.type === 'wisp' || e.type === 'sentinel';
+        const prisonY = isHover ? e.y - 1.05 : e.y - 0.05;
+        const prisonR = e.radius * 1.48;
+        const prisonH = isHover ? 2.15 : e.height + 0.42;
+        const thawScale = e.frozenTimer < 0.35 ? clamp(e.frozenTimer / 0.35, 0.25, 1.0) : 1.0;
+        this.dummy.position.set(e.x, prisonY, e.z);
+        this.dummy.rotation.set(0, e.yaw + 0.3, 0);
+        this.dummy.scale.set(prisonR * thawScale, prisonH * thawScale, prisonR * thawScale);
+        this.dummy.updateMatrix();
+        this.icePrisonMesh.setMatrixAt(i, this.dummy.matrix);
+      } else {
+        this.icePrisonMesh.setMatrixAt(i, this.zeroMatrix);
+      }
+
+      // Write instanced transforms + hit-flash / frozen / telegraph / Owl cyan stun colors
       const isFlashing = e.hitFlashTimer > 0;
       const isOwlStun = e.stunFlashTimer > 0;
-      const isTelegraph = e.aiState === 'telegraph';
+      const isTelegraph = !isFrozen && e.aiState === 'telegraph';
       const telegraphPulse = isTelegraph ? 0.55 + 0.45 * Math.sin(elapsedTime * 28) : 0;
 
       if (e.type === 'stalker') {
         anyStalkerVis = true;
-        const hop =
-          e.aiState === 'chase'
+        const hop = isFrozen
+          ? 0
+          : e.aiState === 'chase'
             ? Math.abs(Math.sin(elapsedTime * 11 + e.id)) * 0.22
             : e.aiState === 'patrol'
               ? Math.abs(Math.sin(elapsedTime * 6 + e.id)) * 0.08
@@ -1406,7 +1774,7 @@ export class EnemyManager {
         this.dummy.rotation.set(
           e.aiState === 'attack' ? 0.22 : isTelegraph ? -0.18 : 0,
           e.yaw,
-          isOwlStun ? Math.sin(elapsedTime * 24) * 0.16 : 0
+          isOwlStun && !isFrozen ? Math.sin(elapsedTime * 24) * 0.16 : 0
         );
         this.dummy.scale.set(1.0, crouchY, stretchZ);
         this.dummy.updateMatrix();
@@ -1415,6 +1783,8 @@ export class EnemyManager {
 
         if (isFlashing) {
           this.tmpColor.setRGB(3.6, 3.6, 3.6);
+        } else if (isFrozen) {
+          this.tmpColor.setRGB(0.62, 1.18, 1.55);
         } else if (isOwlStun) {
           const sPulse = 1.35 + 0.45 * Math.sin(elapsedTime * 18);
           this.tmpColor.setRGB(0.45 * sPulse, 1.55 * sPulse, 1.75 * sPulse);
@@ -1427,19 +1797,31 @@ export class EnemyManager {
         this.stalkerBody.setColorAt(e.typeSlot, this.tmpColor);
 
         this.tmpColor.copy(
-          isFlashing ? this.colorFlash : isOwlStun ? this.colorOwlStun : isTelegraph ? this.colorTelegraph : this.colorStalkerEye
+          isFlashing
+            ? this.colorFlash
+            : isFrozen
+              ? this.colorFrozen
+              : isOwlStun
+                ? this.colorOwlStun
+                : isTelegraph
+                  ? this.colorTelegraph
+                  : this.colorStalkerEye
         );
         this.stalkerGlow.setColorAt(e.typeSlot, this.tmpColor);
       } else if (e.type === 'golem') {
         anyGolemVis = true;
-        const stomp = e.aiState === 'chase' ? Math.abs(Math.sin(elapsedTime * 5.2 + e.id)) * 0.14 : 0;
+        const stomp = !isFrozen && e.aiState === 'chase' ? Math.abs(Math.sin(elapsedTime * 5.2 + e.id)) * 0.14 : 0;
         const lift = isTelegraph ? 0.42 * (1 - e.stateTimer / 0.78) : 0;
         const slamSquash = e.aiState === 'attack' ? 0.84 : 1.0;
         this.dummy.position.set(e.x, e.y + stomp + lift, e.z);
         this.dummy.rotation.set(
           isTelegraph ? -0.15 : e.aiState === 'attack' ? 0.16 : 0,
           e.yaw,
-          isOwlStun ? Math.sin(elapsedTime * 22) * 0.12 : e.aiState === 'chase' ? Math.sin(elapsedTime * 5.2 + e.id) * 0.06 : 0
+          isOwlStun && !isFrozen
+            ? Math.sin(elapsedTime * 22) * 0.12
+            : !isFrozen && e.aiState === 'chase'
+              ? Math.sin(elapsedTime * 5.2 + e.id) * 0.06
+              : 0
         );
         this.dummy.scale.set(1.0, slamSquash, 1.0);
         this.dummy.updateMatrix();
@@ -1448,6 +1830,8 @@ export class EnemyManager {
 
         if (isFlashing) {
           this.tmpColor.setRGB(3.4, 3.4, 3.4);
+        } else if (isFrozen) {
+          this.tmpColor.setRGB(0.62, 1.18, 1.55);
         } else if (isOwlStun) {
           const sPulse = 1.3 + 0.45 * Math.sin(elapsedTime * 18);
           this.tmpColor.setRGB(0.45 * sPulse, 1.55 * sPulse, 1.75 * sPulse);
@@ -1460,15 +1844,27 @@ export class EnemyManager {
         this.golemBody.setColorAt(e.typeSlot, this.tmpColor);
 
         this.tmpColor.copy(
-          isFlashing ? this.colorFlash : isOwlStun ? this.colorOwlStun : isTelegraph ? this.colorTelegraph : this.colorGolemCore
+          isFlashing
+            ? this.colorFlash
+            : isFrozen
+              ? this.colorFrozen
+              : isOwlStun
+                ? this.colorOwlStun
+                : isTelegraph
+                  ? this.colorTelegraph
+                  : this.colorGolemCore
         );
         this.golemGlow.setColorAt(e.typeSlot, this.tmpColor);
       } else if (e.type === 'wisp') {
         anyWispVis = true;
-        const spin = elapsedTime * (isTelegraph ? 8.5 : e.aiState === 'stagger' ? 1.0 : 2.1) + e.id;
+        const spin = isFrozen ? e.yaw : elapsedTime * (isTelegraph ? 8.5 : e.aiState === 'stagger' ? 1.0 : 2.1) + e.id;
         this.dummy.position.set(e.x, e.y, e.z);
         this.dummy.rotation.set(
-          e.aiState === 'stagger' ? Math.sin(elapsedTime * 16) * 0.4 : 0.12 * Math.sin(elapsedTime * 2 + e.id),
+          isFrozen
+            ? 0
+            : e.aiState === 'stagger'
+              ? Math.sin(elapsedTime * 16) * 0.4
+              : 0.12 * Math.sin(elapsedTime * 2 + e.id),
           spin,
           0
         );
@@ -1477,12 +1873,18 @@ export class EnemyManager {
         this.dummy.updateMatrix();
         this.wispBody.setMatrixAt(e.typeSlot, this.dummy.matrix);
 
-        this.dummy.rotation.set(Math.sin(elapsedTime * 2.2 + e.id) * 0.4, -spin * 1.4, Math.cos(elapsedTime * 2 + e.id) * 0.4);
+        this.dummy.rotation.set(
+          isFrozen ? 0.2 : Math.sin(elapsedTime * 2.2 + e.id) * 0.4,
+          -spin * 1.4,
+          isFrozen ? 0 : Math.cos(elapsedTime * 2 + e.id) * 0.4
+        );
         this.dummy.updateMatrix();
         this.wispAura.setMatrixAt(e.typeSlot, this.dummy.matrix);
 
         if (isFlashing) {
           this.tmpColor.setRGB(3.6, 3.6, 3.6);
+        } else if (isFrozen) {
+          this.tmpColor.setRGB(0.68, 1.25, 1.65);
         } else if (isOwlStun) {
           this.tmpColor.copy(this.colorOwlStun);
         } else if (e.aiState === 'stagger') {
@@ -1491,15 +1893,27 @@ export class EnemyManager {
           this.tmpColor.copy(this.colorWhite);
         }
         this.wispBody.setColorAt(e.typeSlot, this.tmpColor);
-        this.tmpColor.copy(isFlashing || isTelegraph ? this.colorFlash : isOwlStun ? this.colorOwlStun : this.colorWispCore);
+        this.tmpColor.copy(
+          isFlashing || isTelegraph
+            ? this.colorFlash
+            : isFrozen
+              ? this.colorFrozen
+              : isOwlStun
+                ? this.colorOwlStun
+                : this.colorWispCore
+        );
         this.wispAura.setColorAt(e.typeSlot, this.tmpColor);
       } else {
         // Sky Sentinel (agile floating crystal-ring guardian patrolling Sky Islands)
         anySentinelVis = true;
-        const spin = elapsedTime * (isTelegraph ? 10.5 : e.aiState === 'stagger' ? 1.2 : 2.8) + e.id;
+        const spin = isFrozen ? e.yaw : elapsedTime * (isTelegraph ? 10.5 : e.aiState === 'stagger' ? 1.2 : 2.8) + e.id;
         this.dummy.position.set(e.x, e.y, e.z);
         this.dummy.rotation.set(
-          e.aiState === 'stagger' ? Math.sin(elapsedTime * 18) * 0.38 : 0.14 * Math.sin(elapsedTime * 2.5 + e.id),
+          isFrozen
+            ? 0
+            : e.aiState === 'stagger'
+              ? Math.sin(elapsedTime * 18) * 0.38
+              : 0.14 * Math.sin(elapsedTime * 2.5 + e.id),
           spin,
           0
         );
@@ -1508,12 +1922,18 @@ export class EnemyManager {
         this.dummy.updateMatrix();
         this.sentinelBody.setMatrixAt(e.typeSlot, this.dummy.matrix);
 
-        this.dummy.rotation.set(Math.sin(elapsedTime * 3.1 + e.id) * 0.55, -spin * 1.65, Math.cos(elapsedTime * 2.6 + e.id) * 0.55);
+        this.dummy.rotation.set(
+          isFrozen ? 0.25 : Math.sin(elapsedTime * 3.1 + e.id) * 0.55,
+          -spin * 1.65,
+          isFrozen ? 0 : Math.cos(elapsedTime * 2.6 + e.id) * 0.55
+        );
         this.dummy.updateMatrix();
         this.sentinelAura.setMatrixAt(e.typeSlot, this.dummy.matrix);
 
         if (isFlashing) {
           this.tmpColor.setRGB(3.6, 3.6, 3.6);
+        } else if (isFrozen) {
+          this.tmpColor.setRGB(0.68, 1.25, 1.65);
         } else if (isOwlStun) {
           this.tmpColor.copy(this.colorOwlStun);
         } else if (isTelegraph) {
@@ -1526,7 +1946,15 @@ export class EnemyManager {
         }
         this.sentinelBody.setColorAt(e.typeSlot, this.tmpColor);
         this.tmpColor.copy(
-          isFlashing ? this.colorFlash : isTelegraph ? this.colorTelegraph : isOwlStun ? this.colorOwlStun : this.colorSentinelCore
+          isFlashing
+            ? this.colorFlash
+            : isFrozen
+              ? this.colorFrozen
+              : isTelegraph
+                ? this.colorTelegraph
+                : isOwlStun
+                  ? this.colorOwlStun
+                  : this.colorSentinelCore
         );
         this.sentinelAura.setColorAt(e.typeSlot, this.tmpColor);
       }
@@ -1542,7 +1970,6 @@ export class EnemyManager {
         this.dummy.updateMatrix();
         this.hpBarBg.setMatrixAt(i, this.dummy.matrix);
 
-        // Shift fill origin left by 0.63m in camera right axis so it drains cleanly from right to left
         const hpRatio = clamp(e.hp / e.maxHp, 0.02, 1);
         this.dummy.position.set(
           e.x - this.tmpRight.x * 0.63,
@@ -1568,6 +1995,11 @@ export class EnemyManager {
     this.flushEnemyMesh(this.sentinelBody, anySentinelVis);
     this.flushEnemyMesh(this.sentinelAura, anySentinelVis);
 
+    this.icePrisonMesh.visible = anyIcePrisonVis;
+    if (anyIcePrisonVis) {
+      this.icePrisonMesh.instanceMatrix.needsUpdate = true;
+    }
+
     this.hpBarBg.visible = anyHpBarVis;
     this.hpBarFill.visible = anyHpBarVis;
     if (anyHpBarVis) {
@@ -1575,8 +2007,9 @@ export class EnemyManager {
       this.hpBarFill.instanceMatrix.needsUpdate = true;
     }
 
-    // 3. Update Player Gust Blast Projectiles
+    // 3. Update Player Gust Blast & Sun Bow Solar Arrows
     this.updateGustProjectiles(dt, elapsedTime);
+    this.updateSolarArrows(dt);
 
     // 4. Update Frost Wisp & Sky Sentinel Bolts
     this.updateIceBolts(playerPos, dt);
@@ -1587,7 +2020,8 @@ export class EnemyManager {
     // 6. Update Magnetic Aether Essence Orbs
     this.updateEssenceOrbs(playerPos, dt, elapsedTime);
 
-    // 7. Update Pooled Combat & Shatter Particles
+    // 7. Update Pooled Frost Shatter 3D Ice Shards & Combat Particles
+    this.updateIceShards(dt);
     this.updateParticles(dt);
   }
 
@@ -1605,6 +2039,7 @@ export class EnemyManager {
       this.sentinelBody.setMatrixAt(e.typeSlot, this.zeroMatrix);
       this.sentinelAura.setMatrixAt(e.typeSlot, this.zeroMatrix);
     }
+    this.icePrisonMesh.setMatrixAt(globalIdx, this.zeroMatrix);
     this.hpBarBg.setMatrixAt(globalIdx, this.zeroMatrix);
     this.hpBarFill.setMatrixAt(globalIdx, this.zeroMatrix);
   }
@@ -1965,6 +2400,131 @@ export class EnemyManager {
     this.gustMesh.visible = anyActive;
     if (anyActive) {
       this.gustMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private updateSolarArrows(dt: number): void {
+    let anyActive = false;
+    for (let i = 0; i < MAX_SOLAR_ARROWS; i++) {
+      const a = this.solarArrows[i];
+      if (!a.active) {
+        this.solarArrowMesh.setMatrixAt(i, this.zeroMatrix);
+        continue;
+      }
+
+      a.life -= dt;
+      if (a.life <= 0) {
+        a.active = false;
+        this.solarArrowMesh.setMatrixAt(i, this.zeroMatrix);
+        continue;
+      }
+
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+      a.z += a.vz * dt;
+      // Subtle realistic arrow arc gravity (charged arrows fly flatter)
+      a.vy -= (a.charged ? 2.4 : 4.2) * dt;
+
+      const groundY = getTerrainHeight(a.x, a.z);
+      if (a.y < groundY + 0.1) {
+        a.active = false;
+        this.spawnParticles(a.x, groundY + 0.2, a.z, a.charged ? 12 : 7, 1.0, 0.84, 0.34, 4.4);
+        this.solarArrowMesh.setMatrixAt(i, this.zeroMatrix);
+        continue;
+      }
+
+      const baseArrowDmg = Math.round((a.charged ? 44 : 22) * this.meleeDamageMultiplier);
+
+      // External boss & Phase 2 Shield Crystal snipe check!
+      if (this.hooks?.onCheckExternalArrowHit?.(a.x, a.y, a.z, baseArrowDmg, a.charged)) {
+        this.spawnParticles(a.x, a.y, a.z, a.charged ? 18 : 11, 1.0, 0.88, 0.34, 6.2);
+        a.active = false;
+        this.solarArrowMesh.setMatrixAt(i, this.zeroMatrix);
+        continue;
+      }
+
+      // Enemy hit check (1.45x aerial snipe bonus against Frost Wisps & Sky Sentinels!)
+      let hit = false;
+      for (let j = 0; j < this.enemies.length; j++) {
+        const e = this.enemies[j];
+        if (!e.alive) continue;
+        const isHover = e.type === 'wisp' || e.type === 'sentinel';
+        const ey = isHover ? e.y : e.y + e.height * 0.54;
+        const dx = a.x - e.x;
+        const dy = a.y - ey;
+        const dz = a.z - e.z;
+        const hitR = e.radius + (a.charged ? 0.92 : 0.72);
+        if (dx * dx + dy * dy + dz * dz <= hitR * hitR) {
+          const hSpd = Math.max(0.1, Math.hypot(a.vx, a.vz));
+          const dmg = isHover ? Math.round(baseArrowDmg * 1.45) : baseArrowDmg;
+          this.damageEnemy(e, dmg, a.vx / hSpd, a.vz / hSpd, a.charged ? 11.0 : 5.5, isHover || a.charged);
+          this.audio.playHitImpact(a.charged || isHover);
+          this.spawnParticles(a.x, a.y, a.z, a.charged ? 16 : 10, 1.0, 0.86, 0.34, 5.8);
+          this.hooks?.onHitStop(a.charged ? 0.03 : 0.015, a.charged ? 0.14 : 0.07);
+          a.active = false;
+          hit = true;
+          break;
+        }
+      }
+
+      if (hit) {
+        this.solarArrowMesh.setMatrixAt(i, this.zeroMatrix);
+        continue;
+      }
+
+      anyActive = true;
+      this.tmpDir.set(a.vx, a.vy, a.vz).normalize();
+      this.tmpQuat.setFromUnitVectors(this.upAxis, this.tmpDir);
+      this.dummy.position.set(a.x, a.y, a.z);
+      this.dummy.quaternion.copy(this.tmpQuat);
+      const s = a.charged ? 1.42 : 1.0;
+      this.dummy.scale.set(s, a.charged ? 1.55 : 1.15, s);
+      this.dummy.updateMatrix();
+      this.solarArrowMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+
+    this.solarArrowMesh.visible = anyActive;
+    if (anyActive) {
+      this.solarArrowMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private updateIceShards(dt: number): void {
+    let anyActive = false;
+    for (let i = 0; i < MAX_ICE_SHARDS; i++) {
+      const s = this.iceShards[i];
+      if (!s.active) {
+        this.iceShardMesh.setMatrixAt(i, this.zeroMatrix);
+        continue;
+      }
+
+      s.life -= dt;
+      if (s.life <= 0) {
+        s.active = false;
+        this.iceShardMesh.setMatrixAt(i, this.zeroMatrix);
+        continue;
+      }
+
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.z += s.vz * dt;
+      s.vy -= 18.0 * dt;
+      s.rx += s.vrx * dt;
+      s.ry += s.vry * dt;
+
+      const t = clamp(s.life / Math.max(0.01, s.maxLife), 0, 1);
+      const curScale = s.scale * (0.25 + 0.75 * t);
+      anyActive = true;
+      this.dummy.position.set(s.x, s.y, s.z);
+      this.dummy.rotation.set(s.rx, s.ry, s.rz);
+      this.dummy.scale.setScalar(curScale);
+      this.dummy.updateMatrix();
+      this.iceShardMesh.setMatrixAt(i, this.dummy.matrix);
+    }
+
+    this.iceShardMesh.visible = anyActive;
+    if (anyActive) {
+      this.iceShardMesh.instanceMatrix.needsUpdate = true;
     }
   }
 

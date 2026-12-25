@@ -357,9 +357,53 @@ body,
   width: 74px;
   height: 74px;
   font-size: 10px;
-  background: rgba(24, 128, 146, 0.78);
-  border-color: rgba(110, 247, 236, 0.82);
-  box-shadow: 0 6px 22px rgba(32, 206, 202, 0.34);
+  background: rgba(24, 128, 146, 0.82);
+  border-color: rgba(110, 247, 236, 0.84);
+  box-shadow: 0 6px 22px rgba(32, 206, 202, 0.36);
+}
+
+.action-btn--attack[data-weapon="bow"] {
+  background: rgba(182, 118, 24, 0.86);
+  border-color: rgba(255, 224, 108, 0.9);
+  box-shadow: 0 6px 22px rgba(255, 196, 56, 0.4);
+}
+
+.action-btn--attack[data-weapon="staff"] {
+  background: rgba(34, 118, 178, 0.86);
+  border-color: rgba(154, 242, 255, 0.92);
+  box-shadow: 0 6px 22px rgba(96, 224, 255, 0.42);
+}
+
+.action-btn--attack.is-charging {
+  background: rgba(232, 162, 28, 0.94);
+  border-color: #fffbe0;
+  box-shadow: 0 0 24px rgba(255, 214, 72, 0.72);
+}
+
+.action-btn--attack.is-cooldown {
+  opacity: 0.74;
+  background: rgba(18, 30, 44, 0.86);
+  border-color: rgba(154, 242, 255, 0.32);
+}
+
+.weapon-icon {
+  display: none;
+}
+
+.action-btn--attack[data-weapon="blade"] .weapon-icon--blade,
+.action-btn--attack[data-weapon="bow"] .weapon-icon--bow,
+.action-btn--attack[data-weapon="staff"] .weapon-icon--staff {
+  display: block;
+}
+
+.action-btn--attack.is-cooldown .cd-ring-arc {
+  opacity: 0.96;
+  stroke: #8cf2ff;
+}
+
+.action-btn--attack.is-charging .cd-ring-arc {
+  opacity: 0.98;
+  stroke: #ffe670;
 }
 
 .action-btn--jump {
@@ -369,6 +413,24 @@ body,
   height: 56px;
   background: rgba(45, 116, 150, 0.68);
   border-color: rgba(255, 248, 232, 0.54);
+}
+
+.action-btn--grapple {
+  right: 6px;
+  bottom: 152px;
+  width: 58px;
+  height: 58px;
+  min-width: 58px;
+  min-height: 58px;
+  font-size: 9px;
+  background: rgba(16, 156, 178, 0.9);
+  border-color: #c8ffff;
+  color: #f4ffff;
+  box-shadow: 0 0 22px rgba(72, 248, 255, 0.68);
+}
+
+.action-btn--grapple[hidden] {
+  display: none;
 }
 
 .action-btn--roll {
@@ -387,6 +449,30 @@ body,
   height: 56px;
   background: rgba(34, 92, 134, 0.74);
   border-color: rgba(114, 242, 236, 0.66);
+}
+
+.action-btn--weapon {
+  right: 144px;
+  bottom: 72px;
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  font-size: 8px;
+  background: rgba(18, 72, 86, 0.84);
+  border-color: rgba(110, 247, 236, 0.78);
+}
+
+.action-btn--weapon[data-weapon="bow"] {
+  background: rgba(126, 78, 18, 0.88);
+  border-color: rgba(255, 214, 88, 0.86);
+  color: #fff6d6;
+}
+
+.action-btn--weapon[data-weapon="staff"] {
+  background: rgba(26, 76, 126, 0.88);
+  border-color: rgba(146, 238, 255, 0.86);
+  color: #e6fbff;
 }
 
 .action-btn--mount {
@@ -2313,11 +2399,21 @@ body,
   touch-action: manipulation;
 }
 
-/* Watchtower Elevator, Summit Beacon, Boss Challenge & Start Glide Trial Contextual Buttons (zero backdrop-filter) */
+#trial-hud.is-parkour .trial-hud-row {
+  border-color: rgba(82, 255, 222, 0.72);
+  box-shadow: 0 6px 22px rgba(32, 212, 198, 0.36);
+}
+
+#trial-hud.is-parkour .trial-hud-name {
+  color: #6efcf0;
+}
+
+/* Watchtower Elevator, Summit Beacon, Boss Challenge, Glide & Parkour Trial Contextual Buttons (zero backdrop-filter) */
 #btn-ascend-tower,
 #btn-activate-beacon,
 #btn-boss-challenge,
-#btn-start-trial {
+#btn-start-trial,
+#btn-start-parkour {
   pointer-events: auto;
   min-height: 44px;
   min-width: 44px;
@@ -2334,7 +2430,8 @@ body,
 #btn-ascend-tower:active,
 #btn-activate-beacon:active,
 #btn-boss-challenge:active,
-#btn-start-trial:active {
+#btn-start-trial:active,
+#btn-start-parkour:active {
   transform: scale(0.95);
 }
 
@@ -2366,10 +2463,18 @@ body,
   box-shadow: 0 6px 20px rgba(78, 242, 224, 0.45);
 }
 
+#btn-start-parkour {
+  background: linear-gradient(135deg, #2be8c8, #58d8ff);
+  border: 1.5px solid #e8ffff;
+  color: #082026;
+  box-shadow: 0 6px 22px rgba(56, 240, 222, 0.52);
+}
+
 #btn-ascend-tower[hidden],
 #btn-activate-beacon[hidden],
 #btn-boss-challenge[hidden],
-#btn-start-trial[hidden] {
+#btn-start-trial[hidden],
+#btn-start-parkour[hidden] {
   display: none;
 }
 

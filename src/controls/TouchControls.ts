@@ -1,15 +1,19 @@
 import { InputManager } from './InputManager';
+import { type WeaponId } from '../player/CharacterMesh';
 
 const MAX_STICK_RADIUS = 52;
 const SPRINT_THRESHOLD = 0.82;
 const GUST_RING_CIRCUMFERENCE = 2 * Math.PI * 25;
+const ATTACK_RING_CIRCUMFERENCE = 2 * Math.PI * 33;
 
 /**
  * Mobile touch control layer:
  * - Left-screen floating virtual thumbstick (walk + auto-sprint at full tilt)
  * - Right-screen touch-drag orbit camera
- * - Bottom-right ergonomic combat cluster: Attack, Gust Blast (4s CD), Dodge Roll/Glide, Jump
- * Uses Pointer/Touch IDs cleanly so simultaneous move + look + attack/dodge never conflict.
+ * - Bottom-right ergonomic combat & traversal cluster:
+ *   Attack (Blade / Bow hold-charge / Staff 2.5s CD), Weapon Swap, Wind-Hook Grapple,
+ *   Gust Blast (4s CD), Dodge Roll / 360° Air Spin / Boost / Glide, Hoverboard Mount, Jump.
+ * Uses Pointer/Touch IDs cleanly so simultaneous move + look + combat never conflict.
  */
 export class TouchControls {
   private readonly input: InputManager;
@@ -22,6 +26,11 @@ export class TouchControls {
   private readonly btnGlide: HTMLButtonElement;
   private readonly btnGlideLabel: HTMLElement;
   private readonly btnAttack: HTMLButtonElement;
+  private readonly btnAttackLabel: HTMLElement | null;
+  private readonly attackCdArc: SVGCircleElement | null;
+  private readonly btnWeaponSwap: HTMLButtonElement | null;
+  private readonly btnWeaponSwapLabel: HTMLElement | null;
+  private readonly btnGrapple: HTMLButtonElement | null;
   private readonly btnGust: HTMLButtonElement;
   private readonly btnGustLabel: HTMLElement;
   private readonly btnMount: HTMLButtonElement | null;
@@ -43,6 +52,12 @@ export class TouchControls {
   private lastGustLabel = 'GUST';
   private lastGustOnCooldown = false;
   private lastGustDashOffset = -1;
+  private lastGrappleVisible = false;
+  private lastWeapon: WeaponId | '' = '';
+  private lastAttackLabel = 'BLADE';
+  private lastAttackCdActive = false;
+  private lastBowCharging = false;
+  private lastAttackDashOffset = -1;
 
   constructor(input: InputManager) {
     this.input = input;
@@ -56,6 +71,11 @@ export class TouchControls {
     this.btnGlide = document.getElementById('btn-glide') as HTMLButtonElement;
     this.btnGlideLabel = document.getElementById('btn-glide-label')!;
     this.btnAttack = document.getElementById('btn-attack') as HTMLButtonElement;
+    this.btnAttackLabel = document.getElementById('btn-attack-label');
+    this.attackCdArc = document.getElementById('attack-cd-arc') as SVGCircleElement | null;
+    this.btnWeaponSwap = document.getElementById('btn-weapon-swap') as HTMLButtonElement | null;
+    this.btnWeaponSwapLabel = document.getElementById('btn-weapon-swap-label');
+    this.btnGrapple = document.getElementById('btn-grapple') as HTMLButtonElement | null;
     this.btnGust = document.getElementById('btn-gust') as HTMLButtonElement;
     this.btnGustLabel = document.getElementById('btn-gust-label')!;
     this.btnMount = document.getElementById('btn-mount') as HTMLButtonElement | null;
@@ -64,6 +84,10 @@ export class TouchControls {
     if (this.gustCdArc) {
       this.gustCdArc.style.strokeDasharray = `${GUST_RING_CIRCUMFERENCE.toFixed(1)}`;
       this.gustCdArc.style.strokeDashoffset = '0';
+    }
+    if (this.attackCdArc) {
+      this.attackCdArc.style.strokeDasharray = `${ATTACK_RING_CIRCUMFERENCE.toFixed(1)}`;
+      this.attackCdArc.style.strokeDashoffset = `${ATTACK_RING_CIRCUMFERENCE.toFixed(1)}`;
     }
 
     this.bindJoystickEvents();
@@ -225,10 +249,25 @@ export class TouchControls {
       }
     );
     this.bindButton(this.btnGlide, () => this.input.triggerGlideOrDash());
-    this.bindButton(this.btnAttack, () => this.input.triggerAttack());
+    this.bindButton(
+      this.btnAttack,
+      () => {
+        this.input.setTouchAttackHeld(true);
+        this.input.triggerAttack();
+      },
+      () => {
+        this.input.setTouchAttackHeld(false);
+      }
+    );
     this.bindButton(this.btnGust, () => this.input.triggerGustBlast());
     if (this.btnMount) {
       this.bindButton(this.btnMount, () => this.input.triggerMountToggle());
+    }
+    if (this.btnGrapple) {
+      this.bindButton(this.btnGrapple, () => this.input.triggerGrapple());
+    }
+    if (this.btnWeaponSwap) {
+      this.bindButton(this.btnWeaponSwap, () => this.input.triggerWeaponSwap());
     }
   }
 
@@ -255,7 +294,7 @@ export class TouchControls {
     this.lastIsBoosting = isBoosting;
 
     if (isMounted) {
-      this.btnGlideLabel.textContent = isAirborne ? 'GLIDE' : 'BOOST';
+      this.btnGlideLabel.textContent = isAirborne ? '360°' : 'BOOST';
     } else {
       this.btnGlideLabel.textContent = isAirborne ? (isGliding ? 'DROP' : 'GLIDE') : 'ROLL';
     }
@@ -267,6 +306,88 @@ export class TouchControls {
     }
     if (this.btnMountLabel) {
       this.btnMountLabel.textContent = isMounted ? 'OFF' : 'BOARD';
+    }
+  }
+
+  /**
+   * Shows or hides the glowing cyan Wind-Hook Grapple button when an anchor is locked within 34m.
+   */
+  public syncGrappleState(hasLockedAnchor: boolean): void {
+    if (!this.btnGrapple || hasLockedAnchor === this.lastGrappleVisible) return;
+    this.lastGrappleVisible = hasLockedAnchor;
+    this.btnGrapple.hidden = !hasLockedAnchor;
+  }
+
+  /**
+   * Syncs the active 3-weapon elemental icon, color tint, Sun Bow charge ring, and Frost Staff 2.5s cooldown ring.
+   */
+  public syncWeaponState(
+    weapon: WeaponId,
+    frostCd: number,
+    frostTotal: number,
+    bowChargeRatio: number
+  ): void {
+    if (weapon !== this.lastWeapon) {
+      this.lastWeapon = weapon;
+      this.btnAttack.dataset.weapon = weapon;
+      if (this.btnWeaponSwap) {
+        this.btnWeaponSwap.dataset.weapon = weapon;
+      }
+      const nextLabel = weapon === 'blade' ? 'BLADE' : weapon === 'bow' ? 'BOW' : 'STAFF';
+      if (this.btnWeaponSwapLabel) {
+        this.btnWeaponSwapLabel.textContent = nextLabel;
+      }
+      this.btnAttack.setAttribute(
+        'aria-label',
+        weapon === 'blade'
+          ? 'Wind Blade Attack'
+          : weapon === 'bow'
+            ? 'Sun Bow Shoot or Hold to Charge'
+            : 'Frost Staff Freeze Wave'
+      );
+    }
+
+    const staffOnCd = weapon === 'staff' && frostCd > 0.04;
+    const bowCharging = weapon === 'bow' && bowChargeRatio > 0.05;
+
+    if (staffOnCd !== this.lastAttackCdActive) {
+      this.lastAttackCdActive = staffOnCd;
+      this.btnAttack.classList.toggle('is-cooldown', staffOnCd);
+    }
+    if (bowCharging !== this.lastBowCharging) {
+      this.lastBowCharging = bowCharging;
+      this.btnAttack.classList.toggle('is-charging', bowCharging);
+    }
+
+    const label = staffOnCd
+      ? `${(Math.ceil(frostCd * 10) / 10).toFixed(1)}s`
+      : bowCharging && bowChargeRatio >= 0.8
+        ? 'FULL!'
+        : weapon === 'blade'
+          ? 'BLADE'
+          : weapon === 'bow'
+            ? 'BOW'
+            : 'FROST';
+    if (label !== this.lastAttackLabel && this.btnAttackLabel) {
+      this.lastAttackLabel = label;
+      this.btnAttackLabel.textContent = label;
+    }
+
+    if (this.attackCdArc) {
+      let targetOffset = ATTACK_RING_CIRCUMFERENCE;
+      if (staffOnCd) {
+        const ratio = Math.max(0, Math.min(1, frostCd / Math.max(0.1, frostTotal)));
+        targetOffset = Math.round(ratio * ATTACK_RING_CIRCUMFERENCE * 10) / 10;
+      } else if (bowCharging) {
+        const ratio = Math.max(0, Math.min(1, 1 - bowChargeRatio));
+        targetOffset = Math.round(ratio * ATTACK_RING_CIRCUMFERENCE * 10) / 10;
+      } else {
+        targetOffset = Math.round(ATTACK_RING_CIRCUMFERENCE * 10) / 10;
+      }
+      if (targetOffset !== this.lastAttackDashOffset) {
+        this.lastAttackDashOffset = targetOffset;
+        this.attackCdArc.style.strokeDashoffset = `${targetOffset}`;
+      }
     }
   }
 

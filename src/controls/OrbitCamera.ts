@@ -35,7 +35,9 @@ export class OrbitCamera {
   private readonly desiredPos = new THREE.Vector3();
   private readonly lookTarget = new THREE.Vector3();
   private initialized = false;
-  private shakeIntensity = 0;
+  private shakeAmplitude = 0;
+  private shakeTimer = 0;
+  private shakeDuration = 0.15;
   private shakePhase = 0;
 
   // Cinematic Watchtower Title Screen orbit state
@@ -220,11 +222,19 @@ export class OrbitCamera {
   }
 
   /**
-   * Adds a brief damped camera micro-shake for melee impacts, golem slams, or taking damage.
+   * Adds a brief subtle camera micro-shake damped cleanly over 0.15s
+   * for Mid-Air Plunge Slams, Frost Shatters, Boss shockwaves, or taking damage.
    */
-  public addShake(amount: number): void {
-    if (amount > this.shakeIntensity) {
-      this.shakeIntensity = Math.min(0.42, amount);
+  public addShake(amount: number, duration = 0.15): void {
+    const clamped = Math.min(0.38, amount);
+    const currentAmp =
+      this.shakeTimer > 0 && this.shakeDuration > 0
+        ? this.shakeAmplitude * (this.shakeTimer / this.shakeDuration)
+        : 0;
+    if (clamped >= currentAmp) {
+      this.shakeAmplitude = clamped;
+      this.shakeDuration = Math.max(0.08, duration);
+      this.shakeTimer = this.shakeDuration;
     }
   }
 
@@ -272,7 +282,8 @@ export class OrbitCamera {
     isFastMove = false,
     isPlunging = false,
     isMounted = false,
-    isHoverBoosting = false
+    isHoverBoosting = false,
+    isKineticHighSpeed = false
   ): void {
     if (this.titleOrbitActive) {
       this.applyFov(camera, BASE_FOV, dt);
@@ -383,18 +394,20 @@ export class OrbitCamera {
       this.landingDipVel = 0;
     }
 
-    // Dynamic FOV widening (+8° on Wind-Hoverboard, +6° during sprint/slide/dash/glide, +7° plunge)
+    // Dynamic FOV widening (+11° grapple/sky-bridge grind, +10° hover boost, +8° hoverboard, +6° fast/glide)
     const targetFov = this.photoModeActive
       ? BASE_FOV
-      : isHoverBoosting
-        ? BASE_FOV + 10.0
-        : isMounted
-          ? BASE_FOV + 8.0
-          : isPlunging
-            ? BASE_FOV + 7.0
-            : isGliding || isDashing || isFastMove
-              ? BASE_FOV + FAST_FOV_BOOST
-              : BASE_FOV;
+      : isKineticHighSpeed
+        ? BASE_FOV + 11.0
+        : isHoverBoosting
+          ? BASE_FOV + 10.0
+          : isMounted
+            ? BASE_FOV + 8.0
+            : isPlunging
+              ? BASE_FOV + 7.0
+              : isGliding || isDashing || isFastMove
+                ? BASE_FOV + FAST_FOV_BOOST
+                : BASE_FOV;
     this.applyFov(camera, targetFov, dt);
 
     // Smoothly damp orientation
@@ -409,11 +422,11 @@ export class OrbitCamera {
     this.smoothedTarget.y = damp(this.smoothedTarget.y, targetY, 12, dt);
     this.smoothedTarget.z = damp(this.smoothedTarget.z, targetZ, 12, dt);
 
-    // Pull back when gliding/hoverboarding/dashing/fast-moving, or honor user zoom distance in Photo Mode
+    // Pull back when gliding/hoverboarding/grappling/fast-moving, or honor user zoom distance in Photo Mode
     const desiredDist = this.photoModeActive
       ? this.photoDistance
-      : isHoverBoosting
-        ? 9.3
+      : isKineticHighSpeed || isHoverBoosting
+        ? 9.5
         : isMounted
           ? 8.7
           : isGliding
@@ -428,11 +441,13 @@ export class OrbitCamera {
 
     let shakeX = 0;
     let shakeY = 0;
-    if (!this.photoModeActive && this.shakeIntensity > 0.002) {
-      this.shakePhase += dt * 52;
-      shakeX = Math.sin(this.shakePhase) * this.shakeIntensity;
-      shakeY = Math.cos(this.shakePhase * 1.37) * this.shakeIntensity * 0.72;
-      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.65);
+    if (!this.photoModeActive && this.shakeTimer > 0) {
+      this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+      const norm = this.shakeDuration > 0 ? this.shakeTimer / this.shakeDuration : 0;
+      const dampedAmp = this.shakeAmplitude * norm * norm;
+      this.shakePhase += dt * 62;
+      shakeX = Math.sin(this.shakePhase) * dampedAmp;
+      shakeY = Math.cos(this.shakePhase * 1.43) * dampedAmp * 0.72;
       camera.position.x += shakeX;
       camera.position.y += shakeY;
     }

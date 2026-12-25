@@ -326,6 +326,16 @@
             />
           </div>
 
+          <label class="settings-toggle-row" for="settings-music-toggle">
+            <span class="settings-label">Music</span>
+            <input id="settings-music-toggle" type="checkbox" class="settings-switch" checked />
+          </label>
+
+          <label class="settings-toggle-row" for="settings-sfx-toggle">
+            <span class="settings-label">Sound Effects (SFX)</span>
+            <input id="settings-sfx-toggle" type="checkbox" class="settings-switch" checked />
+          </label>
+
           <label class="settings-toggle-row" for="settings-fps-toggle">
             <span class="settings-label">Show FPS Badge</span>
             <input id="settings-fps-toggle" type="checkbox" class="settings-switch" checked />
@@ -355,10 +365,10 @@
 
           <div class="settings-danger">
             <button id="settings-reset-btn" type="button" class="settings-reset-trigger">
-              Reset Progress
+              Reset Active Slot
             </button>
             <div id="settings-reset-confirm" class="settings-reset-confirm" aria-hidden="true">
-              <span class="settings-reset-msg">Clear all shards, quests, and puzzles?</span>
+              <span class="settings-reset-msg">Clear all progress in the active save slot?</span>
               <div class="settings-reset-actions">
                 <button id="settings-reset-confirm-btn" type="button" class="btn-danger" tabindex="-1">
                   Confirm Reset
@@ -381,8 +391,14 @@
             <button id="pause-resume" type="button" class="pause-btn pause-btn--primary" autofocus>
               Resume
             </button>
+            <button id="pause-photo" type="button" class="pause-btn">
+              📷 Photo Mode
+            </button>
             <button id="pause-settings" type="button" class="pause-btn">
               Settings
+            </button>
+            <button id="pause-title-screen" type="button" class="pause-btn">
+              Title Screen
             </button>
             <button id="pause-exit" type="button" class="pause-btn pause-btn--danger">
               Exit App
@@ -390,6 +406,50 @@
           </div>
         </div>
       </dialog>
+
+      <!-- Cinematic 3D Title Screen Overlay (zero CSS backdrop-filter) -->
+      <section id="title-screen" aria-label="Windcrest Title Screen">
+        <div class="title-hero">
+          <div class="title-crest" aria-hidden="true">✦</div>
+          <h1 class="title-wordmark">WINDCREST</h1>
+          <p class="title-tagline">ISLES OF THE SHATTERED GALE</p>
+        </div>
+        <nav class="title-menu" aria-label="Main Menu">
+          <button id="title-continue-btn" type="button" class="title-btn title-btn--primary">
+            <span id="title-continue-label" class="title-btn-main">Continue Journey</span>
+            <span id="title-continue-meta" class="title-btn-meta">Slot 1 · Act I · ✦ 0/24</span>
+          </button>
+          <button id="title-slots-btn" type="button" class="title-btn">
+            Save Slots
+          </button>
+          <button id="title-settings-btn" type="button" class="title-btn">
+            Settings
+          </button>
+        </nav>
+        <div class="title-version">v1.0.0</div>
+      </section>
+
+      <!-- 3-Slot Save Selector Modal (Native <dialog>, zero CSS backdrop-filter) -->
+      <dialog id="save-slots-modal" closedby="any" aria-labelledby="save-slots-title">
+        <div class="save-slots-panel">
+          <div class="save-slots-header">
+            <h1 id="save-slots-title" class="save-slots-title">Save Slots</h1>
+            <button id="save-slots-close" type="button" class="modal-close-btn" aria-label="Close save slots" autofocus>✕</button>
+          </div>
+          <div id="save-slots-list" class="save-slots-list"></div>
+        </div>
+      </dialog>
+
+      <!-- Minimal Photo Mode Controls Bar (zero CSS backdrop-filter) -->
+      <div id="photo-mode-bar" hidden>
+        <span class="photo-mode-hint">Drag to Orbit · Scroll/Pinch Zoom</span>
+        <button id="photo-mode-hide-ui" type="button" class="photo-mode-btn" title="Tap canvas to restore bar">
+          Hide Bar
+        </button>
+        <button id="photo-mode-exit" type="button" class="photo-mode-btn photo-mode-btn--exit">
+          Exit Photo Mode
+        </button>
+      </div>
 
       <!-- Windcrest Restored — Victory Summary Modal (Native <dialog>, zero CSS blur) -->
       <dialog id="victory-modal" closedby="any" aria-labelledby="victory-title">

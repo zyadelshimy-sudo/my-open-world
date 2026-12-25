@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp, lerpAngle } from '../core/MathUtils';
+import { applyFresnelRim } from '../shaders/fresnelRim';
 import { createUpdraftMaterial } from '../shaders/updraftShader';
 import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
@@ -305,6 +306,7 @@ export class StormGuardianBoss {
       metalness: 0.28,
       flatShading: true,
     });
+    applyFresnelRim(this.bodyMat, 1.15);
     this.bodyMesh = new THREE.Mesh(bodyGeom, this.bodyMat);
     this.bodyMesh.castShadow = false;
     this.bodyMesh.receiveShadow = false;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeStaticGeometries } from '../core/GeometryMerge';
+import { applyFresnelRim } from '../shaders/fresnelRim';
 
 export type GliderTrailStyle = 'wind' | 'golden' | 'solar';
 
@@ -340,6 +341,9 @@ export class CharacterMesh {
     const tunicMat = new THREE.MeshStandardMaterial({ color: 0x2f7ca1, roughness: 0.75, flatShading: true });
     const skinMat = new THREE.MeshStandardMaterial({ color: 0xf2caa4, roughness: 0.75 });
     const bootMat = new THREE.MeshStandardMaterial({ color: 0x69452e, roughness: 0.88, flatShading: true });
+    applyFresnelRim(tunicMat, 1.0);
+    applyFresnelRim(skinMat, 0.85);
+    applyFresnelRim(bootMat, 0.8);
 
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.75, 7), tunicMat);
     torso.position.y = 1.08;
@@ -393,6 +397,7 @@ export class CharacterMesh {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
+        applyFresnelRim(mesh.material, 1.05);
       }
       if (obj.name === 'UpperArm.L') this.upperArmL = obj;
       else if (obj.name === 'UpperArm.R') this.upperArmR = obj;

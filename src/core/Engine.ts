@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { createSkyDome } from '../shaders/skyShader';
-import { createWaterPlane } from '../shaders/waterShader';
+import { createWaterPlane, type WaterUniforms } from '../shaders/waterShader';
 
-export const FOG_COLOR = new THREE.Color(0xefe1c4);
+export const FOG_COLOR = new THREE.Color(0xf7dfba);
 export const FOG_DENSITY = 0.0052;
 export const FOG_DENSITY_PERFORMANCE = 0.0085;
 export const SUN_DIRECTION = new THREE.Vector3(0.64, 0.42, -0.64).normalize();
@@ -51,21 +51,18 @@ export class Engine {
   public readonly skyUniforms: ReturnType<typeof createSkyDome>['uniforms'];
   private readonly waterMesh: THREE.Mesh;
   private readonly waterStandardMaterial: THREE.ShaderMaterial;
-  private readonly waterLightweightMaterial: THREE.MeshLambertMaterial;
+  private readonly waterLightweightMaterial: THREE.ShaderMaterial;
   private readonly waterStandardGeometry: THREE.BufferGeometry;
   private readonly waterLightweightGeometry: THREE.BufferGeometry;
-  public readonly waterUniforms: {
-    uTime: { value: number };
-    uSunDir: { value: THREE.Vector3 };
-    uFogColor: { value: THREE.Color };
-    uFogDensity: { value: number };
-  };
+  private readonly waterDepthTexture: THREE.DataTexture;
+  public readonly waterUniforms: WaterUniforms;
 
   private readonly sunOffset = new THREE.Vector3();
   private rafId = 0;
   private lastTime = 0;
   private elapsedTime = 0;
   private qualityPreset: GraphicsQuality = 'balanced';
+  private baseFogDensity = FOG_DENSITY;
   private currentPixelRatio = 1;
   private fpsSampleFrames = 0;
   private fpsSampleTime = 0;
@@ -88,7 +85,7 @@ export class Engine {
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = !isPerformanceInit;
     // Balanced default: BasicShadowMap avoids expensive 9-tap PCF filtering on mobile GPUs
     this.renderer.shadowMap.type =
@@ -96,8 +93,8 @@ export class Engine {
 
     this.scene = new THREE.Scene();
     this.scene.background = FOG_COLOR.clone();
-    const initialFogDensity = isPerformanceInit ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
-    this.fog = new THREE.FogExp2(FOG_COLOR.getHex(), initialFogDensity);
+    this.baseFogDensity = isPerformanceInit ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
+    this.fog = new THREE.FogExp2(FOG_COLOR.getHex(), this.baseFogDensity);
     this.scene.fog = this.fog;
 
     this.camera = new THREE.PerspectiveCamera(
@@ -108,30 +105,30 @@ export class Engine {
     );
 
     // Warm golden-hour directional sunlight with tight player-following shadow frustum
-    this.sunLight = new THREE.DirectionalLight(0xffdfb0, 2.35);
+    this.sunLight = new THREE.DirectionalLight(0xffd79a, 2.45);
     this.sunLight.castShadow = !isPerformanceInit;
     const initShadowMapSize = initialQuality === 'high' ? 1024 : 512;
     this.sunLight.shadow.mapSize.set(initShadowMapSize, initShadowMapSize);
-    const shadowExtent = initialQuality === 'high' ? 52 : 22;
+    const shadowExtent = initialQuality === 'high' ? 52 : 24;
     this.sunLight.shadow.camera.left = -shadowExtent;
     this.sunLight.shadow.camera.right = shadowExtent;
     this.sunLight.shadow.camera.top = shadowExtent;
     this.sunLight.shadow.camera.bottom = -shadowExtent;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = initialQuality === 'high' ? 170 : 140;
-    this.sunLight.shadow.bias = -0.0008;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.0007;
+    this.sunLight.shadow.normalBias = 0.038;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
     this.sunOffset.copy(SUN_DIRECTION).multiplyScalar(82);
 
     // Soft cool blue-tinted sky ambient + warm ochre bounce keeps shadows luminous, never black
-    this.hemiLight = new THREE.HemisphereLight(0x90c8f5, 0xc9a072, 1.48);
+    this.hemiLight = new THREE.HemisphereLight(0x8bc9ff, 0xd4a46e, 1.55);
     this.scene.add(this.hemiLight);
 
     // Subtle cool sky back/rim light so character & props pop cleanly against the horizon
-    const rimLight = new THREE.DirectionalLight(0xb8dcff, 0.55);
+    const rimLight = new THREE.DirectionalLight(0xb8dcff, 0.58);
     rimLight.position.set(-45, 28, 52);
     rimLight.updateMatrix();
     rimLight.matrixAutoUpdate = false;
@@ -143,14 +140,15 @@ export class Engine {
     this.skyUniforms = sky.uniforms;
     this.scene.add(this.skyDome);
 
-    // Stylized translucent water plane (lightweight Lambert sheet in Performance mode)
-    const water = createWaterPlane(SUN_DIRECTION, FOG_COLOR, initialFogDensity);
+    // Next-Gen stylized translucent water plane with coastal shoreline foam
+    const water = createWaterPlane(SUN_DIRECTION, FOG_COLOR, this.baseFogDensity);
     this.waterMesh = water.mesh;
     this.waterUniforms = water.uniforms;
     this.waterStandardMaterial = water.standardMaterial;
     this.waterLightweightMaterial = water.lightweightMaterial;
     this.waterStandardGeometry = water.standardGeometry;
     this.waterLightweightGeometry = water.lightweightGeometry;
+    this.waterDepthTexture = water.depthTexture;
     if (isPerformanceInit) {
       this.waterMesh.material = this.waterLightweightMaterial;
       this.waterMesh.geometry = this.waterLightweightGeometry;
@@ -161,6 +159,10 @@ export class Engine {
     this.scene.add(this.waterMesh);
 
     window.addEventListener('resize', this.handleResize, { passive: true });
+  }
+
+  public getBaseFogDensity(): number {
+    return this.baseFogDensity;
   }
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
@@ -226,6 +228,7 @@ export class Engine {
     }
 
     const fogDensity = isPerformance ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
+    this.baseFogDensity = fogDensity;
     this.fog.density = fogDensity;
     this.waterUniforms.uFogDensity.value = fogDensity;
 
@@ -320,6 +323,7 @@ export class Engine {
     this.waterLightweightMaterial.dispose();
     this.waterStandardGeometry.dispose();
     this.waterLightweightGeometry.dispose();
+    this.waterDepthTexture.dispose();
     this.renderer.dispose();
   }
 }

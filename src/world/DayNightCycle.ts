@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { type SkyUniforms } from '../shaders/skyShader';
+import { type WaterUniforms } from '../shaders/waterShader';
+import { FRESNEL_RIM_UNIFORMS } from '../shaders/fresnelRim';
 
 const CYCLE_DURATION_SECONDS = 240; // ~4 minutes per full day-night cycle
 
@@ -15,105 +17,120 @@ interface TimeKeyframe {
   hemiSky: THREE.Color;
   hemiGround: THREE.Color;
   hemiIntensity: number;
+  rimColor: THREE.Color;
+  rimStrength: number;
   nightFactor: number;
 }
 
 const KEYFRAMES: readonly TimeKeyframe[] = [
   {
-    // Midnight (Starry Night)
+    // Midnight (Luminous Moonlit Starry Night — boosted ambient & silver-blue rim so silhouettes pop!)
     t: 0.0,
-    nadir: new THREE.Color(0x0b1222),
-    horizon: new THREE.Color(0x162440),
-    midSky: new THREE.Color(0x0e1930),
-    zenith: new THREE.Color(0x060b18),
-    sunGlow: new THREE.Color(0x4b74b8),
-    sunColor: new THREE.Color(0x90b8f8),
-    sunIntensity: 0.78,
-    hemiSky: new THREE.Color(0x3a5b94),
-    hemiGround: new THREE.Color(0x1d2536),
-    hemiIntensity: 0.68,
+    nadir: new THREE.Color(0x132038),
+    horizon: new THREE.Color(0x213860),
+    midSky: new THREE.Color(0x16294c),
+    zenith: new THREE.Color(0x091328),
+    sunGlow: new THREE.Color(0x6c9ee6),
+    sunColor: new THREE.Color(0xa8ceff),
+    sunIntensity: 1.05,
+    hemiSky: new THREE.Color(0x5b86c9),
+    hemiGround: new THREE.Color(0x32425e),
+    hemiIntensity: 1.08,
+    rimColor: new THREE.Color(0x9ecbff),
+    rimStrength: 0.54,
     nightFactor: 1.0,
   },
   {
-    // Dawn (Rose-Gold Morning)
+    // Dawn (Rose-Apricot Morning)
     t: 0.24,
-    nadir: new THREE.Color(0x8e7d78),
-    horizon: new THREE.Color(0xf4c4a2),
-    midSky: new THREE.Color(0x88b4da),
-    zenith: new THREE.Color(0x3866a3),
-    sunGlow: new THREE.Color(0xffbe8a),
-    sunColor: new THREE.Color(0xffd2a1),
-    sunIntensity: 1.85,
-    hemiSky: new THREE.Color(0x9bc4f0),
-    hemiGround: new THREE.Color(0xb08a6c),
-    hemiIntensity: 1.25,
-    nightFactor: 0.15,
+    nadir: new THREE.Color(0x9c887f),
+    horizon: new THREE.Color(0xffcba6),
+    midSky: new THREE.Color(0x80bce8),
+    zenith: new THREE.Color(0x2c62b5),
+    sunGlow: new THREE.Color(0xffbe7d),
+    sunColor: new THREE.Color(0xffd5a0),
+    sunIntensity: 2.05,
+    hemiSky: new THREE.Color(0xa0cef8),
+    hemiGround: new THREE.Color(0xba906e),
+    hemiIntensity: 1.38,
+    rimColor: new THREE.Color(0xffe1ba),
+    rimStrength: 0.26,
+    nightFactor: 0.12,
   },
   {
-    // Midday (Crisp Azure Sky)
+    // Midday (Vibrant Genshin/BotW Azure Sky)
     t: 0.48,
-    nadir: new THREE.Color(0xc2cfc6),
-    horizon: new THREE.Color(0xdcebf2),
-    midSky: new THREE.Color(0x69b8eb),
-    zenith: new THREE.Color(0x286ec2),
-    sunGlow: new THREE.Color(0xfff1c9),
-    sunColor: new THREE.Color(0xfff5de),
-    sunIntensity: 2.55,
-    hemiSky: new THREE.Color(0x99d2ff),
-    hemiGround: new THREE.Color(0xb89c72),
-    hemiIntensity: 1.55,
+    nadir: new THREE.Color(0xc2d8d0),
+    horizon: new THREE.Color(0xdcf2fa),
+    midSky: new THREE.Color(0x56b6f5),
+    zenith: new THREE.Color(0x1d68cf),
+    sunGlow: new THREE.Color(0xfff1c4),
+    sunColor: new THREE.Color(0xfff7e3),
+    sunIntensity: 2.65,
+    hemiSky: new THREE.Color(0x96d4ff),
+    hemiGround: new THREE.Color(0xc4a474),
+    hemiIntensity: 1.62,
+    rimColor: new THREE.Color(0xfff8e6),
+    rimStrength: 0.16,
     nightFactor: 0.0,
   },
   {
-    // Late Afternoon / Golden Hour (Starting state!)
+    // Late Afternoon / Golden Hour (Cinematic Starting State & Title Screen!)
     t: 0.64,
-    nadir: new THREE.Color(0xc9c7b5),
-    horizon: new THREE.Color(0xefe1c4),
-    midSky: new THREE.Color(0x7ec3e7),
-    zenith: new THREE.Color(0x387cc9),
-    sunGlow: new THREE.Color(0xffd98f),
-    sunColor: new THREE.Color(0xffdfb0),
-    sunIntensity: 2.35,
-    hemiSky: new THREE.Color(0x90c8f5),
-    hemiGround: new THREE.Color(0xc9a072),
-    hemiIntensity: 1.48,
+    nadir: new THREE.Color(0xcabca4),
+    horizon: new THREE.Color(0xf7dfba),
+    midSky: new THREE.Color(0x6db9eb),
+    zenith: new THREE.Color(0x2768c4),
+    sunGlow: new THREE.Color(0xffd27a),
+    sunColor: new THREE.Color(0xffd79a),
+    sunIntensity: 2.45,
+    hemiSky: new THREE.Color(0x8bc9ff),
+    hemiGround: new THREE.Color(0xd4a46e),
+    hemiIntensity: 1.55,
+    rimColor: new THREE.Color(0xffe3b0),
+    rimStrength: 0.24,
     nightFactor: 0.0,
   },
   {
-    // Sunset / Twilight (Amber-Violet Horizon)
+    // Sunset / Twilight (Luminous Coral-Amber & Violet Horizon — rich legible ambient)
     t: 0.77,
-    nadir: new THREE.Color(0x4f3e52),
-    horizon: new THREE.Color(0xe0896b),
-    midSky: new THREE.Color(0x635887),
-    zenith: new THREE.Color(0x1f2854),
-    sunGlow: new THREE.Color(0xff9254),
-    sunColor: new THREE.Color(0xffa66e),
-    sunIntensity: 1.3,
-    hemiSky: new THREE.Color(0x707cb8),
-    hemiGround: new THREE.Color(0x523f42),
-    hemiIntensity: 0.92,
-    nightFactor: 0.55,
+    nadir: new THREE.Color(0x574462),
+    horizon: new THREE.Color(0xf08f6c),
+    midSky: new THREE.Color(0x6d5c9a),
+    zenith: new THREE.Color(0x222c62),
+    sunGlow: new THREE.Color(0xff9452),
+    sunColor: new THREE.Color(0xffad72),
+    sunIntensity: 1.52,
+    hemiSky: new THREE.Color(0x8896d6),
+    hemiGround: new THREE.Color(0x6b5158),
+    hemiIntensity: 1.18,
+    rimColor: new THREE.Color(0xffc299),
+    rimStrength: 0.42,
+    nightFactor: 0.52,
   },
   {
     // Wrap back to Midnight
     t: 1.0,
-    nadir: new THREE.Color(0x0b1222),
-    horizon: new THREE.Color(0x162440),
-    midSky: new THREE.Color(0x0e1930),
-    zenith: new THREE.Color(0x060b18),
-    sunGlow: new THREE.Color(0x4b74b8),
-    sunColor: new THREE.Color(0x90b8f8),
-    sunIntensity: 0.78,
-    hemiSky: new THREE.Color(0x3a5b94),
-    hemiGround: new THREE.Color(0x1d2536),
-    hemiIntensity: 0.68,
+    nadir: new THREE.Color(0x132038),
+    horizon: new THREE.Color(0x213860),
+    midSky: new THREE.Color(0x16294c),
+    zenith: new THREE.Color(0x091328),
+    sunGlow: new THREE.Color(0x6c9ee6),
+    sunColor: new THREE.Color(0xa8ceff),
+    sunIntensity: 1.05,
+    hemiSky: new THREE.Color(0x5b86c9),
+    hemiGround: new THREE.Color(0x32425e),
+    hemiIntensity: 1.08,
+    rimColor: new THREE.Color(0x9ecbff),
+    rimStrength: 0.54,
     nightFactor: 1.0,
   },
 ];
 
 /**
  * Lightweight Day-Night Cycle manager (Dawn -> Midday -> Golden Hour -> Twilight -> Starry Night).
- * Starts in warm late afternoon so players quickly experience sunset and starry night.
+ * Starts in radiant golden hour, boosts moonlight & Fresnel rim fill at twilight/night
+ * so silhouettes never turn muddy or pitch-black, and syncs sky/water/rim uniforms in place.
  * Zero per-frame object allocations; adds only 1 draw call for the starfield.
  */
 export class DayNightCycle {
@@ -123,25 +140,27 @@ export class DayNightCycle {
   private readonly stars: THREE.Points;
   private readonly starsMat: THREE.PointsMaterial;
   private readonly tmpDir = new THREE.Vector3();
+  private titleScreenLocked = false;
 
   // Boss twilight storm override (zero PointLights, zero per-frame allocations)
   private stormTarget = 0;
   private stormBlend = 0;
   private flashIntensity = 0;
   private sunriseTargetActive = false;
-  private readonly stormNadir = new THREE.Color(0x160f28);
-  private readonly stormHorizon = new THREE.Color(0x3a245c);
-  private readonly stormMidSky = new THREE.Color(0x231546);
-  private readonly stormZenith = new THREE.Color(0x0d0822);
-  private readonly stormSunGlow = new THREE.Color(0x9b6eff);
-  private readonly stormSunColor = new THREE.Color(0xa694ff);
-  private readonly stormHemiSky = new THREE.Color(0x6250a6);
-  private readonly stormHemiGround = new THREE.Color(0x281e3a);
+  private readonly stormNadir = new THREE.Color(0x1a1330);
+  private readonly stormHorizon = new THREE.Color(0x462d6e);
+  private readonly stormMidSky = new THREE.Color(0x2b1c54);
+  private readonly stormZenith = new THREE.Color(0x120c2c);
+  private readonly stormSunGlow = new THREE.Color(0xa67cff);
+  private readonly stormSunColor = new THREE.Color(0xb8a6ff);
+  private readonly stormHemiSky = new THREE.Color(0x7462bd);
+  private readonly stormHemiGround = new THREE.Color(0x35294c);
+  private readonly stormRimColor = new THREE.Color(0xc9b4ff);
   private readonly flashColor = new THREE.Color(0xd2e4ff);
 
   constructor(scene: THREE.Scene) {
     // Lightweight single-draw-call starfield dome
-    const starCount = 260;
+    const starCount = 280;
     const positions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
       const u = Math.random();
@@ -160,7 +179,7 @@ export class DayNightCycle {
 
     this.starsMat = new THREE.PointsMaterial({
       color: 0xeef5ff,
-      size: 2.1,
+      size: 2.2,
       transparent: true,
       opacity: 0,
       depthWrite: false,
@@ -175,6 +194,17 @@ export class DayNightCycle {
   }
 
   /**
+   * Holds the sky in warm golden hour while the cinematic 3D Title Screen is active.
+   */
+  public setTitleScreenLock(locked: boolean): void {
+    this.titleScreenLocked = locked;
+    if (locked) {
+      this.timeOfDay = 0.64;
+      this.sunriseTargetActive = false;
+    }
+  }
+
+  /**
    * Sets target twilight storm atmosphere intensity (0..1) and ambient sky lightning flash (0..1).
    */
   public setStormState(stormTarget: number, flashIntensity: number): void {
@@ -183,7 +213,7 @@ export class DayNightCycle {
   }
 
   /**
-   * Smoothly clears the storm into a radiant golden sunrise (Dawn keyframe t=0.25).
+   * Smoothly clears the storm into a radiant golden sunrise (Dawn keyframe t=0.255).
    */
   public transitionToSunrise(): void {
     this.stormTarget = 0;
@@ -209,15 +239,17 @@ export class DayNightCycle {
   public update(
     dt: number,
     skyUniforms: SkyUniforms,
+    waterUniforms: WaterUniforms,
     sunLight: THREE.DirectionalLight,
     hemiLight: THREE.HemisphereLight,
     sunDirectionOut: THREE.Vector3,
     fog: THREE.FogExp2,
     sceneBg: THREE.Color,
-    waterFogColor: THREE.Color,
     cameraPos: THREE.Vector3
   ): void {
-    if (this.sunriseTargetActive) {
+    if (this.titleScreenLocked) {
+      this.timeOfDay = 0.64;
+    } else if (this.sunriseTargetActive) {
       const target = 0.255;
       let diff = target - this.timeOfDay;
       if (diff < -0.5) diff += 1.0;
@@ -269,6 +301,11 @@ export class DayNightCycle {
     hemiLight.groundColor.copy(k0.hemiGround).lerp(k1.hemiGround, smoothT);
     hemiLight.intensity = k0.hemiIntensity + (k1.hemiIntensity - k0.hemiIntensity) * smoothT;
 
+    // Update shared Fresnel rim highlight uniforms (cleanly lifts silhouettes at night/twilight)
+    FRESNEL_RIM_UNIFORMS.uRimColor.value.copy(k0.rimColor).lerp(k1.rimColor, smoothT);
+    FRESNEL_RIM_UNIFORMS.uRimStrength.value =
+      k0.rimStrength + (k1.rimStrength - k0.rimStrength) * smoothT;
+
     // Apply dramatic twilight storm sky tint + brief ambient sky flashes (zero PointLights)
     const sb = this.stormBlend;
     if (sb > 0.002) {
@@ -278,10 +315,15 @@ export class DayNightCycle {
       skyUniforms.uZenithColor.value.lerp(this.stormZenith, sb);
       skyUniforms.uSunGlowColor.value.lerp(this.stormSunGlow, sb);
       sunLight.color.lerp(this.stormSunColor, sb * 0.85);
-      sunLight.intensity = sunLight.intensity * (1 - sb * 0.42);
-      hemiLight.color.lerp(this.stormHemiSky, sb * 0.9);
-      hemiLight.groundColor.lerp(this.stormHemiGround, sb * 0.85);
-      hemiLight.intensity = hemiLight.intensity * (1 - sb * 0.22);
+      sunLight.intensity = sunLight.intensity * (1 - sb * 0.36);
+      hemiLight.color.lerp(this.stormHemiSky, sb * 0.88);
+      hemiLight.groundColor.lerp(this.stormHemiGround, sb * 0.82);
+      hemiLight.intensity = hemiLight.intensity * (1 - sb * 0.14);
+      FRESNEL_RIM_UNIFORMS.uRimColor.value.lerp(this.stormRimColor, sb * 0.9);
+      FRESNEL_RIM_UNIFORMS.uRimStrength.value = Math.max(
+        FRESNEL_RIM_UNIFORMS.uRimStrength.value,
+        0.58 * sb
+      );
       this.nightFactor = Math.max(this.nightFactor, sb * 0.68);
     }
 
@@ -296,10 +338,13 @@ export class DayNightCycle {
 
     skyUniforms.uNightFactor.value = this.nightFactor;
 
-    // Sync scene fog, background, and water horizon fog seamlessly
+    // Sync scene fog, background, and stylized water uniforms seamlessly
     fog.color.copy(skyUniforms.uHorizonColor.value);
     sceneBg.copy(skyUniforms.uHorizonColor.value);
-    waterFogColor.copy(skyUniforms.uHorizonColor.value);
+    waterUniforms.uFogColor.value.copy(skyUniforms.uHorizonColor.value);
+    waterUniforms.uSkyColor.value.copy(skyUniforms.uMidSkyColor.value);
+    waterUniforms.uSunColor.value.copy(sunLight.color);
+    waterUniforms.uNightFactor.value = this.nightFactor;
 
     // Compute orbital sun direction across sky arc
     const sunAngle = (this.timeOfDay - 0.25) * Math.PI * 2;

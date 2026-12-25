@@ -186,28 +186,28 @@ export function getTerrainSlope(x: number, z: number): number {
   return clamp(Math.sqrt(dx * dx + dz * dz) / 1.35, 0, 1);
 }
 
-// Pre-allocated biome palettes (zero allocations during chunk building)
-const COL_SEABED = new THREE.Color(0x2b6978);
-const COL_WET_SAND = new THREE.Color(0xcfa872);
-const COL_DRY_SAND = new THREE.Color(0xe8cfa0);
-const COL_MEADOW_A = new THREE.Color(0x69a44b);
-const COL_MEADOW_B = new THREE.Color(0x93b64d);
-const COL_HIGHLAND = new THREE.Color(0x7fa05b);
-const COL_TRAIL = new THREE.Color(0xcfa674);
-const COL_CLIFF_A = new THREE.Color(0xa68973);
-const COL_CLIFF_B = new THREE.Color(0x826d61);
-const COL_PEAK_STONE = new THREE.Color(0xc4b59f);
+// Pre-allocated biome palettes (zero allocations during chunk building — tuned for ACESFilmic 1.15)
+const COL_SEABED = new THREE.Color(0x236a7d);
+const COL_WET_SAND = new THREE.Color(0xd1a86d);
+const COL_DRY_SAND = new THREE.Color(0xf0d6a3);
+const COL_MEADOW_A = new THREE.Color(0x5fa642);
+const COL_MEADOW_B = new THREE.Color(0x96be47);
+const COL_HIGHLAND = new THREE.Color(0x7aa654);
+const COL_TRAIL = new THREE.Color(0xd9ae75);
+const COL_CLIFF_A = new THREE.Color(0xae8f76);
+const COL_CLIFF_B = new THREE.Color(0x887062);
+const COL_PEAK_STONE = new THREE.Color(0xcabaa4);
 
-// Sunstone Canyon palette (#d48a54, #b35a38, #e6c28b)
-const COL_SUN_DUNE = new THREE.Color(0xe6c28b);
-const COL_SUN_OCHRE = new THREE.Color(0xd48a54);
-const COL_SUN_CLIFF = new THREE.Color(0xb35a38);
+// Sunstone Canyon palette (vibrant warm sandstone & terracotta mesas)
+const COL_SUN_DUNE = new THREE.Color(0xf0ca8c);
+const COL_SUN_OCHRE = new THREE.Color(0xdf8d4f);
+const COL_SUN_CLIFF = new THREE.Color(0xbe5a34);
 const _sunColor = new THREE.Color();
 
-// Frostpeak Summit palette (#dde8f0, #9ab0c2, #6d7a88)
-const COL_FROST_SNOW = new THREE.Color(0xdde8f0);
-const COL_FROST_SLOPE = new THREE.Color(0x9ab0c2);
-const COL_FROST_ROCK = new THREE.Color(0x6d7a88);
+// Frostpeak Summit palette (crisp luminous snow, glacial blue-grey slopes, slate cliffs)
+const COL_FROST_SNOW = new THREE.Color(0xeaf3fa);
+const COL_FROST_SLOPE = new THREE.Color(0x9db8ce);
+const COL_FROST_ROCK = new THREE.Color(0x6e7e90);
 const _frostColor = new THREE.Color();
 
 export function sampleTerrainColor(

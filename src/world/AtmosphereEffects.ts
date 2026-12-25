@@ -135,23 +135,33 @@ export class AtmosphereEffects {
     scene.add(this.pollenPoints);
   }
 
-  public setEnvironment(nightFactor: number, biome: 'emerald' | 'sunstone' | 'frostpeak'): void {
+  private weatherSpeed = 1.0;
+  private weatherOpacityBoost = 0.0;
+
+  public setEnvironment(
+    nightFactor: number,
+    biome: 'emerald' | 'sunstone' | 'frostpeak',
+    weatherSpeed = 1.0,
+    weatherOpacityBoost = 0.0
+  ): void {
     this.nightFactor = nightFactor;
     this.isFrost = biome === 'frostpeak';
     this.isDesert = biome === 'sunstone';
+    this.weatherSpeed = weatherSpeed;
+    this.weatherOpacityBoost = weatherOpacityBoost;
 
     this.cloudMat.color.copy(this.dayCloudColor).lerp(this.nightCloudColor, nightFactor * 0.88);
     this.cloudMat.emissiveIntensity = 0.22 * (1 - nightFactor * 0.85);
 
     if (this.isFrost) {
       this.pollenMat.color.copy(this.snowColor);
-      this.pollenMat.size = 0.34;
+      this.pollenMat.size = 0.34 + weatherOpacityBoost * 0.24;
     } else if (this.isDesert) {
       this.pollenMat.color.copy(this.desertDustColor).lerp(this.nightFireflyColor, nightFactor * 0.5);
-      this.pollenMat.size = 0.26 + nightFactor * 0.12;
+      this.pollenMat.size = 0.26 + nightFactor * 0.12 + weatherOpacityBoost * 0.14;
     } else {
       this.pollenMat.color.copy(this.dayPollenColor).lerp(this.nightFireflyColor, nightFactor);
-      this.pollenMat.size = 0.28 + nightFactor * 0.16;
+      this.pollenMat.size = 0.28 + nightFactor * 0.16 + weatherOpacityBoost * 0.12;
     }
   }
 
@@ -164,9 +174,10 @@ export class AtmosphereEffects {
   public update(playerPos: THREE.Vector3, dt: number, elapsedTime: number): void {
     this.cloudInstanced.position.set(playerPos.x, 0, playerPos.z);
 
+    const cloudWindMult = 0.7 + this.weatherSpeed * 0.35;
     for (let i = 0; i < this.clusters.length; i++) {
       const c = this.clusters[i];
-      c.x += c.speed * dt;
+      c.x += c.speed * cloudWindMult * dt;
       if (c.x > 195) {
         c.x = -195;
       }
@@ -189,13 +200,15 @@ export class AtmosphereEffects {
     }
     this.cloudInstanced.instanceMatrix.needsUpdate = true;
 
-    this.pollenMat.opacity = this.isFrost
-      ? 0.86
+    const baseOpacity = this.isFrost
+      ? 0.84
       : this.nightFactor > 0.25
         ? 0.65 + this.nightFactor * 0.28 * (0.65 + 0.35 * Math.sin(elapsedTime * 2.8))
-        : 0.7;
+        : 0.68;
+    this.pollenMat.opacity = Math.min(0.95, baseOpacity + this.weatherOpacityBoost);
 
     const yScale = this.isFrost ? 1.15 : 1 - this.nightFactor * 0.45;
+    const driftSpeed = this.weatherSpeed;
     const posAttr = this.pollenPoints.geometry.attributes.position as THREE.BufferAttribute;
     const arr = posAttr.array as Float32Array;
     const count = this.activePollenCount;
@@ -207,15 +220,21 @@ export class AtmosphereEffects {
       const baseZ = this.pollenBaseOffsets[idx + 2];
 
       if (this.isFrost) {
-        // Gentle downward drifting snowflakes
-        const fall = (elapsedTime * 1.9 + ph * 3.0) % 10.5;
-        arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.8 + ph) * 2.6;
+        // Gentle-to-brisk downward drifting snowflakes
+        const fall = (elapsedTime * (1.85 * driftSpeed) + ph * 3.0) % 10.5;
+        arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.85 * driftSpeed + ph) * (2.6 * driftSpeed);
         arr[idx + 1] = playerPos.y + 10.0 - fall;
-        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.7 + ph * 1.2) * 2.2;
+        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.72 + ph * 1.2) * 2.2;
+      } else if (this.isDesert) {
+        // Warm horizontal desert breeze blowing across dunes
+        const windShift = ((elapsedTime * 2.4 * driftSpeed + ph * 7.0) % 44) - 22;
+        arr[idx] = playerPos.x + ((baseX + windShift + 23) % 46) - 23;
+        arr[idx + 1] = playerPos.y + baseY * 0.85 + Math.sin(elapsedTime * 0.9 + ph) * 0.7;
+        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.5 + ph * 0.9) * 1.8;
       } else {
-        arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.45 + ph) * 2.2;
+        arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.45 * driftSpeed + ph) * (2.2 * driftSpeed);
         arr[idx + 1] = playerPos.y + baseY + Math.cos(elapsedTime * 0.65 + ph * 1.3) * 0.9;
-        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.38 + ph * 0.8) * 2.0;
+        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.38 * driftSpeed + ph * 0.8) * 2.0;
       }
     }
     posAttr.needsUpdate = true;

@@ -188,55 +188,50 @@ export function createRuinGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Stylized 3-blade fanned grass tuft (6 triangles total) for vertex-shader wind sway.
+ * Lush stylized 5-blade fanned grass cluster (10 triangles total) for vertex-shader wind waves.
+ * Outward arch and staggered blade heights give hillsides rich BotW-style fullness in 1 draw call.
  */
 export function createGrassTuftGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
 
-  const bladeAngles = [0, 2.094, 4.188]; // 0°, 120°, 240°
-  const bladeHeights = [0.78, 0.66, 0.85];
-  const bladeWidths = [0.16, 0.14, 0.15];
+  const bladeAngles = [0.0, 1.26, 2.51, 3.77, 5.03]; // Evenly fanned 5-blade rosette
+  const bladeHeights = [0.88, 0.72, 0.94, 0.68, 0.82];
+  const bladeWidths = [0.145, 0.13, 0.15, 0.125, 0.135];
+  const bladeOffsets = [0.08, 0.16, 0.13, 0.17, 0.12];
+  const bladeLeans = [0.22, 0.28, 0.19, 0.26, 0.23];
 
-  for (let b = 0; b < 3; b++) {
+  for (let b = 0; b < 5; b++) {
     const a = bladeAngles[b];
     const h = bladeHeights[b];
     const w = bladeWidths[b];
     const cos = Math.cos(a);
     const sin = Math.sin(a);
-    const offsetX = cos * 0.12;
-    const offsetZ = sin * 0.12;
-    const tiltX = cos * 0.16;
-    const tiltZ = sin * 0.16;
+    const offsetX = cos * bladeOffsets[b];
+    const offsetZ = sin * bladeOffsets[b];
+    const tiltX = cos * bladeLeans[b];
+    const tiltZ = sin * bladeLeans[b];
 
     // Perpendicular tangent for blade width
     const tx = -sin * w;
     const tz = cos * w;
 
-    // Lower quad (2 triangles? No, tapered 2-triangle diamond/blade: base -> mid -> tip = 3 tris,
-    // or ultra-light 2-triangle curved blade!)
-    // Base left, base right, mid-tip
     const bx0 = offsetX - tx;
     const bz0 = offsetZ - tz;
     const bx1 = offsetX + tx;
     const bz1 = offsetZ + tz;
 
-    const mx0 = offsetX + tiltX * 0.45 - tx * 0.55;
-    const mz0 = offsetZ + tiltZ * 0.45 - tz * 0.55;
-    const mx1 = offsetX + tiltX * 0.45 + tx * 0.55;
-    const mz1 = offsetZ + tiltZ * 0.45 + tz * 0.55;
-    const my = h * 0.52;
+    const mx1 = offsetX + tiltX * 0.44 + tx * 0.48;
+    const mz1 = offsetZ + tiltZ * 0.44 + tz * 0.48;
+    const my = h * 0.54;
 
     const tipX = offsetX + tiltX;
     const tipZ = offsetZ + tiltZ;
 
     // Triangle 1: base-left, base-right, mid-right
     positions.push(bx0, 0, bz0, bx1, 0, bz1, mx1, my, mz1);
-    // Triangle 2: base-left, mid-right, tip
+    // Triangle 2: base-left, mid-right, arched tip
     positions.push(bx0, 0, bz0, mx1, my, mz1, tipX, h, tipZ);
-    // Use mx0 subtly via blade lean on triangle 2
-    void mx0;
-    void mz0;
 
     for (let k = 0; k < 6; k++) {
       normals.push(0, 1, 0);

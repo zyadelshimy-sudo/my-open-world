@@ -47,7 +47,7 @@ const MAX_BUSH_PER_CHUNK = 5;
 const MAX_CACTUS_PER_CHUNK = 5;
 const MAX_RUIN_PER_CHUNK = 2;
 const MAX_ARCH_PER_CHUNK = 1;
-const MAX_GRASS_PER_CHUNK = 140;
+const MAX_GRASS_PER_CHUNK = 220;
 const MAX_FLOWERS_PER_CHUNK = 24;
 
 export type SculptedPoolKind =
@@ -148,15 +148,11 @@ export class ChunkManager {
 
   private readonly buckets: Record<SculptedPoolKind, PoolBucket>;
   private readonly grass: THREE.InstancedMesh;
+  private readonly grassMatrices: THREE.Matrix4[] = [];
   private readonly wildflowers: THREE.InstancedMesh;
 
-  private readonly grassUniforms: {
-    uTime: { value: number };
-    uPlayerPos: { value: THREE.Vector3 };
-    uSunDir: { value: THREE.Vector3 };
-    uFogColor: { value: THREE.Color };
-    uFogDensity: { value: number };
-  };
+  private readonly grassUniforms: ReturnType<typeof createGrassMaterial>['uniforms'];
+  private grassDensityCap = 165;
 
   // Pre-allocated scratch objects (zero per-frame allocations)
   private readonly dummyObj = new THREE.Object3D();
@@ -164,10 +160,10 @@ export class ChunkManager {
   private readonly scratchColor = new THREE.Color();
   private readonly whiteColor = new THREE.Color(0xffffff);
   private readonly grassPalette = [
-    new THREE.Color(0x69a44b),
-    new THREE.Color(0x7fb04c),
-    new THREE.Color(0x95bc50),
-    new THREE.Color(0x5c9846),
+    new THREE.Color(0x5ea641),
+    new THREE.Color(0x78b847),
+    new THREE.Color(0x95c54b),
+    new THREE.Color(0x52963e),
   ];
   private readonly flowerPalette = [
     new THREE.Color(0xfce36d),
@@ -296,10 +292,14 @@ export class ChunkManager {
       ]),
     };
 
+    const totalGrass = MAX_ACTIVE_CHUNKS * MAX_GRASS_PER_CHUNK;
+    for (let i = 0; i < totalGrass; i++) {
+      this.grassMatrices.push(this.zeroMatrix.clone());
+    }
     this.grass = this.createInstancedPool(
       createGrassTuftGeometry(),
       grassShader.material,
-      MAX_ACTIVE_CHUNKS * MAX_GRASS_PER_CHUNK,
+      totalGrass,
       false,
       false
     );
@@ -813,32 +813,36 @@ export class ChunkManager {
       }
     }
 
-    // 5. Wind-Swaying Grass Tufts (primarily Emerald Coast & lower meadows)
+    // 5. Lush Wind-Swept Grass Clusters (Emerald Coast & lower meadows, scaled by preset)
     const grassBase = slot * MAX_GRASS_PER_CHUNK;
     let grassCount = 0;
-    for (let attempt = 0; attempt < MAX_GRASS_PER_CHUNK * 1.6 && grassCount < MAX_GRASS_PER_CHUNK; attempt++) {
+    const activeGrassLimit = this.grassDensityCap;
+    for (let attempt = 0; attempt < MAX_GRASS_PER_CHUNK * 1.65 && grassCount < MAX_GRASS_PER_CHUNK; attempt++) {
       const wx = originX + rng() * CHUNK_SIZE;
       const wz = originZ + rng() * CHUNK_SIZE;
       if (getBiomeAt(wx, wz) !== 'emerald') continue;
 
       const h = getTerrainHeight(wx, wz);
-      if (h < WATER_LEVEL + 1.5 || h > 19.5) continue;
-      if (getTerrainSlope(wx, wz) > 0.32) continue;
+      if (h < WATER_LEVEL + 1.45 || h > 19.8) continue;
+      if (getTerrainSlope(wx, wz) > 0.34) continue;
       if (getTrailFactor(wx, wz) > 0.22) continue;
 
-      const s = 0.8 + rng() * 0.75;
-      this.dummyObj.position.set(wx, h - 0.04, wz);
+      const s = 0.85 + rng() * 0.78;
+      this.dummyObj.position.set(wx, h - 0.05, wz);
       this.dummyObj.rotation.set(0, rng() * Math.PI * 2, 0);
-      this.dummyObj.scale.set(s, s * (0.85 + rng() * 0.45), s);
+      this.dummyObj.scale.set(s, s * (0.88 + rng() * 0.45), s);
       this.dummyObj.updateMatrix();
 
       const idx = grassBase + grassCount;
-      this.grass.setMatrixAt(idx, this.dummyObj.matrix);
+      this.grassMatrices[idx].copy(this.dummyObj.matrix);
+      this.grass.setMatrixAt(idx, grassCount < activeGrassLimit ? this.dummyObj.matrix : this.zeroMatrix);
       this.grass.setColorAt(idx, this.grassPalette[Math.floor(rng() * this.grassPalette.length)]);
       grassCount++;
     }
     for (let i = grassCount; i < MAX_GRASS_PER_CHUNK; i++) {
-      this.grass.setMatrixAt(grassBase + i, this.zeroMatrix);
+      const idx = grassBase + i;
+      this.grassMatrices[idx].copy(this.zeroMatrix);
+      this.grass.setMatrixAt(idx, this.zeroMatrix);
     }
 
     // 6. Colorful Wildflower Patches (Emerald Coast)
@@ -891,6 +895,10 @@ export class ChunkManager {
       }
     }
 
+    const grassBase = slot * MAX_GRASS_PER_CHUNK;
+    for (let i = 0; i < MAX_GRASS_PER_CHUNK; i++) {
+      this.grassMatrices[grassBase + i].copy(this.zeroMatrix);
+    }
     this.clearSlot(this.grass, slot, MAX_GRASS_PER_CHUNK);
     this.clearSlot(this.wildflowers, slot, MAX_FLOWERS_PER_CHUNK);
     this.flagAllPoolsDirty();
@@ -925,6 +933,19 @@ export class ChunkManager {
     this.grassUniforms.uFogDensity.value =
       isPerformance ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
 
+    const nextGrassCap = quality === 'performance' ? 85 : quality === 'balanced' ? 165 : MAX_GRASS_PER_CHUNK;
+    if (nextGrassCap !== this.grassDensityCap) {
+      this.grassDensityCap = nextGrassCap;
+      for (const chunk of this.activeChunks.values()) {
+        const base = chunk.slot * MAX_GRASS_PER_CHUNK;
+        for (let i = 0; i < MAX_GRASS_PER_CHUNK; i++) {
+          const idx = base + i;
+          this.grass.setMatrixAt(idx, i < nextGrassCap ? this.grassMatrices[idx] : this.zeroMatrix);
+        }
+      }
+      this.grass.instanceMatrix.needsUpdate = true;
+    }
+
     if (isPerformance !== this.useLightweightMaterials) {
       this.useLightweightMaterials = isPerformance;
       const nextTerrainMat = isPerformance
@@ -949,6 +970,22 @@ export class ChunkManager {
 
   public syncFogColor(color: THREE.Color): void {
     this.grassUniforms.uFogColor.value.copy(color);
+  }
+
+  public syncGrassEnvironment(
+    fogColor: THREE.Color,
+    fogDensity: number,
+    sunDir: THREE.Vector3,
+    sunColor: THREE.Color,
+    nightFactor: number,
+    windStrength: number
+  ): void {
+    this.grassUniforms.uFogColor.value.copy(fogColor);
+    this.grassUniforms.uFogDensity.value = fogDensity;
+    this.grassUniforms.uSunDir.value.copy(sunDir);
+    this.grassUniforms.uSunColor.value.copy(sunColor);
+    this.grassUniforms.uNightFactor.value = nightFactor;
+    this.grassUniforms.uWindStrength.value = windStrength;
   }
 
   public getActiveChunkCount(): number {

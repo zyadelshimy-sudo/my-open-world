@@ -2,18 +2,23 @@ import { AudioManager } from '../audio/AudioManager';
 
 export interface PauseMenuCallbacks {
   onOpenSettings: () => void;
+  onEnterPhotoMode: () => void;
+  onReturnToTitle: () => void;
   onExitApp: () => void;
 }
 
 /**
  * Sleek lightweight Pause menu built on native <dialog> with light-dismiss
- * (`closedby="any"` + fallback), offering Resume, Settings, and Exit App.
- * Triggered by the Android hardware Back button when no other modal is open.
+ * (`closedby="any"` + fallback), offering Resume, Photo Mode, Settings,
+ * Return to Title Screen, and Exit App.
+ * Triggered by the Android hardware Back button or Esc key when no other modal is open.
  */
 export class PauseMenu {
   private readonly dialog: HTMLDialogElement;
   private readonly resumeBtn: HTMLButtonElement;
+  private readonly photoBtn: HTMLButtonElement | null;
   private readonly settingsBtn: HTMLButtonElement;
+  private readonly titleBtn: HTMLButtonElement | null;
   private readonly exitBtn: HTMLButtonElement;
   private readonly audio: AudioManager;
   private readonly callbacks: PauseMenuCallbacks;
@@ -24,7 +29,9 @@ export class PauseMenu {
 
     this.dialog = document.getElementById('pause-modal') as HTMLDialogElement;
     this.resumeBtn = document.getElementById('pause-resume') as HTMLButtonElement;
+    this.photoBtn = document.getElementById('pause-photo') as HTMLButtonElement | null;
     this.settingsBtn = document.getElementById('pause-settings') as HTMLButtonElement;
+    this.titleBtn = document.getElementById('pause-title-screen') as HTMLButtonElement | null;
     this.exitBtn = document.getElementById('pause-exit') as HTMLButtonElement;
 
     this.bindEvents();
@@ -58,11 +65,29 @@ export class PauseMenu {
       this.close();
     });
 
+    if (this.photoBtn) {
+      this.photoBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.audio.playDialogueBlip(true);
+        this.close();
+        this.callbacks.onEnterPhotoMode();
+      });
+    }
+
     this.settingsBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       this.close();
       this.callbacks.onOpenSettings();
     });
+
+    if (this.titleBtn) {
+      this.titleBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.audio.playDialogueBlip(false);
+        this.close();
+        this.callbacks.onReturnToTitle();
+      });
+    }
 
     this.exitBtn.addEventListener('click', (e) => {
       e.stopPropagation();

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
+import { applyFresnelRim } from '../shaders/fresnelRim';
 import { getTerrainHeight, LANDMARK_X, LANDMARK_Z } from './TerrainNoise';
 
 const PLINTH_RADIUS = 5.4;
@@ -146,6 +147,12 @@ export class Watchtower {
       metalness: 0.04,
       flatShading: true,
     });
+
+    // Subtle moonlight / sunlit Fresnel rim highlight so Watchtower architecture pops at night
+    applyFresnelRim(stoneMainMat, 0.72);
+    applyFresnelRim(stoneTrimMat, 0.65);
+    applyFresnelRim(woodMat, 0.55);
+    applyFresnelRim(roofMat, 0.82);
 
     const bannerMat = new THREE.MeshStandardMaterial({
       color: 0xd45638,

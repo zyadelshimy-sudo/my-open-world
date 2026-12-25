@@ -1,16 +1,62 @@
 export type SurfaceType = 'grass' | 'sand' | 'stone' | 'water';
+export type MusicMood = 'emerald' | 'sunstone' | 'frostpeak' | 'boss';
+
+const PAD_CHORDS: Record<MusicMood, ReadonlyArray<readonly [number, number]>> = {
+  // Warm open Cmaj9 / Gmaj / Am7 / Fmaj7 fifths & ninths
+  emerald: [
+    [130.81, 196.0],  // C3 + G3
+    [146.83, 220.0],  // D3 + A3
+    [164.81, 246.94], // E3 + B3
+    [174.61, 261.63], // F3 + C4
+  ],
+  // Sunstone Canyon warm D Dorian / open desert fifths
+  sunstone: [
+    [146.83, 220.0],  // D3 + A3
+    [130.81, 196.0],  // C3 + G3
+    [116.54, 174.61], // Bb2 + F3
+    [146.83, 220.0],  // D3 + A3
+  ],
+  // Frostpeak Summit ethereal high alpine D / A / G shimmer
+  frostpeak: [
+    [146.83, 293.66], // D3 + D4
+    [164.81, 329.63], // E3 + E4
+    [196.0, 293.66],  // G3 + D4
+    [220.0, 329.63],  // A3 + E4
+  ],
+  // Ancient Storm Guardian dramatic D minor tension
+  boss: [
+    [73.42, 110.0],   // D2 + A2
+    [65.41, 98.0],    // C2 + G2
+    [58.27, 87.31],   // Bb1 + F2
+    [69.3, 110.0],    // C#2/A2 dim tension
+  ],
+};
+
+const HARP_SCALES: Record<MusicMood, readonly number[]> = {
+  // C major pentatonic (airy BotW meadow harp)
+  emerald: [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99],
+  // D Dorian / desert pentatonic
+  sunstone: [293.66, 329.63, 349.23, 440.0, 523.25, 587.33, 659.25, 698.46],
+  // High crystalline alpine D major pentatonic
+  frostpeak: [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66, 1318.51, 1479.98],
+  // Dramatic D minor storm arpeggio
+  boss: [293.66, 349.23, 440.0, 466.16, 523.25, 587.33, 698.46, 880.0],
+};
 
 /**
  * Lightweight procedural Web Audio synthesizer (zero external audio files).
  * - Unlocks cleanly on first user gesture (touch/click/keydown)
+ * - Separate SFX and Music toggles (both muted by HUD Mute button)
+ * - Biome-aware procedural soundtrack (warm synth pad + sparse pentatonic harp/chime phrases
+ *   that shift mood per biome and intensify during the Storm Guardian boss fight)
  * - Soft ambient wind scaling with elevation & gliding
- * - Surface-aware footsteps (grass/dirt, sand/stone, water splash)
- * - Jump whoosh, dash burst, glider unfold snap + airy glide loop, tower updraft shimmer
- * - Warm pentatonic chime arpeggio on Wind Shard pickup + full completion chord
+ * - Surface-aware footsteps, combat SFX, chimes, and fanfares
  */
 export class AudioManager {
   private ctx: AudioContext | null = null;
-  private masterGain: GainNode | null = null;
+  private outGain: GainNode | null = null;
+  private masterGain: GainNode | null = null; // SFX bus -> outGain
+  private musicGain: GainNode | null = null;  // Music bus -> outGain
   private noiseBuffer: AudioBuffer | null = null;
 
   private windGain: GainNode | null = null;
@@ -18,9 +64,25 @@ export class AudioManager {
   private glideGain: GainNode | null = null;
   private glideFilter: BiquadFilterNode | null = null;
 
+  // Procedural soundtrack persistent pad nodes
+  private padOscA: OscillatorNode | null = null;
+  private padOscB: OscillatorNode | null = null;
+  private padFilter: BiquadFilterNode | null = null;
+  private padGain: GainNode | null = null;
+
   private muted = false;
+  private musicEnabled = true;
+  private sfxEnabled = true;
   private initialized = false;
   private toggleBtn: HTMLButtonElement | null = null;
+
+  // Soundtrack scheduler state (zero per-frame allocations)
+  private currentMood: MusicMood = 'emerald';
+  private chordIndex = 0;
+  private chordTimer = 0;
+  private noteTimer = 1.1;
+  private bossPulseTimer = 0.25;
+  private lastNoteIdx = 2;
 
   constructor() {
     this.toggleBtn = document.getElementById('audio-toggle') as HTMLButtonElement | null;
@@ -49,10 +111,32 @@ export class AudioManager {
     return this.muted;
   }
 
+  public isMusicEnabled(): boolean {
+    return this.musicEnabled;
+  }
+
+  public isSfxEnabled(): boolean {
+    return this.sfxEnabled;
+  }
+
+  public setMusicEnabled(enabled: boolean): void {
+    this.musicEnabled = enabled;
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(enabled ? 0.52 : 0.0, this.ctx.currentTime, 0.14);
+    }
+  }
+
+  public setSfxEnabled(enabled: boolean): void {
+    this.sfxEnabled = enabled;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(enabled ? 1.0 : 0.0, this.ctx.currentTime, 0.06);
+    }
+  }
+
   public toggleMute(): void {
     this.muted = !this.muted;
-    if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.06);
+    if (this.outGain && this.ctx) {
+      this.outGain.gain.setTargetAtTime(this.muted ? 0 : 0.72, this.ctx.currentTime, 0.06);
     }
     if (this.toggleBtn) {
       this.toggleBtn.classList.toggle('is-muted', this.muted);
@@ -69,10 +153,22 @@ export class AudioManager {
       const ctx = new AudioCtx();
       this.ctx = ctx;
 
-      const master = ctx.createGain();
-      master.gain.value = this.muted ? 0 : 0.72;
-      master.connect(ctx.destination);
-      this.masterGain = master;
+      const out = ctx.createGain();
+      out.gain.value = this.muted ? 0 : 0.72;
+      out.connect(ctx.destination);
+      this.outGain = out;
+
+      // SFX bus
+      const sfxBus = ctx.createGain();
+      sfxBus.gain.value = this.sfxEnabled ? 1.0 : 0.0;
+      sfxBus.connect(out);
+      this.masterGain = sfxBus;
+
+      // Procedural Soundtrack Music bus
+      const musicBus = ctx.createGain();
+      musicBus.gain.value = this.musicEnabled ? 0.52 : 0.0;
+      musicBus.connect(out);
+      this.musicGain = musicBus;
 
       // Shared 2-second filtered noise buffer for wind, footsteps, splashes, and whooshes
       const sampleRate = ctx.sampleRate;
@@ -87,7 +183,7 @@ export class AudioManager {
       }
       this.noiseBuffer = buffer;
 
-      // Continuous soft ambient wind loop
+      // Continuous soft ambient wind loop (routed through SFX bus)
       const windSrc = ctx.createBufferSource();
       windSrc.buffer = buffer;
       windSrc.loop = true;
@@ -97,7 +193,7 @@ export class AudioManager {
       windFilter.Q.value = 1.6;
       const windGain = ctx.createGain();
       windGain.gain.value = 0.05;
-      windSrc.connect(windFilter).connect(windGain).connect(master);
+      windSrc.connect(windFilter).connect(windGain).connect(sfxBus);
       windSrc.start();
       this.windFilter = windFilter;
       this.windGain = windGain;
@@ -112,16 +208,192 @@ export class AudioManager {
       glideFilter.Q.value = 0.9;
       const glideGain = ctx.createGain();
       glideGain.gain.value = 0.0;
-      glideSrc.connect(glideFilter).connect(glideGain).connect(master);
+      glideSrc.connect(glideFilter).connect(glideGain).connect(sfxBus);
       glideSrc.start();
       this.glideFilter = glideFilter;
       this.glideGain = glideGain;
+
+      // Persistent soft detuned ambient synth pad (routed through Music bus)
+      const padFilter = ctx.createBiquadFilter();
+      padFilter.type = 'lowpass';
+      padFilter.frequency.value = 620;
+      padFilter.Q.value = 0.7;
+
+      const padGain = ctx.createGain();
+      padGain.gain.value = 0.0;
+
+      const padOscA = ctx.createOscillator();
+      padOscA.type = 'triangle';
+      padOscA.frequency.value = 130.81;
+
+      const padOscB = ctx.createOscillator();
+      padOscB.type = 'sine';
+      padOscB.frequency.value = 196.0;
+      padOscB.detune.value = 5;
+
+      padOscA.connect(padFilter);
+      padOscB.connect(padFilter);
+      padFilter.connect(padGain).connect(musicBus);
+      padOscA.start();
+      padOscB.start();
+
+      this.padOscA = padOscA;
+      this.padOscB = padOscB;
+      this.padFilter = padFilter;
+      this.padGain = padGain;
 
       this.initialized = true;
     }
 
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume();
+    }
+  }
+
+  /**
+   * Drives the warm biome-aware procedural soundtrack (soft synth pad + sparse pentatonic
+   * harp/chime phrases that shift mood per biome and intensify during the Storm Guardian boss fight).
+   */
+  public updateMusic(
+    dt: number,
+    biome: 'emerald' | 'sunstone' | 'frostpeak',
+    isBossFight: boolean,
+    isTitleScreen: boolean,
+    nightFactor: number
+  ): void {
+    if (!this.ctx || !this.musicGain || !this.padOscA || !this.padOscB || !this.padFilter || !this.padGain) {
+      return;
+    }
+    if (this.ctx.state !== 'running') return;
+
+    const now = this.ctx.currentTime;
+    const targetMood: MusicMood = isBossFight ? 'boss' : isTitleScreen ? 'emerald' : biome;
+    if (targetMood !== this.currentMood) {
+      this.currentMood = targetMood;
+      this.chordIndex = 0;
+      this.chordTimer = 0;
+      this.noteTimer = isBossFight ? 0.3 : 1.0;
+    }
+
+    const chords = PAD_CHORDS[this.currentMood];
+    const chordDuration = isBossFight ? 4.2 : 8.5;
+    this.chordTimer -= dt;
+    if (this.chordTimer <= 0) {
+      this.chordTimer = chordDuration;
+      const pair = chords[this.chordIndex % chords.length];
+      this.chordIndex = (this.chordIndex + 1) % chords.length;
+      const glide = isBossFight ? 0.22 : 1.25;
+      this.padOscA.frequency.setTargetAtTime(pair[0], now, glide);
+      this.padOscB.frequency.setTargetAtTime(pair[1], now, glide);
+    }
+
+    // Smooth pad volume & warmth cutoff (softer at night, richer during boss fight)
+    const activeVol = this.musicEnabled && !this.muted
+      ? (isBossFight ? 0.13 : isTitleScreen ? 0.085 : 0.075 * (1 - nightFactor * 0.22))
+      : 0.0;
+    const cutoff = isBossFight
+      ? 920
+      : this.currentMood === 'frostpeak'
+        ? 860 - nightFactor * 220
+        : this.currentMood === 'sunstone'
+          ? 560 - nightFactor * 140
+          : 680 - nightFactor * 200;
+
+    this.padGain.gain.setTargetAtTime(activeVol, now, 0.4);
+    this.padFilter.frequency.setTargetAtTime(cutoff, now, 0.45);
+
+    if (!this.musicEnabled || this.muted) return;
+
+    // Dramatic rhythmic storm pulse during the Ancient Storm Guardian boss fight
+    if (isBossFight) {
+      this.bossPulseTimer -= dt;
+      if (this.bossPulseTimer <= 0) {
+        this.bossPulseTimer = 0.48;
+        this.playBossPulseNote(now);
+      }
+    }
+
+    // Sparse pentatonic harp / chime phrases
+    this.noteTimer -= dt;
+    if (this.noteTimer <= 0) {
+      if (isBossFight) {
+        this.noteTimer = 0.42 + Math.random() * 0.34;
+      } else {
+        const baseGap = isTitleScreen ? 1.5 : 1.85 + nightFactor * 0.85;
+        this.noteTimer = baseGap + Math.random() * 1.9;
+      }
+      this.playProceduralPhraseNote(now, isBossFight);
+    }
+  }
+
+  private playBossPulseNote(now: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const g = this.ctx.createGain();
+
+    osc.type = 'sawtooth';
+    const root = PAD_CHORDS.boss[this.chordIndex % PAD_CHORDS.boss.length][0];
+    osc.frequency.setValueAtTime(root * 2.0, now);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(340, now);
+    filter.frequency.exponentialRampToValueAtTime(110, now + 0.24);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.095, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+    osc.connect(filter).connect(g).connect(this.musicGain);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
+  private playProceduralPhraseNote(now: number, isBossFight: boolean): void {
+    if (!this.ctx || !this.musicGain) return;
+    const scale = HARP_SCALES[this.currentMood];
+    // Stepwise melodic contour with occasional open fifth leaps
+    const step = Math.floor(Math.random() * 5) - 2;
+    const nextIdx = Math.max(0, Math.min(scale.length - 1, this.lastNoteIdx + (step === 0 ? 1 : step)));
+    this.lastNoteIdx = nextIdx;
+    const freq = scale[nextIdx];
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+
+    if (this.currentMood === 'frostpeak') {
+      osc.type = 'sine';
+    } else if (isBossFight) {
+      osc.type = 'triangle';
+    } else {
+      osc.type = Math.random() < 0.6 ? 'triangle' : 'sine';
+    }
+
+    const dur = isBossFight ? 0.52 : this.currentMood === 'frostpeak' ? 2.1 : 1.55;
+    const amp = isBossFight ? 0.085 : this.currentMood === 'frostpeak' ? 0.055 : 0.068;
+
+    osc.frequency.setValueAtTime(freq, now);
+    g.gain.setValueAtTime(0.0008, now);
+    g.gain.linearRampToValueAtTime(amp, now + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    osc.connect(g).connect(this.musicGain);
+    osc.start(now);
+    osc.stop(now + dur + 0.04);
+
+    // Occasional gentle grace-note fifth / octave shimmer in peaceful exploration
+    if (!isBossFight && Math.random() < 0.34) {
+      const graceStart = now + 0.22;
+      const graceFreq = scale[Math.min(scale.length - 1, nextIdx + 2)];
+      const osc2 = this.ctx.createOscillator();
+      const g2 = this.ctx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(graceFreq, graceStart);
+      g2.gain.setValueAtTime(0.0008, graceStart);
+      g2.gain.linearRampToValueAtTime(amp * 0.65, graceStart + 0.03);
+      g2.gain.exponentialRampToValueAtTime(0.0008, graceStart + dur * 0.95);
+      osc2.connect(g2).connect(this.musicGain);
+      osc2.start(graceStart);
+      osc2.stop(graceStart + dur);
     }
   }
 
@@ -134,14 +406,15 @@ export class AudioManager {
     isGliding: boolean,
     nearTowerFactor: number,
     elapsedTime: number,
-    biomeFreqOffset = 0
+    biomeFreqOffset = 0,
+    weatherWindMult = 1.0
   ): void {
     if (!this.ctx || !this.windGain || !this.windFilter || !this.glideGain || !this.glideFilter) return;
     const now = this.ctx.currentTime;
 
     const altFactor = Math.max(0, Math.min(1, (elevation - 2) / 22));
     const gust = 0.85 + 0.15 * Math.sin(elapsedTime * 0.45);
-    const targetWindGain = (0.045 + altFactor * 0.075 + nearTowerFactor * 0.05) * gust;
+    const targetWindGain = (0.045 + altFactor * 0.075 + nearTowerFactor * 0.05) * gust * weatherWindMult;
     const targetWindFreq = Math.max(
       140,
       260 + altFactor * 260 + nearTowerFactor * 220 + biomeFreqOffset + Math.sin(elapsedTime * 0.3) * 45

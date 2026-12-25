@@ -1,10 +1,13 @@
 import './style.css';
 import { Engine } from './core/Engine';
+import { SaveManager } from './core/SaveManager';
 import { createProceduralTextures } from './core/ProceduralTextures';
 import { assetLoader, extractInstancedParts } from './core/AssetLoader';
 import { ChunkManager } from './world/ChunkManager';
 import { Watchtower } from './world/Watchtower';
 import { AtmosphereEffects } from './world/AtmosphereEffects';
+import { SkyWildlife } from './world/SkyWildlife';
+import { WeatherSystem } from './world/WeatherSystem';
 import { WindShards } from './world/WindShards';
 import { WaterEffects } from './world/WaterEffects';
 import { DayNightCycle } from './world/DayNightCycle';
@@ -17,7 +20,7 @@ import { StoryManager } from './world/StoryManager';
 import { UpgradeManager } from './world/UpgradeManager';
 import { StormGuardianBoss } from './world/StormGuardianBoss';
 import { GlideTrials } from './world/GlideTrials';
-import { getBiomeAt } from './world/TerrainNoise';
+import { getBiomeAt, LANDMARK_X, LANDMARK_Z } from './world/TerrainNoise';
 import { AudioManager } from './audio/AudioManager';
 import { PlayerController } from './player/PlayerController';
 import { type GliderTrailStyle } from './player/CharacterMesh';
@@ -32,6 +35,7 @@ import { WorldMap } from './ui/WorldMap';
 import { RegionBanner } from './ui/RegionBanner';
 import { SettingsModal } from './ui/SettingsModal';
 import { PauseMenu } from './ui/PauseMenu';
+import { TitleScreen } from './ui/TitleScreen';
 import { CombatHUD } from './ui/CombatHUD';
 import { ForgeModal } from './ui/ForgeModal';
 import { JournalModal } from './ui/JournalModal';
@@ -40,6 +44,9 @@ import { nativeBridge } from './native/NativeBridge';
 import * as THREE from 'three';
 
 nativeBridge.init();
+
+// Initialize 3-Slot SaveManager FIRST so any legacy localStorage progress auto-migrates into Slot 1
+const saveManager = new SaveManager();
 
 const COSMETICS_STORAGE_KEY = 'windcrest_cosmetics_v1';
 
@@ -92,6 +99,8 @@ const engine = new Engine(canvas);
 const chunkManager = new ChunkManager(engine.scene, textures);
 const watchtower = new Watchtower(engine.scene, textures);
 const atmosphere = new AtmosphereEffects(engine.scene, textures.pollenMap);
+const skyWildlife = new SkyWildlife(engine.scene, engine.fog.color, engine.getBaseFogDensity());
+const weather = new WeatherSystem();
 const windShards = new WindShards(engine.scene, textures.pollenMap);
 const waterEffects = new WaterEffects(engine.scene, textures.pollenMap);
 const dayNight = new DayNightCycle(engine.scene);
@@ -429,6 +438,8 @@ const settingsModal = new SettingsModal(audio, {
     orbitCamera.sensitivity = s.sensitivity;
     statsBadge.setVisible(s.showFpsBadge);
     nativeBridge.setHapticsEnabled(s.haptics);
+    audio.setMusicEnabled(s.musicEnabled);
+    audio.setSfxEnabled(s.sfxEnabled);
   },
   onTrailSelected: (style) => {
     cosmeticPrefs.trailStyle = style;
@@ -445,20 +456,196 @@ const settingsModal = new SettingsModal(audio, {
     saveCosmeticPrefs(cosmeticPrefs);
     applyCosmetics();
   },
+  onResetProgress: () => {
+    saveManager.resetActiveSlotAndReload();
+  },
+});
+
+// --- Photo Mode State & Gestures (free orbit + zoom with zero HUD) ---
+let photoModeActive = false;
+const photoModeBarEl = document.getElementById('photo-mode-bar');
+const photoModeExitBtn = document.getElementById('photo-mode-exit') as HTMLButtonElement | null;
+const photoModeHideBtn = document.getElementById('photo-mode-hide-ui') as HTMLButtonElement | null;
+
+function enterPhotoMode(): void {
+  if (photoModeActive || titleScreen.isActive()) return;
+  photoModeActive = true;
+  orbitCamera.setPhotoMode(true);
+  document.body.classList.add('is-photo-mode');
+  if (photoModeBarEl) {
+    photoModeBarEl.hidden = false;
+    photoModeBarEl.classList.remove('is-bar-hidden');
+  }
+}
+
+function exitPhotoMode(): void {
+  if (!photoModeActive) return;
+  photoModeActive = false;
+  orbitCamera.setPhotoMode(false);
+  document.body.classList.remove('is-photo-mode');
+  if (photoModeBarEl) {
+    photoModeBarEl.hidden = true;
+    photoModeBarEl.classList.remove('is-bar-hidden');
+  }
+}
+
+if (photoModeExitBtn) {
+  photoModeExitBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    audio.playDialogueBlip(false);
+    exitPhotoMode();
+  });
+}
+
+if (photoModeHideBtn && photoModeBarEl) {
+  photoModeHideBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    audio.playDialogueBlip(false);
+    photoModeBarEl.classList.add('is-bar-hidden');
+  });
+}
+
+// Photo Mode free-orbit drag & pinch/wheel zoom directly on the canvas
+let photoDragPointerId = -1;
+let photoLastX = 0;
+let photoLastY = 0;
+let photoDragged = false;
+const photoActivePointers = new Map<number, { x: number; y: number }>();
+let photoLastPinchDist = 0;
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (!photoModeActive) return;
+  photoActivePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (photoActivePointers.size === 1) {
+    photoDragPointerId = e.pointerId;
+    photoLastX = e.clientX;
+    photoLastY = e.clientY;
+    photoDragged = false;
+  } else if (photoActivePointers.size === 2) {
+    const pts = Array.from(photoActivePointers.values());
+    photoLastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    photoDragPointerId = -1;
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  if (!photoModeActive) return;
+  if (photoActivePointers.has(e.pointerId)) {
+    photoActivePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  if (photoActivePointers.size === 2) {
+    const pts = Array.from(photoActivePointers.values());
+    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    if (photoLastPinchDist > 0) {
+      orbitCamera.applyZoomDelta((photoLastPinchDist - dist) * 0.025);
+    }
+    photoLastPinchDist = dist;
+    photoDragged = true;
+    return;
+  }
+  if (e.pointerId === photoDragPointerId) {
+    const dx = e.clientX - photoLastX;
+    const dy = e.clientY - photoLastY;
+    photoLastX = e.clientX;
+    photoLastY = e.clientY;
+    if (Math.abs(dx) + Math.abs(dy) > 2) photoDragged = true;
+    orbitCamera.applyLookDelta(dx * 0.0062, dy * 0.0052);
+  }
+});
+
+const releasePhotoPointer = (e: PointerEvent): void => {
+  if (!photoModeActive) return;
+  photoActivePointers.delete(e.pointerId);
+  if (e.pointerId === photoDragPointerId) {
+    photoDragPointerId = -1;
+    // Quick tap restores hidden Photo Mode bar cleanly
+    if (!photoDragged && photoModeBarEl && photoModeBarEl.classList.contains('is-bar-hidden')) {
+      photoModeBarEl.classList.remove('is-bar-hidden');
+    }
+  }
+  if (photoActivePointers.size < 2) {
+    photoLastPinchDist = 0;
+  }
+};
+canvas.addEventListener('pointerup', releasePhotoPointer);
+canvas.addEventListener('pointercancel', releasePhotoPointer);
+canvas.addEventListener(
+  'wheel',
+  (e) => {
+    if (!photoModeActive) return;
+    e.preventDefault();
+    orbitCamera.applyZoomDelta(e.deltaY * 0.008);
+  },
+  { passive: false }
+);
+
+// --- Cinematic 3D Title Screen & Smooth Camera Fly-In ---
+function enterGameplayFromTitle(): void {
+  saveManager.ensureActiveSlotCreated();
+  dayNight.setTitleScreenLock(false);
+  titleScreen.hide(false);
+  chunkManager.prewarmAround(player.position.x, player.position.z);
+  orbitCamera.startIntroFlyIn(engine.camera, player.position, 0.9);
+}
+
+function returnToTitleScreen(): void {
+  exitPhotoMode();
+  glideTrials.cancelTrial();
+  if (stormBoss.isActive()) stormBoss.abortFight();
+  saveManager.flushActiveSlot();
+  dayNight.setTitleScreenLock(true);
+  orbitCamera.startTitleOrbit(
+    watchtower.worldPosition.x,
+    watchtower.worldPosition.y,
+    watchtower.worldPosition.z
+  );
+  titleScreen.show();
+}
+
+const titleScreen = new TitleScreen(saveManager, audio, {
+  onPlayActiveSlot: () => {
+    enterGameplayFromTitle();
+  },
+  onOpenSettings: () => {
+    settingsModal.open();
+  },
 });
 
 const pauseMenu = new PauseMenu(audio, {
   onOpenSettings: () => {
     settingsModal.open();
   },
+  onEnterPhotoMode: () => {
+    enterPhotoMode();
+  },
+  onReturnToTitle: () => {
+    returnToTitleScreen();
+  },
   onExitApp: () => {
+    saveManager.flushActiveSlot();
     if (!nativeBridge.exitApp()) {
       pauseMenu.close();
     }
   },
 });
 
-nativeBridge.registerBackButton(() => {
+const handleBackAction = (): void => {
+  if (photoModeActive) {
+    exitPhotoMode();
+    return;
+  }
+  if (titleScreen.isActive()) {
+    if (settingsModal.isOpen()) {
+      settingsModal.close();
+      return;
+    }
+    if (titleScreen.isSlotsDialogOpen()) {
+      titleScreen.closeSlotsDialog();
+      return;
+    }
+    nativeBridge.exitApp();
+    return;
+  }
   if (victoryModal.isOpen()) {
     victoryModal.close();
     return;
@@ -484,6 +671,40 @@ nativeBridge.registerBackButton(() => {
     return;
   }
   pauseMenu.toggle();
+};
+
+nativeBridge.registerBackButton(handleBackAction);
+
+// Desktop Escape key convenience for Photo Mode & Pause Menu
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.code !== 'Escape') return;
+  if (photoModeActive) {
+    e.preventDefault();
+    exitPhotoMode();
+    return;
+  }
+  if (titleScreen.isActive()) return;
+  // Let native <dialog> close itself when a modal is already open; otherwise open Pause Menu
+  const anyDialogOpen =
+    victoryModal.isOpen() ||
+    forgeModal.isOpen() ||
+    journalModal.isOpen() ||
+    settingsModal.isOpen() ||
+    pauseMenu.isOpen();
+  if (!anyDialogOpen && !worldMap.isOpen() && !questSystem.isDialogueOpen()) {
+    e.preventDefault();
+    pauseMenu.open();
+  }
+});
+
+// Flush active save slot safely on tab hide or app close
+window.addEventListener('pagehide', () => {
+  if (!titleScreen.isActive()) saveManager.flushActiveSlot();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && !titleScreen.isActive()) {
+    saveManager.flushActiveSlot();
+  }
 });
 
 function applyCosmetics(): void {
@@ -568,7 +789,26 @@ windShards.setOnCollect((collected, total) => {
   initialSync = false;
 });
 
+// Prewarm chunks around both Watchtower (Title Screen showcase) and Explorer spawn
+chunkManager.prewarmAround(LANDMARK_X, LANDMARK_Z);
 chunkManager.prewarmAround(player.position.x, player.position.z);
+
+// Launch into live 3D golden-hour Title Screen orbit (or smooth fly-in after slot switch)
+const autoStartGameplay = saveManager.consumeAutoStartFlag();
+orbitCamera.startTitleOrbit(
+  watchtower.worldPosition.x,
+  watchtower.worldPosition.y,
+  watchtower.worldPosition.z,
+  engine.camera
+);
+if (autoStartGameplay) {
+  titleScreen.hide(true);
+  dayNight.setTitleScreenLock(false);
+  orbitCamera.startIntroFlyIn(engine.camera, player.position, 0.9);
+} else {
+  dayNight.setTitleScreenLock(true);
+  titleScreen.show();
+}
 
 async function loadSculptedAssets(): Promise<void> {
   const [
@@ -685,7 +925,11 @@ const getTrialGatePos = (
 ): boolean => glideTrials.getGatePosition(id, out);
 
 engine.start((dt, elapsed) => {
-  const paused =
+  const onTitle = titleScreen.isActive();
+  const inFlyIn = orbitCamera.isFlyInActive();
+  const inPhoto = photoModeActive;
+
+  const modalPaused =
     worldMap.isOpen() ||
     questSystem.isDialogueOpen() ||
     settingsModal.isOpen() ||
@@ -694,9 +938,11 @@ engine.start((dt, elapsed) => {
     journalModal.isOpen() ||
     victoryModal.isOpen();
 
+  const simPaused = modalPaused || onTitle || inFlyIn || inPhoto;
+
   // Victory Sunrise Watchtower Orbit Cutscene timer
   const inVictoryCutscene = victoryCutsceneTimer > 0;
-  if (!paused && inVictoryCutscene) {
+  if (!simPaused && inVictoryCutscene) {
     victoryCutsceneTimer = Math.max(0, victoryCutsceneTimer - dt);
     if (victoryCutsceneTimer === 0 && pendingVictoryStats) {
       const stats = pendingVictoryStats;
@@ -707,12 +953,13 @@ engine.start((dt, elapsed) => {
 
   // Tactile 35ms hit-stop micro-pause on melee impacts without dropping frame renders
   let simDt = dt;
-  if (!paused && hitStopTimer > 0) {
+  if (!simPaused && hitStopTimer > 0) {
     hitStopTimer = Math.max(0, hitStopTimer - dt);
     simDt = dt * 0.06;
   }
 
-  if (!paused) {
+  if (!simPaused) {
+    saveManager.tickPlaytime(dt);
     if (!inVictoryCutscene) {
       input.update();
       input.consumeLookDelta(lookDelta);
@@ -738,42 +985,57 @@ engine.start((dt, elapsed) => {
       );
       storyManager.update(player.position, watchtower.worldPosition.y);
     }
+  }
+
+  // Always update camera when on Title Screen, Fly-In, Photo Mode, or active gameplay
+  if (!modalPaused || onTitle) {
     orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
   }
 
   // Feed Storm Guardian twilight storm tint & lightning sky flashes into DayNightCycle (zero PointLights)
   dayNight.setStormState(stormBoss.getStormSkyTarget(), stormBoss.getSkyFlashIntensity());
   dayNight.update(
-    dt,
+    inPhoto ? dt * 0.15 : dt,
     engine.skyUniforms,
+    engine.waterUniforms,
     engine.sunLight,
     engine.hemiLight,
     engine.sunDirection,
     engine.fog,
     engine.scene.background as THREE.Color,
-    engine.waterUniforms.uFogColor.value,
     engine.camera.position
   );
   const nf = dayNight.nightFactor;
 
-  // Detect player biome for discovery banner, fog tint, snowfall, and wind pitch
-  const biome = getBiomeAt(player.position.x, player.position.z);
-  regionBanner.update(biome, (discoveredBiome) => {
-    audio.playFastTravel();
-    if (discoveredBiome === 'sunstone') campNpcs.discoverCampfire('sunstone');
-    else if (discoveredBiome === 'frostpeak') campNpcs.discoverCampfire('frostpeak');
-  });
+  // Detect player biome for discovery banner, fog tint, weather, snowfall, and soundtrack mood
+  const biome = onTitle ? 'emerald' : getBiomeAt(player.position.x, player.position.z);
+  if (!onTitle && !inFlyIn && !inPhoto) {
+    regionBanner.update(biome, (discoveredBiome) => {
+      audio.playFastTravel();
+      if (discoveredBiome === 'sunstone') campNpcs.discoverCampfire('sunstone');
+      else if (discoveredBiome === 'frostpeak') campNpcs.discoverCampfire('frostpeak');
+    });
+  }
+
+  // Smooth biome-aware Dynamic Weather cycle (Clear Skies, Golden Coastal Mist, Desert Breeze, Frostpeak Snowfall)
+  weather.update(dt, biome, onTitle, stormBoss.isActive());
+
+  const effectiveFogDensity = engine.getBaseFogDensity() * weather.fogDensityMult;
+  engine.fog.density = effectiveFogDensity;
+  engine.waterUniforms.uFogDensity.value = effectiveFogDensity;
+  engine.skyUniforms.uCloudCover.value = weather.cloudCover;
 
   if (!stormBoss.isActive()) {
     if (biome === 'sunstone' && nf < 0.7) {
       engine.fog.color.lerp(sunFogTint, 0.25 * (1 - nf));
-      (engine.scene.background as THREE.Color).copy(engine.fog.color);
-      engine.waterUniforms.uFogColor.value.copy(engine.fog.color);
     } else if (biome === 'frostpeak' && nf < 0.7) {
       engine.fog.color.lerp(frostFogTint, 0.35 * (1 - nf));
-      (engine.scene.background as THREE.Color).copy(engine.fog.color);
-      engine.waterUniforms.uFogColor.value.copy(engine.fog.color);
     }
+    if (weather.fogTintStrength > 0.005 && nf < 0.75) {
+      engine.fog.color.lerp(weather.fogTintColor, weather.fogTintStrength * (1 - nf * 0.75));
+    }
+    (engine.scene.background as THREE.Color).copy(engine.fog.color);
+    engine.waterUniforms.uFogColor.value.copy(engine.fog.color);
   }
 
   if (timeToggleBtn) {
@@ -784,36 +1046,48 @@ engine.start((dt, elapsed) => {
     }
   }
 
-  chunkManager.syncFogColor(engine.fog.color);
-  engine.followTarget(player.position);
-  chunkManager.update(player.position, elapsed);
-  watchtower.update(player.position, elapsed, nf);
-  campNpcs.update(player.position, engine.camera, dt, elapsed, nf);
-  biomeLandmarks.update(player.position, elapsed, nf);
-  landmarkPuzzles.update(player.position, dt, elapsed, nf, paused);
-  treasureChests.update(player.position, dt, elapsed, paused || player.isRespawning || stormBoss.isActive());
-  enemyManager.update(player.position, player.getFacingYaw(), engine.camera, simDt, elapsed, paused);
-  stormBoss.update(player.position, simDt, elapsed, paused);
+  const focusPos = onTitle ? watchtower.worldPosition : player.position;
+  chunkManager.syncGrassEnvironment(
+    engine.fog.color,
+    effectiveFogDensity,
+    engine.sunDirection,
+    engine.sunLight.color,
+    nf,
+    weather.windStrength
+  );
+  engine.followTarget(focusPos);
+  chunkManager.update(focusPos, elapsed);
+  watchtower.update(focusPos, elapsed, nf);
+  campNpcs.update(focusPos, engine.camera, dt, elapsed, nf);
+  biomeLandmarks.update(focusPos, elapsed, nf);
+  landmarkPuzzles.update(player.position, dt, elapsed, nf, simPaused);
+  treasureChests.update(player.position, dt, elapsed, simPaused || player.isRespawning || stormBoss.isActive());
+  enemyManager.update(player.position, player.getFacingYaw(), engine.camera, simDt, elapsed, simPaused);
+  stormBoss.update(player.position, simDt, elapsed, simPaused);
   stormBoss.updateSealPrompt(
     player.position,
     watchtower.worldPosition.y,
     storyManager.state.stormSealAwakened,
     storyManager.state.bossDefeated,
-    paused || player.isRespawning || inVictoryCutscene || glideTrials.isActive()
+    simPaused || player.isRespawning || inVictoryCutscene || glideTrials.isActive()
   );
   glideTrials.update(
     player.position,
     player.isGrounded,
     simDt,
     elapsed,
-    paused || player.isRespawning || inVictoryCutscene || stormBoss.isActive()
+    simPaused || player.isRespawning || inVictoryCutscene || stormBoss.isActive()
   );
-  atmosphere.setEnvironment(nf, biome);
-  atmosphere.update(player.position, dt, elapsed);
-  windShards.update(player.position, orbitCamera.yaw, dt, elapsed, nf);
+
+  // Keep clouds, fireflies/pollen/snow, soaring birds, and water ripples alive on Title Screen & Photo Mode
+  atmosphere.setEnvironment(nf, biome, weather.particleSpeed, weather.particleOpacityBoost);
+  atmosphere.update(focusPos, dt, elapsed);
+  skyWildlife.update(dt, elapsed, engine.fog.color, effectiveFogDensity, nf);
+  windShards.update(focusPos, orbitCamera.yaw, dt, elapsed, nf);
   waterEffects.update(dt);
 
-  const uiBusy = paused || player.isRespawning || inVictoryCutscene || stormBoss.isActive() || glideTrials.isActive();
+  const uiBusy =
+    simPaused || player.isRespawning || inVictoryCutscene || stormBoss.isActive() || glideTrials.isActive();
   const nearbyNpc = uiBusy ? null : campNpcs.getNearbyNpc(player.position, 4.5);
   questSystem.update(
     nearbyNpc,
@@ -833,53 +1107,63 @@ engine.start((dt, elapsed) => {
 
   worldMap.renderIfOpen(player.position, orbitCamera.yaw);
 
-  // Subtle swirling wind shimmer near Watchtower + biome ambient wind pitch
-  const tdx = player.position.x - watchtower.worldPosition.x;
-  const tdz = player.position.z - watchtower.worldPosition.z;
+  // Subtle swirling wind shimmer near Watchtower + biome ambient wind + procedural soundtrack
+  const tdx = focusPos.x - watchtower.worldPosition.x;
+  const tdz = focusPos.z - watchtower.worldPosition.z;
   const towerDist = Math.hypot(tdx, tdz);
   const nearTowerFactor = towerDist < 18 ? 1 - towerDist / 18 : 0;
   const biomeFreqOffset = biome === 'frostpeak' ? 140 : biome === 'sunstone' ? -55 : 0;
-  audio.updateAmbience(player.position.y, player.isGliding, nearTowerFactor, elapsed, biomeFreqOffset);
-
-  const hasShard = windShards.getNearestUncollected(player.position, nearestShardPos);
-
-  sideQuestScratch.elowen = questSystem.state.elowen;
-  sideQuestScratch.rowan = questSystem.state.rowan;
-  sideQuestScratch.sol = questSystem.state.sol;
-  sideQuestScratch.shards = windShards.getCollectedCount();
-  sideQuestScratch.bestGlide = questSystem.getBestGlideSeconds();
-
-  let trackedInfo: { label: string; color: string } | null = null;
-  if (glideTrials.isActive()) {
-    trackedInfo = glideTrials.getActiveRingTarget(trackedWaypointPos);
-  } else if (stormBoss.isActive()) {
-    stormBoss.getBossPosition(trackedWaypointPos);
-    trackedInfo = { label: 'Guardian', color: '#c48eff' };
-  } else {
-    trackedInfo = storyManager.resolveTrackedWaypoint(
-      player.position,
-      campNpcs,
-      enemyManager,
-      windShards,
-      watchtower.worldPosition,
-      sideQuestScratch,
-      trackedWaypointPos,
-      getTrialGatePos
-    );
-  }
-
-  touchControls.syncActionState(!player.isGrounded, player.isGliding);
-  touchControls.syncGustCooldown(player.gustCooldown, player.gustCooldownDuration);
-  staminaRing.update(player.stamina, player.isExhausted);
-  compass.update(
-    player.position,
-    watchtower.worldPosition,
-    hasShard ? nearestShardPos : null,
-    orbitCamera.yaw,
-    dt,
-    trackedInfo ? trackedWaypointPos : null,
-    trackedInfo ? trackedInfo.label : '',
-    trackedInfo ? trackedInfo.color : '#f2c464'
+  audio.updateAmbience(
+    focusPos.y,
+    !onTitle && player.isGliding,
+    nearTowerFactor,
+    elapsed,
+    biomeFreqOffset,
+    weather.windStrength
   );
-  statsBadge.update(engine.renderer, chunkManager.getActiveChunkCount(), dt);
+  audio.updateMusic(dt, biome, stormBoss.isActive(), onTitle, nf);
+
+  if (!onTitle && !inPhoto) {
+    const hasShard = windShards.getNearestUncollected(player.position, nearestShardPos);
+
+    sideQuestScratch.elowen = questSystem.state.elowen;
+    sideQuestScratch.rowan = questSystem.state.rowan;
+    sideQuestScratch.sol = questSystem.state.sol;
+    sideQuestScratch.shards = windShards.getCollectedCount();
+    sideQuestScratch.bestGlide = questSystem.getBestGlideSeconds();
+
+    let trackedInfo: { label: string; color: string } | null = null;
+    if (glideTrials.isActive()) {
+      trackedInfo = glideTrials.getActiveRingTarget(trackedWaypointPos);
+    } else if (stormBoss.isActive()) {
+      stormBoss.getBossPosition(trackedWaypointPos);
+      trackedInfo = { label: 'Guardian', color: '#c48eff' };
+    } else {
+      trackedInfo = storyManager.resolveTrackedWaypoint(
+        player.position,
+        campNpcs,
+        enemyManager,
+        windShards,
+        watchtower.worldPosition,
+        sideQuestScratch,
+        trackedWaypointPos,
+        getTrialGatePos
+      );
+    }
+
+    touchControls.syncActionState(!player.isGrounded, player.isGliding);
+    touchControls.syncGustCooldown(player.gustCooldown, player.gustCooldownDuration);
+    staminaRing.update(player.stamina, player.isExhausted);
+    compass.update(
+      player.position,
+      watchtower.worldPosition,
+      hasShard ? nearestShardPos : null,
+      orbitCamera.yaw,
+      dt,
+      trackedInfo ? trackedWaypointPos : null,
+      trackedInfo ? trackedInfo.label : '',
+      trackedInfo ? trackedInfo.color : '#f2c464'
+    );
+    statsBadge.update(engine.renderer, chunkManager.getActiveChunkCount(), dt);
+  }
 });

@@ -22,6 +22,8 @@ export interface SettingsState {
   sensitivity: number;
   showFpsBadge: boolean;
   haptics: boolean;
+  musicEnabled: boolean;
+  sfxEnabled: boolean;
 }
 
 export interface CosmeticUnlocks {
@@ -39,12 +41,13 @@ export interface SettingsCallbacks {
   onTrailSelected: (style: GliderTrailStyle) => void;
   onFrostWingToggled: (enabled: boolean) => void;
   onStormCrownToggled: (enabled: boolean) => void;
+  onResetProgress?: () => void;
 }
 
 /**
- * Compact glassmorphic Settings modal built on native <dialog> with light-dismiss
+ * Compact dark-glass Settings modal built on native <dialog> with light-dismiss
  * (`closedby="any"` + Safari fallback), Graphics Quality presets, Camera Sensitivity,
- * Show FPS Badge toggle, Haptics toggle, unlocked glider cosmetics, and two-step Reset Progress confirmation.
+ * Music & SFX toggles, Show FPS Badge, Haptics, unlocked glider cosmetics, and two-step Reset Progress confirmation.
  */
 export class SettingsModal {
   public state: SettingsState = {
@@ -52,6 +55,8 @@ export class SettingsModal {
     sensitivity: 1.0,
     showFpsBadge: true,
     haptics: true,
+    musicEnabled: true,
+    sfxEnabled: true,
   };
 
   private readonly dialog: HTMLDialogElement;
@@ -60,6 +65,8 @@ export class SettingsModal {
   private readonly qualityBtns: HTMLButtonElement[];
   private readonly sensSlider: HTMLInputElement;
   private readonly sensValueEl: HTMLElement;
+  private readonly musicCheckbox: HTMLInputElement | null;
+  private readonly sfxCheckbox: HTMLInputElement | null;
   private readonly fpsCheckbox: HTMLInputElement;
   private readonly hapticsCheckbox: HTMLInputElement;
 
@@ -91,6 +98,8 @@ export class SettingsModal {
     );
     this.sensSlider = document.getElementById('settings-sensitivity') as HTMLInputElement;
     this.sensValueEl = document.getElementById('settings-sensitivity-val')!;
+    this.musicCheckbox = document.getElementById('settings-music-toggle') as HTMLInputElement | null;
+    this.sfxCheckbox = document.getElementById('settings-sfx-toggle') as HTMLInputElement | null;
     this.fpsCheckbox = document.getElementById('settings-fps-toggle') as HTMLInputElement;
     this.hapticsCheckbox = document.getElementById('settings-haptics-toggle') as HTMLInputElement;
 
@@ -110,6 +119,8 @@ export class SettingsModal {
 
     this.bindEvents();
     this.syncControls();
+    this.audio.setMusicEnabled(this.state.musicEnabled);
+    this.audio.setSfxEnabled(this.state.sfxEnabled);
     this.callbacks.onSettingsChanged(this.state);
   }
 
@@ -207,6 +218,28 @@ export class SettingsModal {
       this.callbacks.onSettingsChanged(this.state);
     });
 
+    if (this.musicCheckbox) {
+      this.musicCheckbox.addEventListener('change', () => {
+        this.state.musicEnabled = this.musicCheckbox!.checked;
+        this.audio.ensureUnlocked();
+        this.audio.setMusicEnabled(this.state.musicEnabled);
+        this.audio.playDialogueBlip(false);
+        this.saveSettings();
+        this.callbacks.onSettingsChanged(this.state);
+      });
+    }
+
+    if (this.sfxCheckbox) {
+      this.sfxCheckbox.addEventListener('change', () => {
+        this.state.sfxEnabled = this.sfxCheckbox!.checked;
+        this.audio.ensureUnlocked();
+        this.audio.setSfxEnabled(this.state.sfxEnabled);
+        if (this.state.sfxEnabled) this.audio.playDialogueBlip(false);
+        this.saveSettings();
+        this.callbacks.onSettingsChanged(this.state);
+      });
+    }
+
     this.fpsCheckbox.addEventListener('change', () => {
       this.state.showFpsBadge = this.fpsCheckbox.checked;
       this.audio.playDialogueBlip(false);
@@ -264,6 +297,10 @@ export class SettingsModal {
   }
 
   private resetAllProgress(): void {
+    if (this.callbacks.onResetProgress) {
+      this.callbacks.onResetProgress();
+      return;
+    }
     try {
       for (const key of PROGRESS_KEYS) {
         localStorage.removeItem(key);
@@ -282,6 +319,8 @@ export class SettingsModal {
     }
     this.sensSlider.value = this.state.sensitivity.toFixed(1);
     this.sensValueEl.textContent = `${this.state.sensitivity.toFixed(1)}x`;
+    if (this.musicCheckbox) this.musicCheckbox.checked = this.state.musicEnabled;
+    if (this.sfxCheckbox) this.sfxCheckbox.checked = this.state.sfxEnabled;
     this.fpsCheckbox.checked = this.state.showFpsBadge;
     this.hapticsCheckbox.checked = this.state.haptics;
   }
@@ -306,6 +345,12 @@ export class SettingsModal {
       }
       if (typeof parsed.haptics === 'boolean') {
         this.state.haptics = parsed.haptics;
+      }
+      if (typeof parsed.musicEnabled === 'boolean') {
+        this.state.musicEnabled = parsed.musicEnabled;
+      }
+      if (typeof parsed.sfxEnabled === 'boolean') {
+        this.state.sfxEnabled = parsed.sfxEnabled;
       }
     } catch {
       // Ignore storage errors

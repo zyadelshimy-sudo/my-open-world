@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { freezeStaticObject } from '../core/GeometryMerge';
 import { clamp, lerpAngle } from '../core/MathUtils';
+import { applyFresnelRim } from '../shaders/fresnelRim';
 import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
 import {
@@ -262,6 +263,7 @@ export class EnemyManager {
       metalness: 0.08,
       flatShading: true,
     });
+    applyFresnelRim(bodyMat, 1.12);
     const glowMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       toneMapped: false,

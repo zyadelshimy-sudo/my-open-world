@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { type SubMeshPart } from '../core/AssetLoader';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
+import { applyFresnelRim } from '../shaders/fresnelRim';
 import {
   FROSTPEAK_X,
   FROSTPEAK_Z,
@@ -118,6 +119,11 @@ function buildFallbackNpc(cloakColor: number, tunicColor: number, hairColor: num
   const skinMat = new THREE.MeshStandardMaterial({ color: 0xf0c7a0, roughness: 0.76 });
   const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.88, flatShading: true });
   const bootMat = new THREE.MeshStandardMaterial({ color: 0x563925, roughness: 0.9, flatShading: true });
+  applyFresnelRim(cloakMat, 1.0);
+  applyFresnelRim(tunicMat, 0.95);
+  applyFresnelRim(skinMat, 0.85);
+  applyFresnelRim(hairMat, 0.9);
+  applyFresnelRim(bootMat, 0.8);
 
   const legs = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.68, 7), bootMat);
   legs.position.y = 0.34;
@@ -776,6 +782,7 @@ export class CampNPCs {
             } else if (name.includes('white')) {
               mat.color.setHex(cfg.clothHex);
             }
+            applyFresnelRim(mat, 1.0);
             mat.needsUpdate = true;
           }
           return mat;

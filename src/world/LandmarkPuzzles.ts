@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { freezeStaticObject } from '../core/GeometryMerge';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { AudioManager } from '../audio/AudioManager';
 import { getTerrainHeight, SUNSTONE_X, SUNSTONE_Z } from './TerrainNoise';
@@ -9,6 +10,7 @@ const BRAZIER_PROMPT_DIST = 4.6;
 const BRAZIER_AUTO_DIST = 1.85;
 const STONE_PROMPT_DIST = 5.0;
 const STONE_AUTO_DIST = 2.8;
+const PUZZLE_CULL_DIST_SQ = 110 * 110;
 
 export interface PuzzleSaveState {
   braziers: [boolean, boolean, boolean];
@@ -129,7 +131,7 @@ export class LandmarkPuzzles {
     const brazierGeom = new THREE.CylinderGeometry(0.84, 0.56, 1.38, 6);
     brazierGeom.translate(0, 0.55, 0);
     this.brazierBases = new THREE.InstancedMesh(brazierGeom, brazierStoneMat, this.braziers.length);
-    this.brazierBases.castShadow = true;
+    this.brazierBases.castShadow = false;
     this.brazierBases.receiveShadow = true;
     this.brazierBases.frustumCulled = false;
 
@@ -154,6 +156,8 @@ export class LandmarkPuzzles {
     flameGeom.scale(0.9, 1.45, 0.9);
     this.brazierFlames = new THREE.InstancedMesh(flameGeom, this.flameMat, this.braziers.length);
     this.brazierFlames.frustumCulled = false;
+    freezeStaticObject(this.brazierBases);
+    freezeStaticObject(this.brazierFlames);
     scene.add(this.brazierBases, this.brazierFlames);
 
     // Pooled glowing embers rising from lit braziers
@@ -176,6 +180,7 @@ export class LandmarkPuzzles {
     this.emberPoints = new THREE.Points(emberGeom, emberMat);
     this.emberPoints.frustumCulled = false;
     this.emberPoints.visible = false;
+    freezeStaticObject(this.emberPoints);
     scene.add(this.emberPoints);
 
     // Dramatic Solar Crown Shard monument above the Sunstone Ruined Obelisk
@@ -244,7 +249,7 @@ export class LandmarkPuzzles {
     const plinthGeom = new THREE.CylinderGeometry(0.75, 1.05, 0.95, 6);
     plinthGeom.translate(0, 0.35, 0);
     this.stonePlinths = new THREE.InstancedMesh(plinthGeom, plinthMat, this.stones.length);
-    this.stonePlinths.castShadow = true;
+    this.stonePlinths.castShadow = false;
     this.stonePlinths.receiveShadow = true;
     this.stonePlinths.frustumCulled = false;
 
@@ -284,6 +289,9 @@ export class LandmarkPuzzles {
     this.stoneRings.frustumCulled = false;
     this.stoneRings.renderOrder = 3;
 
+    freezeStaticObject(this.stonePlinths);
+    freezeStaticObject(this.stoneCrystals);
+    freezeStaticObject(this.stoneRings);
     scene.add(this.stonePlinths, this.stoneCrystals, this.stoneRings);
 
     // Contextual Interact button tap handler
@@ -409,28 +417,45 @@ export class LandmarkPuzzles {
     nightFactor: number,
     uiBlocked: boolean
   ): void {
+    const sunDx = playerPos.x - SUNSTONE_X;
+    const sunDz = playerPos.z - SUNSTONE_Z;
+    const nearSunstone = sunDx * sunDx + sunDz * sunDz <= PUZZLE_CULL_DIST_SQ;
+
+    let anyStoneNear = false;
+    for (let i = 0; i < this.stones.length; i++) {
+      const s = this.stones[i];
+      const dx = playerPos.x - s.x;
+      const dz = playerPos.z - s.z;
+      if (dx * dx + dz * dz <= PUZZLE_CULL_DIST_SQ) {
+        anyStoneNear = true;
+        break;
+      }
+    }
+
     // 1. Proximity check for unlit Sunstone Braziers & dormant Frostpeak Resonance Stones
     this.nearbyTarget = null;
     if (!uiBlocked) {
-      for (let i = 0; i < this.braziers.length; i++) {
-        if (this.state.braziers[i]) continue;
-        const b = this.braziers[i];
-        const dx = playerPos.x - b.x;
-        const dz = playerPos.z - b.z;
-        const dy = Math.abs(playerPos.y - b.y);
-        const dSq = dx * dx + dz * dz;
-        if (dy < 3.2 && dSq <= BRAZIER_AUTO_DIST * BRAZIER_AUTO_DIST) {
-          this.audio.ensureUnlocked();
-          this.igniteBrazier(i);
-          break;
-        }
-        if (dy < 3.2 && dSq <= BRAZIER_PROMPT_DIST * BRAZIER_PROMPT_DIST) {
-          this.nearbyTarget = { kind: 'brazier', index: i };
-          break;
+      if (nearSunstone) {
+        for (let i = 0; i < this.braziers.length; i++) {
+          if (this.state.braziers[i]) continue;
+          const b = this.braziers[i];
+          const dx = playerPos.x - b.x;
+          const dz = playerPos.z - b.z;
+          const dy = Math.abs(playerPos.y - b.y);
+          const dSq = dx * dx + dz * dz;
+          if (dy < 3.2 && dSq <= BRAZIER_AUTO_DIST * BRAZIER_AUTO_DIST) {
+            this.audio.ensureUnlocked();
+            this.igniteBrazier(i);
+            break;
+          }
+          if (dy < 3.2 && dSq <= BRAZIER_PROMPT_DIST * BRAZIER_PROMPT_DIST) {
+            this.nearbyTarget = { kind: 'brazier', index: i };
+            break;
+          }
         }
       }
 
-      if (!this.nearbyTarget) {
+      if (!this.nearbyTarget && anyStoneNear) {
         for (let i = 0; i < this.stones.length; i++) {
           if (this.state.resonanceStones[i]) continue;
           const s = this.stones[i];
@@ -465,109 +490,126 @@ export class LandmarkPuzzles {
       }
     }
 
-    // 2. Animate Sunstone Brazier flames & pooled rising embers
-    this.flameMat.emissiveIntensity = 2.3 + nightFactor * 1.8 + Math.sin(elapsedTime * 9.5) * 0.35;
-    let anyLitBrazier = false;
-    for (let i = 0; i < this.braziers.length; i++) {
-      if (this.state.braziers[i]) {
-        anyLitBrazier = true;
-        const b = this.braziers[i];
-        const flicker = 0.88 + 0.18 * Math.sin(elapsedTime * 11.2 + i * 2.1);
-        this.dummy.position.set(b.x, b.y + 1.38 + Math.sin(elapsedTime * 6.5 + i) * 0.05, b.z);
-        this.dummy.rotation.set(0, elapsedTime * 2.2 + i, 0);
-        this.dummy.scale.set(flicker, 0.9 + 0.22 * flicker, flicker);
-        this.dummy.updateMatrix();
-        this.brazierFlames.setMatrixAt(i, this.dummy.matrix);
-      } else {
-        this.brazierFlames.setMatrixAt(i, this.zeroMatrix);
-      }
-    }
-    this.brazierFlames.instanceMatrix.needsUpdate = true;
-
-    const sunDx = playerPos.x - SUNSTONE_X;
-    const sunDz = playerPos.z - SUNSTONE_Z;
-    const nearSunstone = sunDx * sunDx + sunDz * sunDz < 140 * 140;
-    this.emberPoints.visible = anyLitBrazier && nearSunstone;
-
-    if (this.emberPoints.visible) {
-      const attr = this.emberPoints.geometry.attributes.position as THREE.BufferAttribute;
-      const arr = attr.array as Float32Array;
-      for (let i = 0; i < EMBER_PARTICLES; i++) {
-        const bIdx = i % 3;
-        const idx = i * 3;
-        if (!this.state.braziers[bIdx]) {
-          arr[idx + 1] = -999;
-          continue;
+    // 2. Animate Sunstone Brazier flames, pooled embers & Solar Crown only within 110m
+    this.brazierBases.visible = nearSunstone;
+    if (nearSunstone) {
+      this.flameMat.emissiveIntensity = 2.3 + nightFactor * 1.8 + Math.sin(elapsedTime * 9.5) * 0.35;
+      let anyLitBrazier = false;
+      for (let i = 0; i < this.braziers.length; i++) {
+        if (this.state.braziers[i]) {
+          anyLitBrazier = true;
+          const b = this.braziers[i];
+          const flicker = 0.88 + 0.18 * Math.sin(elapsedTime * 11.2 + i * 2.1);
+          this.dummy.position.set(b.x, b.y + 1.38 + Math.sin(elapsedTime * 6.5 + i) * 0.05, b.z);
+          this.dummy.rotation.set(0, elapsedTime * 2.2 + i, 0);
+          this.dummy.scale.set(flicker, 0.9 + 0.22 * flicker, flicker);
+          this.dummy.updateMatrix();
+          this.brazierFlames.setMatrixAt(i, this.dummy.matrix);
+        } else {
+          this.brazierFlames.setMatrixAt(i, this.zeroMatrix);
         }
-        const b = this.braziers[bIdx];
-        this.emberPhase[i] = (this.emberPhase[i] + dt * (0.45 + (i % 5) * 0.08)) % 1.0;
-        const life = this.emberPhase[i];
-        const angle = i * 1.9 + elapsedTime * 1.8;
-        const swirl = 0.16 + life * 0.48;
-        arr[idx] = b.x + Math.cos(angle) * swirl;
-        arr[idx + 1] = b.y + 1.25 + life * 3.1;
-        arr[idx + 2] = b.z + Math.sin(angle) * swirl;
       }
-      attr.needsUpdate = true;
-    }
-
-    // 3. Animate rising Solar Crown Shard above the central obelisk
-    if (this.state.solarCrownRaised) {
-      this.crownGroup.visible = nearSunstone;
-      if (this.crownRiseProgress < 1) {
-        this.crownRiseProgress = Math.min(1, this.crownRiseProgress + dt * 0.45);
+      this.brazierFlames.visible = anyLitBrazier;
+      if (anyLitBrazier) {
+        this.brazierFlames.instanceMatrix.needsUpdate = true;
       }
-      const ease = 1 - (1 - this.crownRiseProgress) * (1 - this.crownRiseProgress);
-      const bob = Math.sin(elapsedTime * 2.2) * 0.28;
-      this.crownGroup.position.set(
-        this.obeliskTopPos.x,
-        this.obeliskTopPos.y + ease * 3.2 + bob,
-        this.obeliskTopPos.z
-      );
-      this.crownCrystal.rotation.y = elapsedTime * 1.1;
-      this.crownHalo.rotation.x = Math.PI * 0.32 + Math.sin(elapsedTime * 1.4) * 0.2;
-      this.crownHalo.rotation.y = -elapsedTime * 1.6;
-      const scale = 0.2 + ease * 0.8;
-      this.crownCrystal.scale.setScalar(scale);
-      this.crownHalo.scale.setScalar(scale);
-    }
 
-    // 4. Animate Frostpeak Resonance Stones
-    const chimeMat = this.stoneCrystals.material as THREE.MeshStandardMaterial;
-    chimeMat.emissiveIntensity = 1.15 + nightFactor * 1.3;
-    for (let i = 0; i < this.stones.length; i++) {
-      const s = this.stones[i];
-      const active = this.state.resonanceStones[i];
-      const bob = active ? Math.sin(elapsedTime * 3.2 + i * 1.4) * 0.28 : Math.sin(elapsedTime * 1.4 + i) * 0.06;
-      const baseH = active ? 2.45 : 1.95;
+      this.emberPoints.visible = anyLitBrazier;
+      if (anyLitBrazier) {
+        const attr = this.emberPoints.geometry.attributes.position as THREE.BufferAttribute;
+        const arr = attr.array as Float32Array;
+        for (let i = 0; i < EMBER_PARTICLES; i++) {
+          const bIdx = i % 3;
+          const idx = i * 3;
+          if (!this.state.braziers[bIdx]) {
+            arr[idx + 1] = -999;
+            continue;
+          }
+          const b = this.braziers[bIdx];
+          this.emberPhase[i] = (this.emberPhase[i] + dt * (0.45 + (i % 5) * 0.08)) % 1.0;
+          const life = this.emberPhase[i];
+          const angle = i * 1.9 + elapsedTime * 1.8;
+          const swirl = 0.16 + life * 0.48;
+          arr[idx] = b.x + Math.cos(angle) * swirl;
+          arr[idx + 1] = b.y + 1.25 + life * 3.1;
+          arr[idx + 2] = b.z + Math.sin(angle) * swirl;
+        }
+        attr.needsUpdate = true;
+      }
 
-      this.dummy.position.set(s.x, s.y + baseH + bob, s.z);
-      this.dummy.rotation.set(0, elapsedTime * (active ? 1.85 : 0.35) + i * 0.8, 0);
-      this.dummy.scale.setScalar(active ? 1.12 : 0.92);
-      this.dummy.updateMatrix();
-      this.stoneCrystals.setMatrixAt(i, this.dummy.matrix);
-
-      this.tmpColor.copy(active ? this.crystalLitColor : this.crystalBaseColor);
-      this.stoneCrystals.setColorAt(i, this.tmpColor);
-
-      if (active) {
-        const pulse = 1.0 + Math.sin(elapsedTime * 3.8 + i) * 0.14;
-        this.dummy.position.set(s.x, s.y + baseH + bob, s.z);
-        this.dummy.rotation.set(
-          Math.sin(elapsedTime * 1.8 + i) * 0.35,
-          elapsedTime * 1.4 + i,
-          Math.cos(elapsedTime * 1.6 + i) * 0.35
+      // 3. Animate rising Solar Crown Shard above the central obelisk
+      this.crownGroup.visible = this.state.solarCrownRaised;
+      if (this.state.solarCrownRaised) {
+        if (this.crownRiseProgress < 1) {
+          this.crownRiseProgress = Math.min(1, this.crownRiseProgress + dt * 0.45);
+        }
+        const ease = 1 - (1 - this.crownRiseProgress) * (1 - this.crownRiseProgress);
+        const bob = Math.sin(elapsedTime * 2.2) * 0.28;
+        this.crownGroup.position.set(
+          this.obeliskTopPos.x,
+          this.obeliskTopPos.y + ease * 3.2 + bob,
+          this.obeliskTopPos.z
         );
-        this.dummy.scale.setScalar(pulse);
-        this.dummy.updateMatrix();
-        this.stoneRings.setMatrixAt(i, this.dummy.matrix);
-      } else {
-        this.stoneRings.setMatrixAt(i, this.zeroMatrix);
+        this.crownCrystal.rotation.y = elapsedTime * 1.1;
+        this.crownHalo.rotation.x = Math.PI * 0.32 + Math.sin(elapsedTime * 1.4) * 0.2;
+        this.crownHalo.rotation.y = -elapsedTime * 1.6;
+        const scale = 0.2 + ease * 0.8;
+        this.crownCrystal.scale.setScalar(scale);
+        this.crownHalo.scale.setScalar(scale);
       }
+    } else {
+      this.brazierFlames.visible = false;
+      this.emberPoints.visible = false;
+      this.crownGroup.visible = false;
     }
-    this.stoneCrystals.instanceMatrix.needsUpdate = true;
-    if (this.stoneCrystals.instanceColor) this.stoneCrystals.instanceColor.needsUpdate = true;
-    this.stoneRings.instanceMatrix.needsUpdate = true;
+
+    // 4. Animate Frostpeak Resonance Stones only within 110m
+    this.stonePlinths.visible = anyStoneNear;
+    this.stoneCrystals.visible = anyStoneNear;
+    if (anyStoneNear) {
+      const chimeMat = this.stoneCrystals.material as THREE.MeshStandardMaterial;
+      chimeMat.emissiveIntensity = 1.15 + nightFactor * 1.3;
+      let anyActiveRing = false;
+      for (let i = 0; i < this.stones.length; i++) {
+        const s = this.stones[i];
+        const active = this.state.resonanceStones[i];
+        const bob = active ? Math.sin(elapsedTime * 3.2 + i * 1.4) * 0.28 : Math.sin(elapsedTime * 1.4 + i) * 0.06;
+        const baseH = active ? 2.45 : 1.95;
+
+        this.dummy.position.set(s.x, s.y + baseH + bob, s.z);
+        this.dummy.rotation.set(0, elapsedTime * (active ? 1.85 : 0.35) + i * 0.8, 0);
+        this.dummy.scale.setScalar(active ? 1.12 : 0.92);
+        this.dummy.updateMatrix();
+        this.stoneCrystals.setMatrixAt(i, this.dummy.matrix);
+
+        this.tmpColor.copy(active ? this.crystalLitColor : this.crystalBaseColor);
+        this.stoneCrystals.setColorAt(i, this.tmpColor);
+
+        if (active) {
+          anyActiveRing = true;
+          const pulse = 1.0 + Math.sin(elapsedTime * 3.8 + i) * 0.14;
+          this.dummy.position.set(s.x, s.y + baseH + bob, s.z);
+          this.dummy.rotation.set(
+            Math.sin(elapsedTime * 1.8 + i) * 0.35,
+            elapsedTime * 1.4 + i,
+            Math.cos(elapsedTime * 1.6 + i) * 0.35
+          );
+          this.dummy.scale.setScalar(pulse);
+          this.dummy.updateMatrix();
+          this.stoneRings.setMatrixAt(i, this.dummy.matrix);
+        } else {
+          this.stoneRings.setMatrixAt(i, this.zeroMatrix);
+        }
+      }
+      this.stoneRings.visible = anyActiveRing;
+      this.stoneCrystals.instanceMatrix.needsUpdate = true;
+      if (this.stoneCrystals.instanceColor) this.stoneCrystals.instanceColor.needsUpdate = true;
+      if (anyActiveRing) {
+        this.stoneRings.instanceMatrix.needsUpdate = true;
+      }
+    } else {
+      this.stoneRings.visible = false;
+    }
   }
 
   private loadState(): void {

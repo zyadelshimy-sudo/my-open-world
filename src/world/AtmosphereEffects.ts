@@ -1,18 +1,40 @@
 import * as THREE from 'three';
+import { freezeStaticObject } from '../core/GeometryMerge';
+
+interface CloudCluster {
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  speed: number;
+  puffStart: number;
+  puffCount: number;
+}
+
+interface PuffOffset {
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
+}
 
 /**
  * Lightweight drifting low-poly stylized clouds and floating golden-hour pollen particles.
- * Total cost: just 2 draw calls across the entire world, zero per-frame allocations.
+ * Total cost: just 2 draw calls across the entire world (1 InstancedMesh + 1 Points), zero per-frame allocations.
  */
 export class AtmosphereEffects {
-  private readonly cloudGroup = new THREE.Group();
-  private readonly clouds: THREE.Group[] = [];
-  private readonly cloudSpeeds: number[] = [];
+  private readonly cloudInstanced: THREE.InstancedMesh;
+  private readonly clusters: CloudCluster[] = [];
+  private readonly puffOffsets: PuffOffset[] = [];
+  private readonly dummy = new THREE.Object3D();
 
   private readonly cloudMat: THREE.MeshStandardMaterial;
   private readonly pollenPoints: THREE.Points;
   private readonly pollenMat: THREE.PointsMaterial;
   private readonly pollenCount = 140;
+  private activePollenCount = 105;
   private readonly pollenBaseOffsets: Float32Array;
   private readonly pollenPhases: Float32Array;
   private readonly dayPollenColor = new THREE.Color(0xffe8a6);
@@ -26,7 +48,7 @@ export class AtmosphereEffects {
   private isDesert = false;
 
   constructor(scene: THREE.Scene, pollenTexture: THREE.Texture) {
-    // 1. Drifting stylized low-poly clouds (merged per cloud puff cluster via shared material)
+    // 1. Drifting stylized low-poly clouds rendered in 1 InstancedMesh draw call
     this.cloudMat = new THREE.MeshStandardMaterial({
       color: 0xfff8eb,
       emissive: 0xffe4b8,
@@ -40,27 +62,40 @@ export class AtmosphereEffects {
     const puffGeom = new THREE.IcosahedronGeometry(1, 0);
 
     for (let i = 0; i < 10; i++) {
-      const cluster = new THREE.Group();
       const angle = (i / 10) * Math.PI * 2 + (i % 3) * 0.25;
       const dist = 105 + (i % 4) * 28;
       const height = 42 + (i % 3) * 14;
-
       const puffCount = 3 + (i % 2);
+      const puffStart = this.puffOffsets.length;
+
       for (let p = 0; p < puffCount; p++) {
-        const mesh = new THREE.Mesh(puffGeom, this.cloudMat);
         const s = 5.5 + (p === 1 ? 3.2 : 0) + (i % 3) * 1.4;
-        mesh.scale.set(s * 1.65, s * 0.58, s * 1.15);
-        mesh.position.set((p - 1) * 7.2, p === 1 ? 1.8 : 0, (p % 2 === 0 ? -1 : 1) * 1.6);
-        cluster.add(mesh);
+        this.puffOffsets.push({
+          x: (p - 1) * 7.2,
+          y: p === 1 ? 1.8 : 0,
+          z: (p % 2 === 0 ? -1 : 1) * 1.6,
+          sx: s * 1.65,
+          sy: s * 0.58,
+          sz: s * 1.15,
+        });
       }
 
-      cluster.position.set(Math.cos(angle) * dist, height, Math.sin(angle) * dist);
-      cluster.rotation.y = angle + Math.PI * 0.5;
-      this.cloudGroup.add(cluster);
-      this.clouds.push(cluster);
-      this.cloudSpeeds.push(0.65 + (i % 4) * 0.22);
+      this.clusters.push({
+        x: Math.cos(angle) * dist,
+        y: height,
+        z: Math.sin(angle) * dist,
+        rotY: angle + Math.PI * 0.5,
+        speed: 0.65 + (i % 4) * 0.22,
+        puffStart,
+        puffCount,
+      });
     }
-    scene.add(this.cloudGroup);
+
+    this.cloudInstanced = new THREE.InstancedMesh(puffGeom, this.cloudMat, this.puffOffsets.length);
+    this.cloudInstanced.castShadow = false;
+    this.cloudInstanced.receiveShadow = false;
+    this.cloudInstanced.frustumCulled = false;
+    scene.add(this.cloudInstanced);
 
     // 2. Floating sunlit pollen motes -> fireflies at night -> snowflakes in Frostpeak
     const positions = new Float32Array(this.pollenCount * 3);
@@ -96,6 +131,7 @@ export class AtmosphereEffects {
 
     this.pollenPoints = new THREE.Points(pollenGeom, this.pollenMat);
     this.pollenPoints.frustumCulled = false;
+    freezeStaticObject(this.pollenPoints);
     scene.add(this.pollenPoints);
   }
 
@@ -120,21 +156,38 @@ export class AtmosphereEffects {
   }
 
   public setGraphicsQuality(quality: 'performance' | 'balanced' | 'high'): void {
-    const count =
+    this.activePollenCount =
       quality === 'performance' ? 60 : quality === 'balanced' ? 105 : this.pollenCount;
-    this.pollenPoints.geometry.setDrawRange(0, count);
+    this.pollenPoints.geometry.setDrawRange(0, this.activePollenCount);
   }
 
   public update(playerPos: THREE.Vector3, dt: number, elapsedTime: number): void {
-    this.cloudGroup.position.set(playerPos.x, 0, playerPos.z);
+    this.cloudInstanced.position.set(playerPos.x, 0, playerPos.z);
 
-    for (let i = 0; i < this.clouds.length; i++) {
-      const c = this.clouds[i];
-      c.position.x += this.cloudSpeeds[i] * dt;
-      if (c.position.x > 195) {
-        c.position.x = -195;
+    for (let i = 0; i < this.clusters.length; i++) {
+      const c = this.clusters[i];
+      c.x += c.speed * dt;
+      if (c.x > 195) {
+        c.x = -195;
+      }
+
+      const cosR = Math.cos(c.rotY);
+      const sinR = Math.sin(c.rotY);
+      for (let p = 0; p < c.puffCount; p++) {
+        const idx = c.puffStart + p;
+        const off = this.puffOffsets[idx];
+        this.dummy.position.set(
+          c.x + off.x * cosR + off.z * sinR,
+          c.y + off.y,
+          c.z - off.x * sinR + off.z * cosR
+        );
+        this.dummy.rotation.set(0, c.rotY, 0);
+        this.dummy.scale.set(off.sx, off.sy, off.sz);
+        this.dummy.updateMatrix();
+        this.cloudInstanced.setMatrixAt(idx, this.dummy.matrix);
       }
     }
+    this.cloudInstanced.instanceMatrix.needsUpdate = true;
 
     this.pollenMat.opacity = this.isFrost
       ? 0.86
@@ -145,7 +198,8 @@ export class AtmosphereEffects {
     const yScale = this.isFrost ? 1.15 : 1 - this.nightFactor * 0.45;
     const posAttr = this.pollenPoints.geometry.attributes.position as THREE.BufferAttribute;
     const arr = posAttr.array as Float32Array;
-    for (let i = 0; i < this.pollenCount; i++) {
+    const count = this.activePollenCount;
+    for (let i = 0; i < count; i++) {
       const idx = i * 3;
       const ph = this.pollenPhases[i];
       const baseX = this.pollenBaseOffsets[idx];
@@ -154,7 +208,7 @@ export class AtmosphereEffects {
 
       if (this.isFrost) {
         // Gentle downward drifting snowflakes
-        const fall = ((elapsedTime * 1.9 + ph * 3.0) % 10.5);
+        const fall = (elapsedTime * 1.9 + ph * 3.0) % 10.5;
         arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.8 + ph) * 2.6;
         arr[idx + 1] = playerPos.y + 10.0 - fall;
         arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.7 + ph * 1.2) * 2.2;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import {
   getTerrainHeight,
   LANDMARK_X,
@@ -138,16 +139,28 @@ function buildFallbackNpc(cloakColor: number, tunicColor: number, hairColor: num
  * Clones the loaded rigged `adventurer.glb` via `SkeletonUtils.clone` with distinct color tints & Idle animation.
  * Grounds every individual camp prop to `getTerrainHeight(x, z)` sunk slightly so corners never float.
  */
+const NPC_CULL_DIST_SQ = 70 * 70;
+const NPC_HALF_RATE_DIST_SQ = 30 * 30;
+const FIRE_CULL_DIST_SQ = 70 * 70;
+
 export class CampNPCs {
   public readonly npcs: CampNpcInfo[] = [];
   private readonly propColliders: CampPropCollider[] = [];
   private readonly roots: Record<NpcId, THREE.Group>;
   private readonly fallbacks: Record<NpcId, THREE.Group>;
   private readonly markers: Record<NpcId, THREE.Sprite>;
+  private readonly markerEnabled: Record<NpcId, boolean> = { elowen: true, rowan: true, sol: true };
   private readonly markerTextures: Record<'available' | 'active' | 'ready', THREE.CanvasTexture>;
   private readonly baseY: Record<NpcId, number>;
-  private readonly mixers: THREE.AnimationMixer[] = [];
+  private readonly mixersById: Partial<Record<NpcId, THREE.AnimationMixer>> = {};
+  private readonly pendingMixerDt: Record<NpcId, number> = { elowen: 0, rowan: 0, sol: 0 };
   private modelsLoaded = false;
+  private frameCounter = 0;
+
+  // Pre-allocated frustum culling helpers (zero per-frame allocations)
+  private readonly frustum = new THREE.Frustum();
+  private readonly projScreenMatrix = new THREE.Matrix4();
+  private readonly tmpSphere = new THREE.Sphere(new THREE.Vector3(), 2.4);
 
   // Campfire rising sparks (single draw call, zero PointLights)
   private readonly sparks: THREE.Points;
@@ -163,6 +176,8 @@ export class CampNPCs {
       ready: createMarkerTexture('✓', '#5df0b4', '#0f2920'),
     };
 
+    const dummy = new THREE.Object3D();
+
     // --- 1. Warden Elowen (Watchtower Base Camp on verified dry ground) ---
     const elowenSite = findDryCampSite(LANDMARK_X - 5.2, LANDMARK_Z + 11.2, WATER_LEVEL + 2.5, 4.0);
     const elowenPos = new THREE.Vector3(elowenSite.x, elowenSite.y, elowenSite.z);
@@ -174,7 +189,7 @@ export class CampNPCs {
     elowenRoot.add(elowenFallback);
     scene.add(elowenRoot);
 
-    // Stone campfire ring individually grounded to slope (no PointLight)
+    // Stone campfire ring individually grounded to slope, merged into 1 draw call (no PointLight)
     const fireX = elowenSite.x + 2.2;
     const fireZ = elowenSite.z + 1.0;
     const fireY = getTerrainHeight(fireX, fireZ);
@@ -182,16 +197,24 @@ export class CampNPCs {
 
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9b9082, roughness: 0.92, flatShading: true });
     const ringRockGeom = new THREE.DodecahedronGeometry(0.24, 0);
+    const ringParts: StaticGeomPart[] = [];
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
       const rx = fireX + Math.cos(a) * 0.72;
       const rz = fireZ + Math.sin(a) * 0.72;
       const ry = getTerrainHeight(rx, rz);
-      const r = new THREE.Mesh(ringRockGeom, stoneMat);
-      r.position.set(rx, ry - 0.04, rz);
-      r.scale.set(1.1, 0.7, 1.0);
-      scene.add(r);
+      dummy.position.set(rx, ry - 0.04, rz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1.1, 0.7, 1.0);
+      dummy.updateMatrix();
+      ringParts.push({ geometry: ringRockGeom, matrix: dummy.matrix.clone() });
     }
+    const ringMesh = new THREE.Mesh(mergeStaticGeometries(ringParts), stoneMat);
+    ringMesh.castShadow = false;
+    ringMesh.receiveShadow = true;
+    freezeStaticObject(ringMesh);
+    scene.add(ringMesh);
+    ringRockGeom.dispose();
 
     this.embersMat = new THREE.MeshStandardMaterial({
       color: 0xff7b33,
@@ -201,20 +224,39 @@ export class CampNPCs {
     });
     const embers = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 0.24, 7), this.embersMat);
     embers.position.set(fireX, fireY + 0.01, fireZ);
+    freezeStaticObject(embers);
     scene.add(embers);
 
-    // Wooden signpost grounded cleanly into slope
+    // Wooden signpost grounded cleanly into slope (merged into 1 draw call)
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5536, roughness: 0.88, flatShading: true });
     const postX = elowenSite.x - 1.75;
     const postZ = elowenSite.z + 1.65;
     const postY = getTerrainHeight(postX, postZ);
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.35, 5), woodMat);
-    post.position.set(postX, postY + 1.02, postZ);
-    post.castShadow = true;
-    const board = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.34, 0.08), woodMat);
-    board.position.set(postX + 0.35, postY + 1.85, postZ);
-    board.rotation.y = 0.4;
-    scene.add(post, board);
+    const postGeom = new THREE.CylinderGeometry(0.08, 0.1, 2.35, 5);
+    const boardGeom = new THREE.BoxGeometry(1.15, 0.34, 0.08);
+    dummy.position.set(postX, postY + 1.02, postZ);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const postMat4 = dummy.matrix.clone();
+    dummy.position.set(postX + 0.35, postY + 1.85, postZ);
+    dummy.rotation.set(0, 0.4, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const boardMat4 = dummy.matrix.clone();
+    const signpostMesh = new THREE.Mesh(
+      mergeStaticGeometries([
+        { geometry: postGeom, matrix: postMat4 },
+        { geometry: boardGeom, matrix: boardMat4 },
+      ]),
+      woodMat
+    );
+    signpostMesh.castShadow = false;
+    signpostMesh.receiveShadow = true;
+    freezeStaticObject(signpostMesh);
+    scene.add(signpostMesh);
+    postGeom.dispose();
+    boardGeom.dispose();
 
     // Pooled campfire rising sparks
     this.sparkPos = new Float32Array(SPARK_COUNT * 3);
@@ -234,6 +276,7 @@ export class CampNPCs {
     });
     this.sparks = new THREE.Points(sparkGeom, sparkMat);
     this.sparks.frustumCulled = false;
+    freezeStaticObject(this.sparks);
     scene.add(this.sparks);
 
     // --- 2. Scout Rowan (Coastal Overlook Camp on verified dry land > WATER_LEVEL + 2.5) ---
@@ -256,29 +299,43 @@ export class CampNPCs {
     tent.position.set(tentX, tentY + 0.96 - 0.14, tentZ);
     tent.rotation.y = 0.45;
     tent.scale.set(1.1, 1.0, 1.35);
-    tent.castShadow = true;
+    tent.castShadow = false;
     tent.receiveShadow = true;
+    freezeStaticObject(tent);
     scene.add(tent);
 
-    // Wooden supply crates grounded individually (sunk by 0.08m into the slope)
+    // Wooden supply crates grounded individually (sunk by 0.08m into the slope), merged into 1 draw call
     const crateGeom = new THREE.BoxGeometry(0.75, 0.82, 0.75);
     const c1x = rowanSite.x - 1.35;
     const c1z = rowanSite.z - 1.15;
     const c1y = getTerrainHeight(c1x, c1z);
-    const crate1 = new THREE.Mesh(crateGeom, woodMat);
-    crate1.position.set(c1x, c1y + 0.36 - 0.08, c1z);
-    crate1.rotation.y = 0.25;
-    crate1.castShadow = true;
+    dummy.position.set(c1x, c1y + 0.36 - 0.08, c1z);
+    dummy.rotation.set(0, 0.25, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const crate1Mat4 = dummy.matrix.clone();
 
     const c2x = rowanSite.x - 1.85;
     const c2z = rowanSite.z - 0.5;
     const c2y = getTerrainHeight(c2x, c2z);
-    const crate2 = new THREE.Mesh(crateGeom, woodMat);
-    crate2.position.set(c2x, c2y + 0.26 - 0.08, c2z);
-    crate2.scale.setScalar(0.75);
-    crate2.rotation.y = -0.3;
-    crate2.castShadow = true;
-    scene.add(crate1, crate2);
+    dummy.position.set(c2x, c2y + 0.26 - 0.08, c2z);
+    dummy.rotation.set(0, -0.3, 0);
+    dummy.scale.setScalar(0.75);
+    dummy.updateMatrix();
+    const crate2Mat4 = dummy.matrix.clone();
+
+    const cratesMesh = new THREE.Mesh(
+      mergeStaticGeometries([
+        { geometry: crateGeom, matrix: crate1Mat4 },
+        { geometry: crateGeom, matrix: crate2Mat4 },
+      ]),
+      woodMat
+    );
+    cratesMesh.castShadow = false;
+    cratesMesh.receiveShadow = true;
+    freezeStaticObject(cratesMesh);
+    scene.add(cratesMesh);
+    crateGeom.dispose();
 
     // --- 3. Archivist Sol (Sunstone Ruins Camp on verified flat dry ground near Ancient Sun Arch) ---
     const solSite = findDryCampSite(SUNSTONE_X - 7.5, SUNSTONE_Z + 4.5, WATER_LEVEL + 2.5, 3.5);
@@ -291,7 +348,7 @@ export class CampNPCs {
     solRoot.add(solFallback);
     scene.add(solRoot);
 
-    // Shaded Desert Awning beside Archivist Sol (all 4 poles individually grounded, zero floating props)
+    // Shaded Desert Awning beside Archivist Sol (all 4 poles + table merged into 1 wood draw call)
     const awningCenterX = solSite.x - 2.2;
     const awningCenterZ = solSite.z + 1.1;
     const awningYaw = 0.32;
@@ -306,11 +363,7 @@ export class CampNPCs {
 
     const poleGeom = new THREE.CylinderGeometry(0.065, 0.085, 1, 6);
     poleGeom.translate(0, 0.5, 0);
-    const poleInst = new THREE.InstancedMesh(poleGeom, woodMat, poleOffsets.length);
-    poleInst.castShadow = true;
-    poleInst.receiveShadow = true;
-
-    const dummy = new THREE.Object3D();
+    const solWoodParts: StaticGeomPart[] = [];
     let roofTopSum = 0;
     for (let i = 0; i < poleOffsets.length; i++) {
       const [lx, lz, h] = poleOffsets[i];
@@ -323,11 +376,28 @@ export class CampNPCs {
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, totalH, 1);
       dummy.updateMatrix();
-      poleInst.setMatrixAt(i, dummy.matrix);
+      solWoodParts.push({ geometry: poleGeom, matrix: dummy.matrix.clone() });
       roofTopSum += wy + h;
     }
-    poleInst.instanceMatrix.needsUpdate = true;
-    scene.add(poleInst);
+
+    // Grounded desert archive table merged with awning poles
+    const tableX = awningCenterX + 0.25;
+    const tableZ = awningCenterZ - 0.15;
+    const tableY = getTerrainHeight(tableX, tableZ);
+    const tableGeom = new THREE.BoxGeometry(1.25, 0.86, 0.72);
+    dummy.position.set(tableX, tableY + 0.43 - 0.1, tableZ);
+    dummy.rotation.set(0, -awningYaw, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    solWoodParts.push({ geometry: tableGeom, matrix: dummy.matrix.clone() });
+
+    const solWoodMesh = new THREE.Mesh(mergeStaticGeometries(solWoodParts), woodMat);
+    solWoodMesh.castShadow = false;
+    solWoodMesh.receiveShadow = true;
+    freezeStaticObject(solWoodMesh);
+    scene.add(solWoodMesh);
+    poleGeom.dispose();
+    tableGeom.dispose();
 
     // Sloped desert canopy cloth resting cleanly atop the 4 poles
     const canopyMat = new THREE.MeshStandardMaterial({
@@ -349,28 +419,24 @@ export class CampNPCs {
 
     const canopyCloth = new THREE.Mesh(new THREE.BoxGeometry(3.45, 0.08, 2.65), canopyMat);
     canopyCloth.rotation.x = 0.21;
-    canopyCloth.castShadow = true;
+    canopyCloth.castShadow = false;
     canopyCloth.receiveShadow = true;
+    freezeStaticObject(canopyCloth);
     const canopyStripe = new THREE.Mesh(new THREE.BoxGeometry(3.48, 0.095, 0.56), canopyTrimMat);
     canopyStripe.rotation.x = 0.21;
+    freezeStaticObject(canopyStripe);
     awningGroup.add(canopyCloth, canopyStripe);
+    freezeStaticObject(awningGroup);
+    awningGroup.updateMatrixWorld(true);
     scene.add(awningGroup);
 
-    // Grounded desert archive table & sandstone amphora beneath the awning
-    const tableX = awningCenterX + 0.25;
-    const tableZ = awningCenterZ - 0.15;
-    const tableY = getTerrainHeight(tableX, tableZ);
-    const tableMesh = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.86, 0.72), woodMat);
-    tableMesh.position.set(tableX, tableY + 0.43 - 0.1, tableZ);
-    tableMesh.rotation.y = -awningYaw;
-    tableMesh.castShadow = true;
-    tableMesh.receiveShadow = true;
-
+    // Scroll & sandstone amphora beneath the awning
     const scrollMat = new THREE.MeshStandardMaterial({ color: 0xf4e4c1, roughness: 0.8, flatShading: true });
     const scroll = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.55, 6), scrollMat);
     scroll.rotation.z = Math.PI / 2;
     scroll.rotation.y = 0.45;
     scroll.position.set(tableX, tableY + 0.83, tableZ);
+    freezeStaticObject(scroll);
 
     const potMat = new THREE.MeshStandardMaterial({ color: 0xb85e3a, roughness: 0.86, flatShading: true });
     const potX = awningCenterX - 1.05;
@@ -378,8 +444,9 @@ export class CampNPCs {
     const potY = getTerrainHeight(potX, potZ);
     const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.32, 0.72, 7), potMat);
     pot.position.set(potX, potY + 0.36 - 0.08, potZ);
-    pot.castShadow = true;
-    scene.add(tableMesh, scroll, pot);
+    pot.castShadow = false;
+    freezeStaticObject(pot);
+    scene.add(scroll, pot);
 
     this.propColliders.push({ x: tableX, z: tableZ, radius: 0.82 });
 
@@ -462,9 +529,9 @@ export class CampNPCs {
       cloned.traverse((obj) => {
         if (!(obj as THREE.Mesh).isMesh) return;
         const mesh = obj as THREE.Mesh;
-        mesh.castShadow = true;
+        mesh.castShadow = false;
         mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
+        mesh.frustumCulled = true;
 
         // Clone material so each NPC keeps distinct stylized colors without affecting the player
         const tintMaterial = (srcMat: THREE.Material): THREE.Material => {
@@ -498,7 +565,8 @@ export class CampNPCs {
         const action = mixer.clipAction(idleClip);
         action.time = cfg.phaseOffset;
         action.play();
-        this.mixers.push(mixer);
+        mixer.update(0);
+        this.mixersById[cfg.id] = mixer;
       }
     }
   }
@@ -511,10 +579,11 @@ export class CampNPCs {
   public setMarkerState(id: NpcId, state: MarkerState): void {
     const sprite = this.markers[id];
     if (state === 'done') {
+      this.markerEnabled[id] = false;
       sprite.visible = false;
       return;
     }
-    sprite.visible = true;
+    this.markerEnabled[id] = true;
     const mat = sprite.material as THREE.SpriteMaterial;
     const nextTex = this.markerTextures[state];
     if (mat.map !== nextTex) {
@@ -566,39 +635,90 @@ export class CampNPCs {
     return null;
   }
 
-  public update(dt: number, elapsedTime: number, nightFactor: number): void {
-    // Advance cloned skeletal Idle animations
-    for (let i = 0; i < this.mixers.length; i++) {
-      this.mixers[i].update(dt);
+  public update(
+    playerPos: THREE.Vector3,
+    camera: THREE.PerspectiveCamera,
+    dt: number,
+    elapsedTime: number,
+    nightFactor: number
+  ): void {
+    this.frameCounter++;
+
+    // Build camera frustum once so offscreen NPCs are never skinned or rendered
+    this.projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
+
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
+      const id = npc.id;
+      const dx = playerPos.x - npc.position.x;
+      const dz = playerPos.z - npc.position.z;
+      const distSq = dx * dx + dz * dz;
+
+      const root = this.roots[id];
+      const marker = this.markers[id];
+
+      if (distSq > NPC_CULL_DIST_SQ) {
+        root.visible = false;
+        marker.visible = false;
+        continue;
+      }
+
+      this.tmpSphere.center.set(npc.position.x, npc.position.y + 1.0, npc.position.z);
+      const inView = this.frustum.intersectsSphere(this.tmpSphere);
+      root.visible = inView;
+      marker.visible = inView && this.markerEnabled[id];
+
+      if (!inView) continue;
+
+      if (marker.visible) {
+        marker.position.y = this.baseY[id] + 2.48 + Math.sin(elapsedTime * 2.8 + i * 1.1) * 0.1;
+      }
+
+      if (this.modelsLoaded) {
+        const mixer = this.mixersById[id];
+        if (mixer) {
+          if (distSq <= NPC_HALF_RATE_DIST_SQ) {
+            mixer.update(dt + this.pendingMixerDt[id]);
+            this.pendingMixerDt[id] = 0;
+          } else {
+            // Beyond 30m: update skeletal animation every other frame
+            this.pendingMixerDt[id] += dt;
+            if (((this.frameCounter + i) & 1) === 0) {
+              mixer.update(this.pendingMixerDt[id]);
+              this.pendingMixerDt[id] = 0;
+            }
+          }
+        }
+      } else {
+        this.fallbacks[id].scale.y = 1 + Math.sin(elapsedTime * (2.1 + i * 0.1) + i * 1.35) * 0.018;
+      }
     }
 
-    // Subtle idle breathing fallback (only when GLB hasn't loaded yet)
-    if (!this.modelsLoaded) {
-      this.fallbacks.elowen.scale.y = 1 + Math.sin(elapsedTime * 2.1) * 0.018;
-      this.fallbacks.rowan.scale.y = 1 + Math.sin(elapsedTime * 2.3 + 1.4) * 0.018;
-      this.fallbacks.sol.scale.y = 1 + Math.sin(elapsedTime * 2.2 + 2.7) * 0.018;
+    // Distance-cull campfire sparks & ember pulse beyond 70m
+    const fdx = playerPos.x - this.fireOrigin.x;
+    const fdz = playerPos.z - this.fireOrigin.z;
+    const nearFire = fdx * fdx + fdz * fdz <= FIRE_CULL_DIST_SQ;
+    this.sparks.visible = nearFire;
+
+    if (nearFire) {
+      // Campfire embers pulse brighter at night (zero PointLights)
+      this.embersMat.emissiveIntensity = 1.9 + nightFactor * 1.8 + Math.sin(elapsedTime * 7.5) * 0.35;
+
+      // Rising pooled campfire sparks
+      const attr = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < SPARK_COUNT; i++) {
+        this.sparkPhase[i] = (this.sparkPhase[i] + dt * (0.42 + (i % 5) * 0.08)) % 1.0;
+        const life = this.sparkPhase[i];
+        const idx = i * 3;
+        const angle = i * 2.3 + elapsedTime * 1.4;
+        const swirl = 0.25 + life * 0.38;
+        arr[idx] = this.fireOrigin.x + Math.cos(angle) * swirl;
+        arr[idx + 1] = this.fireOrigin.y + 0.18 + life * 2.35;
+        arr[idx + 2] = this.fireOrigin.z + Math.sin(angle) * swirl;
+      }
+      attr.needsUpdate = true;
     }
-
-    this.markers.elowen.position.y = this.baseY.elowen + 2.48 + Math.sin(elapsedTime * 2.8) * 0.1;
-    this.markers.rowan.position.y = this.baseY.rowan + 2.48 + Math.sin(elapsedTime * 2.8 + 1.1) * 0.1;
-    this.markers.sol.position.y = this.baseY.sol + 2.48 + Math.sin(elapsedTime * 2.8 + 2.2) * 0.1;
-
-    // Campfire embers pulse brighter at night (zero PointLights)
-    this.embersMat.emissiveIntensity = 1.9 + nightFactor * 1.8 + Math.sin(elapsedTime * 7.5) * 0.35;
-
-    // Rising pooled campfire sparks
-    const attr = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
-    const arr = attr.array as Float32Array;
-    for (let i = 0; i < SPARK_COUNT; i++) {
-      this.sparkPhase[i] = (this.sparkPhase[i] + dt * (0.42 + (i % 5) * 0.08)) % 1.0;
-      const life = this.sparkPhase[i];
-      const idx = i * 3;
-      const angle = i * 2.3 + elapsedTime * 1.4;
-      const swirl = 0.25 + life * 0.38;
-      arr[idx] = this.fireOrigin.x + Math.cos(angle) * swirl;
-      arr[idx + 1] = this.fireOrigin.y + 0.18 + life * 2.35;
-      arr[idx + 2] = this.fireOrigin.z + Math.sin(angle) * swirl;
-    }
-    attr.needsUpdate = true;
   }
 }

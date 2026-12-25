@@ -4,6 +4,7 @@ import { createWaterPlane } from '../shaders/waterShader';
 
 export const FOG_COLOR = new THREE.Color(0xefe1c4);
 export const FOG_DENSITY = 0.0052;
+export const FOG_DENSITY_PERFORMANCE = 0.0085;
 export const SUN_DIRECTION = new THREE.Vector3(0.64, 0.42, -0.64).normalize();
 
 export type GraphicsQuality = 'performance' | 'balanced' | 'high';
@@ -11,7 +12,7 @@ export type GraphicsQuality = 'performance' | 'balanced' | 'high';
 function getMaxPixelRatio(quality: GraphicsQuality): number {
   const isTouch =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
-  if (quality === 'performance') return isTouch ? 0.9 : 1.0;
+  if (quality === 'performance') return 1.0;
   if (quality === 'high') return 1.5; // Hard cap from RULES.md
   return isTouch ? 1.25 : 1.5;
 }
@@ -61,7 +62,8 @@ export class Engine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Balanced default: BasicShadowMap avoids expensive 9-tap PCF filtering on mobile GPUs
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = FOG_COLOR.clone();
@@ -75,19 +77,19 @@ export class Engine {
       360
     );
 
-    // Warm golden-hour directional sunlight with player-following shadow frustum
+    // Warm golden-hour directional sunlight with tight player-following shadow frustum
     this.sunLight = new THREE.DirectionalLight(0xffdfb0, 2.35);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    const shadowExtent = 52;
+    this.sunLight.shadow.mapSize.set(512, 512);
+    const shadowExtent = 22;
     this.sunLight.shadow.camera.left = -shadowExtent;
     this.sunLight.shadow.camera.right = shadowExtent;
     this.sunLight.shadow.camera.top = shadowExtent;
     this.sunLight.shadow.camera.bottom = -shadowExtent;
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 170;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.camera.far = 140;
+    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.normalBias = 0.04;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -100,6 +102,8 @@ export class Engine {
     // Subtle cool sky back/rim light so character & props pop cleanly against the horizon
     const rimLight = new THREE.DirectionalLight(0xb8dcff, 0.55);
     rimLight.position.set(-45, 28, 52);
+    rimLight.updateMatrix();
+    rimLight.matrixAutoUpdate = false;
     this.scene.add(rimLight);
 
     // Stylized gradient sky dome
@@ -125,9 +129,55 @@ export class Engine {
     this.renderer.setPixelRatio(targetPr);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
 
+    const prevShadowsOn = this.renderer.shadowMap.enabled;
+    const prevShadowType = this.renderer.shadowMap.type;
+    const prevMapSize = this.sunLight.shadow.mapSize.x;
+
     const shadowsOn = quality !== 'performance';
+    const nextShadowType =
+      quality === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+    const nextMapSize = quality === 'high' ? 1024 : 512;
+    const shadowExtent = quality === 'high' ? 52 : 22;
+    const shadowFar = quality === 'high' ? 170 : 140;
+
     this.sunLight.castShadow = shadowsOn;
     this.renderer.shadowMap.enabled = shadowsOn;
+    this.renderer.shadowMap.type = nextShadowType;
+
+    this.sunLight.shadow.camera.left = -shadowExtent;
+    this.sunLight.shadow.camera.right = shadowExtent;
+    this.sunLight.shadow.camera.top = shadowExtent;
+    this.sunLight.shadow.camera.bottom = -shadowExtent;
+    this.sunLight.shadow.camera.far = shadowFar;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+
+    if (prevMapSize !== nextMapSize) {
+      this.sunLight.shadow.mapSize.set(nextMapSize, nextMapSize);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+
+    // Recompile scene materials only if shadow pipeline mode actually changed
+    if (prevShadowsOn !== shadowsOn || (shadowsOn && prevShadowType !== nextShadowType)) {
+      this.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.material) return;
+        if (Array.isArray(mesh.material)) {
+          for (let i = 0; i < mesh.material.length; i++) {
+            mesh.material[i].needsUpdate = true;
+          }
+        } else {
+          mesh.material.needsUpdate = true;
+        }
+      });
+    }
+
+    const fogDensity = quality === 'performance' ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
+    this.fog.density = fogDensity;
+    this.waterUniforms.uFogDensity.value = fogDensity;
+
     this.renderer.shadowMap.needsUpdate = true;
     this.lowFpsTimer = 0;
   }

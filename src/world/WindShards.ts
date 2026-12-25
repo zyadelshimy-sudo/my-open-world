@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { freezeStaticObject } from '../core/GeometryMerge';
 import {
   FROSTPEAK_X,
   FROSTPEAK_Z,
@@ -13,6 +14,7 @@ import {
 const STORAGE_KEY = 'windcrest_collected_shards_v1';
 const PICKUP_RADIUS = 2.75;
 const BURST_PARTICLES = 48;
+const SHARD_CULL_DIST_SQ = 110 * 110;
 
 export interface ShardSpot {
   id: number;
@@ -68,6 +70,8 @@ const SHARD_SPOTS: readonly ShardSpot[] = [
 export class WindShards {
   public readonly total = SHARD_SPOTS.length;
   private readonly collected: boolean[] = new Array(SHARD_SPOTS.length).fill(false);
+  private readonly crystalVisible: boolean[] = new Array(SHARD_SPOTS.length).fill(true);
+  private readonly pillarVisible: boolean[] = new Array(SHARD_SPOTS.length).fill(true);
   private readonly basePositions: THREE.Vector3[] = [];
   private collectedCount = 0;
 
@@ -162,6 +166,8 @@ export class WindShards {
       if (this.collected[i]) {
         this.crystals.setMatrixAt(i, this.zeroMatrix);
         this.pillars.setMatrixAt(i, this.zeroMatrix);
+        this.crystalVisible[i] = false;
+        this.pillarVisible[i] = false;
       } else {
         this.dummy.position.set(p.x, p.y + 1.5, p.z);
         this.dummy.rotation.set(0, i * 0.5, 0);
@@ -177,6 +183,9 @@ export class WindShards {
     this.crystals.instanceMatrix.needsUpdate = true;
     this.pillars.instanceMatrix.needsUpdate = true;
 
+    freezeStaticObject(this.pedestals);
+    freezeStaticObject(this.crystals);
+    freezeStaticObject(this.pillars);
     scene.add(this.pedestals, this.crystals, this.pillars);
 
     // 4. Pooled pickup burst particles
@@ -196,6 +205,7 @@ export class WindShards {
     this.burstPoints = new THREE.Points(burstGeom, burstMat);
     this.burstPoints.visible = false;
     this.burstPoints.frustumCulled = false;
+    freezeStaticObject(this.burstPoints);
     scene.add(this.burstPoints);
   }
 
@@ -247,49 +257,71 @@ export class WindShards {
   ): void {
     let crystalsDirty = false;
     let pillarsDirty = false;
-
-    // Boost shard & pillar visibility cleanly at night
-    (this.crystals.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.55 + nightFactor * 1.6;
-    (this.pillars.material as THREE.MeshBasicMaterial).opacity = 0.13 + nightFactor * 0.11;
+    let anyCrystalVisible = false;
+    let anyPillarVisible = false;
 
     // Camera horizontal forward vector = (-sin(yaw), -cos(yaw))
     const fwdX = -Math.sin(cameraYaw);
     const fwdZ = -Math.cos(cameraYaw);
-    const maxPillarDistSq = 140 * 140;
 
     for (let i = 0; i < this.total; i++) {
       if (this.collected[i]) continue;
       const p = this.basePositions[i];
 
-      // Pickup distance check (works walking, jumping, or gliding near the shard)
       const dx = playerPos.x - p.x;
-      const dy = playerPos.y + 1.0 - (p.y + 1.5);
       const dz = playerPos.z - p.z;
       const distSq = dx * dx + dz * dz;
+
+      // Distance-cull Wind Shards & light pillars beyond 110m (skip animation & hide)
+      if (distSq > SHARD_CULL_DIST_SQ) {
+        if (this.crystalVisible[i]) {
+          this.crystals.setMatrixAt(i, this.zeroMatrix);
+          this.crystalVisible[i] = false;
+          crystalsDirty = true;
+        }
+        if (this.pillarVisible[i]) {
+          this.pillars.setMatrixAt(i, this.zeroMatrix);
+          this.pillarVisible[i] = false;
+          pillarsDirty = true;
+        }
+        continue;
+      }
+
+      // Pickup distance check (works walking, jumping, or gliding near the shard)
+      const dy = playerPos.y + 1.0 - (p.y + 1.5);
       if (distSq < PICKUP_RADIUS * PICKUP_RADIUS && Math.abs(dy) < 3.4) {
         this.collectShard(i, p);
+        this.crystalVisible[i] = false;
+        this.pillarVisible[i] = false;
         crystalsDirty = true;
         pillarsDirty = true;
         continue;
       }
 
-      // Cull translucent light pillars beyond 140m or behind camera (zero allocations)
+      // Cull translucent light pillars behind camera (zero allocations)
       const toX = p.x - playerPos.x;
       const toZ = p.z - playerPos.z;
-      const inFront = toX * fwdX + toZ * fwdZ > -10;
-      const showPillar = distSq <= maxPillarDistSq && inFront;
+      const showPillar = toX * fwdX + toZ * fwdZ > -10;
       if (showPillar) {
-        this.dummy.position.set(p.x, p.y + 0.1, p.z);
-        this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.set(1, 1, 1);
-        this.dummy.updateMatrix();
-        this.pillars.setMatrixAt(i, this.dummy.matrix);
-      } else {
+        anyPillarVisible = true;
+        if (!this.pillarVisible[i]) {
+          this.dummy.position.set(p.x, p.y + 0.1, p.z);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.set(1, 1, 1);
+          this.dummy.updateMatrix();
+          this.pillars.setMatrixAt(i, this.dummy.matrix);
+          this.pillarVisible[i] = true;
+          pillarsDirty = true;
+        }
+      } else if (this.pillarVisible[i]) {
         this.pillars.setMatrixAt(i, this.zeroMatrix);
+        this.pillarVisible[i] = false;
+        pillarsDirty = true;
       }
-      pillarsDirty = true;
 
-      // Gentle floating spin animation
+      // Gentle floating spin animation for visible shards within 110m
+      anyCrystalVisible = true;
+      this.crystalVisible[i] = true;
       const bob = Math.sin(elapsedTime * 2.1 + i * 0.9) * 0.32;
       this.dummy.position.set(p.x, p.y + 1.65 + bob, p.z);
       this.dummy.rotation.set(0.15 * Math.sin(elapsedTime + i), elapsedTime * 1.45 + i, 0);
@@ -297,6 +329,16 @@ export class WindShards {
       this.dummy.updateMatrix();
       this.crystals.setMatrixAt(i, this.dummy.matrix);
       crystalsDirty = true;
+    }
+
+    this.crystals.visible = anyCrystalVisible;
+    this.pillars.visible = anyPillarVisible;
+
+    if (anyCrystalVisible) {
+      (this.crystals.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.55 + nightFactor * 1.6;
+    }
+    if (anyPillarVisible) {
+      (this.pillars.material as THREE.MeshBasicMaterial).opacity = 0.13 + nightFactor * 0.11;
     }
 
     if (crystalsDirty) {

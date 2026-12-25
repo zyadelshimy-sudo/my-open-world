@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { createUpdraftMaterial } from '../shaders/updraftShader';
 import {
@@ -25,9 +26,10 @@ interface PillarCollider {
 }
 
 const RINGS_PER_UPDRAFT = 3;
+const EFFECT_CULL_DIST_SQ = 110 * 110;
 
 /**
- * Hero landmarks for the 2 expanded biomes (zero extra PointLights, lightweight meshes):
+ * Hero landmarks for the 2 expanded biomes (zero extra PointLights, merged static meshes):
  * - Sunstone Canyon: Ancient Sun Arch & Ruined Obelisk with glowing sun-stone beacon.
  * - Frostpeak Summit: Frostpeak Shrine overlooking the island + 3 swirling cyan Thermal Updraft Columns
  *   using a vertical-fade shader (0 opacity at top/bottom, ~0.18 peak center) and 3 rising wind rings each.
@@ -50,7 +52,16 @@ export class BiomeLandmarks {
   private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
   constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
-    // --- 1. Sunstone Canyon: Ancient Sun Arch & Ruined Obelisk ---
+    const dummy = new THREE.Object3D();
+    const bakeMatrix = (px: number, py: number, pz: number, rx = 0, ry = 0, rz = 0): THREE.Matrix4 => {
+      dummy.position.set(px, py, pz);
+      dummy.rotation.set(rx, ry, rz);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      return dummy.matrix.clone();
+    };
+
+    // --- 1. Sunstone Canyon: Ancient Sun Arch & Ruined Obelisk (merged by material) ---
     const sunY = getTerrainHeight(SUNSTONE_X, SUNSTONE_Z);
     this.sunBeaconPos.set(SUNSTONE_X, sunY, SUNSTONE_Z);
 
@@ -82,36 +93,38 @@ export class BiomeLandmarks {
     sunGroup.position.set(SUNSTONE_X, sunY, SUNSTONE_Z);
     sunGroup.rotation.y = -0.6;
 
-    // Stepped sandstone dais
-    const dais = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.6, 2.2, 8), darkSandstoneMat);
-    dais.position.y = -0.5;
-    dais.receiveShadow = true;
-    dais.castShadow = true;
-    sunGroup.add(dais);
+    const daisGeom = new THREE.CylinderGeometry(7.2, 8.6, 2.2, 8);
+    const archSpanGeom = new THREE.TorusGeometry(4.3, 1.05, 6, 14, Math.PI);
+    const darkSunMesh = new THREE.Mesh(
+      mergeStaticGeometries([
+        { geometry: daisGeom, matrix: bakeMatrix(0, -0.5, 0) },
+        { geometry: archSpanGeom, matrix: bakeMatrix(0, 8.6, 0) },
+      ]),
+      darkSandstoneMat
+    );
+    darkSunMesh.castShadow = false;
+    darkSunMesh.receiveShadow = true;
+    freezeStaticObject(darkSunMesh);
+    daisGeom.dispose();
+    archSpanGeom.dispose();
 
-    // Grand Ancient Sun Arch
     const archPierGeom = new THREE.BoxGeometry(1.9, 9.2, 2.1);
-    const leftPier = new THREE.Mesh(archPierGeom, sandstoneMat);
-    leftPier.position.set(-4.3, 4.4, 0);
-    leftPier.castShadow = true;
-    leftPier.receiveShadow = true;
+    const obeliskGeom = new THREE.CylinderGeometry(0.55, 1.35, 12.2, 4);
+    const lightSunMesh = new THREE.Mesh(
+      mergeStaticGeometries([
+        { geometry: archPierGeom, matrix: bakeMatrix(-4.3, 4.4, 0) },
+        { geometry: archPierGeom, matrix: bakeMatrix(4.3, 4.4, 0) },
+        { geometry: obeliskGeom, matrix: bakeMatrix(6.2, 5.4, -3.6, 0.06, 0.35, -0.05) },
+      ]),
+      sandstoneMat
+    );
+    lightSunMesh.castShadow = false;
+    lightSunMesh.receiveShadow = true;
+    freezeStaticObject(lightSunMesh);
+    archPierGeom.dispose();
+    obeliskGeom.dispose();
 
-    const rightPier = new THREE.Mesh(archPierGeom, sandstoneMat);
-    rightPier.position.set(4.3, 4.4, 0);
-    rightPier.castShadow = true;
-    rightPier.receiveShadow = true;
-
-    const archSpan = new THREE.Mesh(new THREE.TorusGeometry(4.3, 1.05, 6, 14, Math.PI), darkSandstoneMat);
-    archSpan.position.set(0, 8.6, 0);
-    archSpan.castShadow = true;
-    sunGroup.add(leftPier, rightPier, archSpan);
-
-    // Ruined Obelisk beside the arch
-    const obelisk = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 1.35, 12.2, 4), sandstoneMat);
-    obelisk.position.set(6.2, 5.4, -3.6);
-    obelisk.rotation.set(0.06, 0.35, -0.05);
-    obelisk.castShadow = true;
-    sunGroup.add(obelisk);
+    sunGroup.add(darkSunMesh, lightSunMesh);
 
     // Compute exact world position of the obelisk summit for the Solar Crown Shard puzzle
     sunGroup.updateMatrixWorld(true);
@@ -122,6 +135,8 @@ export class BiomeLandmarks {
     this.sunCrystal.position.set(0, 5.4, 0);
     sunGroup.add(this.sunCrystal);
 
+    freezeStaticObject(sunGroup);
+    sunGroup.updateMatrixWorld(true);
     scene.add(sunGroup);
 
     // Solid colliders for arch piers & obelisk
@@ -131,7 +146,7 @@ export class BiomeLandmarks {
       { x: SUNSTONE_X + 7.2, z: SUNSTONE_Z + 0.5, radius: 1.45 }
     );
 
-    // --- 2. Frostpeak Summit: Alpine Shrine ---
+    // --- 2. Frostpeak Summit: Alpine Shrine (merged into 1 static stone draw call) ---
     const frostY = getTerrainHeight(FROSTPEAK_X, FROSTPEAK_Z);
     this.frostShrinePos.set(FROSTPEAK_X, frostY, FROSTPEAK_Z);
 
@@ -154,19 +169,20 @@ export class BiomeLandmarks {
     const frostGroup = new THREE.Group();
     frostGroup.position.set(FROSTPEAK_X, frostY, FROSTPEAK_Z);
 
-    const shrineBase = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 7.2, 2.8, 6), frostStoneMat);
-    shrineBase.position.y = -0.8;
-    shrineBase.receiveShadow = true;
-    shrineBase.castShadow = true;
-    frostGroup.add(shrineBase);
-
+    const shrineBaseGeom = new THREE.CylinderGeometry(5.8, 7.2, 2.8, 6);
     const pillarGeom = new THREE.BoxGeometry(1.15, 6.4, 1.15);
+    const capRingGeom = new THREE.TorusGeometry(3.8, 0.48, 6, 12);
+
+    const frostStoneParts: StaticGeomPart[] = [
+      { geometry: shrineBaseGeom, matrix: bakeMatrix(0, -0.8, 0) },
+      { geometry: capRingGeom, matrix: bakeMatrix(0, 6.7, 0, Math.PI / 2, 0, 0) },
+    ];
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      const p = new THREE.Mesh(pillarGeom, frostStoneMat);
-      p.position.set(Math.cos(a) * 3.8, 3.4, Math.sin(a) * 3.8);
-      p.castShadow = true;
-      frostGroup.add(p);
+      frostStoneParts.push({
+        geometry: pillarGeom,
+        matrix: bakeMatrix(Math.cos(a) * 3.8, 3.4, Math.sin(a) * 3.8),
+      });
       this.colliders.push({
         x: FROSTPEAK_X + Math.cos(a) * 3.8,
         z: FROSTPEAK_Z + Math.sin(a) * 3.8,
@@ -174,16 +190,22 @@ export class BiomeLandmarks {
       });
     }
 
-    const capRing = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.48, 6, 12), frostStoneMat);
-    capRing.rotation.x = Math.PI / 2;
-    capRing.position.y = 6.7;
-    frostGroup.add(capRing);
+    const frostShrineMesh = new THREE.Mesh(mergeStaticGeometries(frostStoneParts), frostStoneMat);
+    frostShrineMesh.castShadow = false;
+    frostShrineMesh.receiveShadow = true;
+    freezeStaticObject(frostShrineMesh);
+    shrineBaseGeom.dispose();
+    pillarGeom.dispose();
+    capRingGeom.dispose();
+    frostGroup.add(frostShrineMesh);
 
     this.frostCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.25, 0), iceBeaconMat);
     this.frostCrystal.scale.set(0.78, 1.75, 0.78);
     this.frostCrystal.position.y = 5.2;
     frostGroup.add(this.frostCrystal);
 
+    freezeStaticObject(frostGroup);
+    frostGroup.updateMatrixWorld(true);
     scene.add(frostGroup);
 
     // --- 3. Three Open-Ended Vertical-Fade Thermal Updraft Columns + Rising Wind Rings ---
@@ -206,6 +228,7 @@ export class BiomeLandmarks {
       mesh.castShadow = false;
       mesh.receiveShadow = false;
       mesh.renderOrder = 3;
+      mesh.visible = false;
       scene.add(mesh);
 
       this.updrafts.push({ x: ux, y: uy, z: uz, radius: 3.6, height: uh, mesh });
@@ -225,12 +248,14 @@ export class BiomeLandmarks {
     this.windRings = new THREE.InstancedMesh(ringGeom, ringMat, totalRings);
     this.windRings.frustumCulled = false;
     this.windRings.renderOrder = 4;
+    this.windRings.visible = false;
     for (let i = 0; i < totalRings; i++) {
       this.windRings.setMatrixAt(i, this.zeroMatrix);
       this.windRings.setColorAt(i, this.ringColor.setRGB(0, 0, 0));
     }
     this.windRings.instanceMatrix.needsUpdate = true;
     if (this.windRings.instanceColor) this.windRings.instanceColor.needsUpdate = true;
+    freezeStaticObject(this.windRings);
     scene.add(this.windRings);
   }
 
@@ -267,25 +292,31 @@ export class BiomeLandmarks {
   }
 
   public update(playerPos: THREE.Vector3, elapsedTime: number, nightFactor: number): void {
-    this.sunCrystal.rotation.y = elapsedTime * 0.8;
-    this.sunCrystal.position.y = 5.4 + Math.sin(elapsedTime * 1.9) * 0.4;
-    (this.sunCrystal.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.9 + nightFactor * 1.6;
+    // Animate Sunstone & Frostpeak beacon crystals only within 110m
+    const sdx = playerPos.x - SUNSTONE_X;
+    const sdz = playerPos.z - SUNSTONE_Z;
+    if (sdx * sdx + sdz * sdz <= EFFECT_CULL_DIST_SQ) {
+      this.sunCrystal.rotation.y = elapsedTime * 0.8;
+      this.sunCrystal.position.y = 5.4 + Math.sin(elapsedTime * 1.9) * 0.4;
+      (this.sunCrystal.material as THREE.MeshStandardMaterial).emissiveIntensity = 1.9 + nightFactor * 1.6;
+    }
 
-    this.frostCrystal.rotation.y = -elapsedTime * 0.9;
-    this.frostCrystal.position.y = 5.2 + Math.sin(elapsedTime * 2.1 + 1.0) * 0.38;
-    (this.frostCrystal.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.0 + nightFactor * 1.6;
+    const fdx = playerPos.x - FROSTPEAK_X;
+    const fdz = playerPos.z - FROSTPEAK_Z;
+    if (fdx * fdx + fdz * fdz <= EFFECT_CULL_DIST_SQ) {
+      this.frostCrystal.rotation.y = -elapsedTime * 0.9;
+      this.frostCrystal.position.y = 5.2 + Math.sin(elapsedTime * 2.1 + 1.0) * 0.38;
+      (this.frostCrystal.material as THREE.MeshStandardMaterial).emissiveIntensity = 2.0 + nightFactor * 1.6;
+    }
 
-    this.updraftUniforms.uTime.value = elapsedTime;
-    this.updraftUniforms.uNightFactor.value = nightFactor;
-
-    // Spin & distance-cull updraft columns + animate 3 spiraling rising wind rings per column
+    // Distance-cull thermal updraft columns & wind rings beyond 110m
     let anyVisible = false;
     for (let i = 0; i < this.updrafts.length; i++) {
       const u = this.updrafts[i];
       const dx = playerPos.x - u.x;
       const dz = playerPos.z - u.z;
       const distSq = dx * dx + dz * dz;
-      const vis = distSq < 180 * 180;
+      const vis = distSq <= EFFECT_CULL_DIST_SQ;
       u.mesh.visible = vis;
 
       if (vis) {
@@ -327,6 +358,8 @@ export class BiomeLandmarks {
 
     this.windRings.visible = anyVisible;
     if (anyVisible) {
+      this.updraftUniforms.uTime.value = elapsedTime;
+      this.updraftUniforms.uNightFactor.value = nightFactor;
       this.windRings.instanceMatrix.needsUpdate = true;
       if (this.windRings.instanceColor) this.windRings.instanceColor.needsUpdate = true;
     }

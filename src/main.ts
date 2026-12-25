@@ -120,6 +120,7 @@ const settingsModal = new SettingsModal(audio, {
     engine.setGraphicsQuality(s.quality);
     chunkManager.setGraphicsQuality(s.quality);
     atmosphere.setGraphicsQuality(s.quality);
+    watchtower.setCastShadow(s.quality === 'high');
     orbitCamera.sensitivity = s.sensitivity;
     statsBadge.setVisible(s.showFpsBadge);
   },
@@ -317,10 +318,11 @@ engine.start((dt, elapsed) => {
     }
   }
 
+  chunkManager.syncFogColor(engine.fog.color);
   engine.followTarget(player.position);
   chunkManager.update(player.position, elapsed);
-  watchtower.update(elapsed, nf);
-  campNpcs.update(dt, elapsed, nf);
+  watchtower.update(player.position, elapsed, nf);
+  campNpcs.update(player.position, engine.camera, dt, elapsed, nf);
   biomeLandmarks.update(player.position, elapsed, nf);
   landmarkPuzzles.update(player.position, dt, elapsed, nf, paused);
   atmosphere.setEnvironment(nf, biome);

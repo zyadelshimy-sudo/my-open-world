@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { getTerrainHeight, LANDMARK_X, LANDMARK_Z } from './TerrainNoise';
 
@@ -10,6 +11,7 @@ const STAIR_RUN = 3.6;
 const STAIR_HALF_WIDTH = 1.65;
 const FOUNDATION_BOTTOM_Y = -4.8; // Extends deeply below hilltop slope so base & stairs never float
 const BRICK_TILE_METERS = 3.0; // Uniform world-space meters per brick texture tile
+const TOWER_ANIM_CULL_DIST_SQ = 110 * 110;
 
 /**
  * Scales box/stair/buttress UVs by real world-space dimensions so masonry bricks
@@ -76,6 +78,7 @@ function normalizeCylinderBrickUVs(
  * Redesigned stylized stone watchtower landmark with procedural masonry,
  * buttresses, wooden balcony & railing, scalloped terracotta roof,
  * arched doorway with warm glowing lantern interior, and solid player collisions.
+ * Static sub-parts are merged by material (5 merged static meshes + 2 animated meshes = 7 draw calls).
  */
 export class Watchtower {
   public readonly group = new THREE.Group();
@@ -85,6 +88,7 @@ export class Watchtower {
   private readonly crystal: THREE.Mesh;
   private readonly pennant: THREE.Mesh;
   private readonly lanternGlowMat: THREE.MeshStandardMaterial;
+  private readonly shadowCastMeshes: THREE.Mesh[] = [];
   private readonly beaconBaseY = 23.6;
 
   // Precomputed stair basis (facing direction pointing outward toward spawn)
@@ -158,6 +162,33 @@ export class Watchtower {
       flatShading: true,
     });
 
+    const stoneMainParts: StaticGeomPart[] = [];
+    const stoneTrimParts: StaticGeomPart[] = [];
+    const woodParts: StaticGeomPart[] = [];
+    const glowParts: StaticGeomPart[] = [];
+    const disposableGeoms: THREE.BufferGeometry[] = [];
+    const dummy = new THREE.Object3D();
+
+    const pushPart = (
+      bucket: StaticGeomPart[],
+      geom: THREE.BufferGeometry,
+      px: number,
+      py: number,
+      pz: number,
+      rx = 0,
+      ry = 0,
+      rz = 0,
+      parentMat?: THREE.Matrix4
+    ): void => {
+      dummy.position.set(px, py, pz);
+      dummy.rotation.set(rx, ry, rz);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      const mat = dummy.matrix.clone();
+      if (parentMat) mat.premultiply(parentMat);
+      bucket.push({ geometry: geom, matrix: mat });
+    };
+
     // 1. Broad stepped stone foundation embedded deeply below the hilltop slope
     const plinthLowerTop = PLINTH_TOP_OFFSET - 0.65;
     const plinthLowerH = plinthLowerTop - FOUNDATION_BOTTOM_Y;
@@ -166,11 +197,8 @@ export class Watchtower {
       PLINTH_RADIUS + 0.9,
       plinthLowerH
     );
-    const plinthLower = new THREE.Mesh(plinthLowerGeom, stoneTrimMat);
-    plinthLower.position.y = FOUNDATION_BOTTOM_Y + plinthLowerH * 0.5;
-    plinthLower.castShadow = true;
-    plinthLower.receiveShadow = true;
-    this.group.add(plinthLower);
+    disposableGeoms.push(plinthLowerGeom);
+    pushPart(stoneTrimParts, plinthLowerGeom, 0, FOUNDATION_BOTTOM_Y + plinthLowerH * 0.5, 0);
 
     const plinthDeckH = 0.85;
     const plinthDeckGeom = normalizeCylinderBrickUVs(
@@ -178,20 +206,16 @@ export class Watchtower {
       PLINTH_RADIUS + 0.1,
       plinthDeckH
     );
-    const plinthDeck = new THREE.Mesh(plinthDeckGeom, stoneMainMat);
-    plinthDeck.position.y = PLINTH_TOP_OFFSET - plinthDeckH * 0.5;
-    plinthDeck.castShadow = true;
-    plinthDeck.receiveShadow = true;
-    this.group.add(plinthDeck);
+    disposableGeoms.push(plinthDeckGeom);
+    pushPart(stoneMainParts, plinthDeckGeom, 0, PLINTH_TOP_OFFSET - plinthDeckH * 0.5, 0);
 
     // 2. Front stone staircase anchored deeply into the hillside slope (never floats!)
     const stairSteps = 7;
     const stepWidth = STAIR_HALF_WIDTH * 2;
-    const stepDepth = (STAIR_RUN / stairSteps) + 0.26;
+    const stepDepth = STAIR_RUN / stairSteps + 0.26;
     for (let s = 0; s < stairSteps; s++) {
-      // s = 0 is bottom/front step, s = stairSteps-1 meets the plinth deck seamlessly
       const t = s / (stairSteps - 1);
-      const stepDist = (PLINTH_RADIUS + STAIR_RUN - 0.25) - t * (STAIR_RUN - 0.45);
+      const stepDist = PLINTH_RADIUS + STAIR_RUN - 0.25 - t * (STAIR_RUN - 0.45);
       const stepTopY = (0.14 + t * 0.86) * PLINTH_TOP_OFFSET;
       const stepH = stepTopY - FOUNDATION_BOTTOM_Y;
       const stepGeom = normalizeBoxBrickUVs(
@@ -200,16 +224,17 @@ export class Watchtower {
         stepH,
         stepDepth
       );
-      const step = new THREE.Mesh(stepGeom, stoneTrimMat);
-      step.position.set(
+      disposableGeoms.push(stepGeom);
+      pushPart(
+        stoneTrimParts,
+        stepGeom,
         this.stairFwdX * stepDist,
         FOUNDATION_BOTTOM_Y + stepH * 0.5,
-        this.stairFwdZ * stepDist
+        this.stairFwdZ * stepDist,
+        0,
+        STAIR_DIR_ANGLE,
+        0
       );
-      step.rotation.y = STAIR_DIR_ANGLE;
-      step.castShadow = true;
-      step.receiveShadow = true;
-      this.group.add(step);
     }
 
     // 3. Tiered octagonal stone shaft (lower wider tier + upper slightly narrower tier)
@@ -219,11 +244,8 @@ export class Watchtower {
       3.22,
       lowerShaftH
     );
-    const lowerShaft = new THREE.Mesh(lowerShaftGeom, stoneMainMat);
-    lowerShaft.position.y = PLINTH_TOP_OFFSET + 4.1;
-    lowerShaft.castShadow = true;
-    lowerShaft.receiveShadow = true;
-    this.group.add(lowerShaft);
+    disposableGeoms.push(lowerShaftGeom);
+    pushPart(stoneMainParts, lowerShaftGeom, 0, PLINTH_TOP_OFFSET + 4.1, 0);
 
     const midBandH = 0.85;
     const midBandGeom = normalizeCylinderBrickUVs(
@@ -231,11 +253,8 @@ export class Watchtower {
       3.3,
       midBandH
     );
-    const midBand = new THREE.Mesh(midBandGeom, stoneTrimMat);
-    midBand.position.y = PLINTH_TOP_OFFSET + 8.3;
-    midBand.castShadow = true;
-    midBand.receiveShadow = true;
-    this.group.add(midBand);
+    disposableGeoms.push(midBandGeom);
+    pushPart(stoneTrimParts, midBandGeom, 0, PLINTH_TOP_OFFSET + 8.3, 0);
 
     const upperShaftH = 6.2;
     const upperShaftGeom = normalizeCylinderBrickUVs(
@@ -243,11 +262,8 @@ export class Watchtower {
       2.72,
       upperShaftH
     );
-    const upperShaft = new THREE.Mesh(upperShaftGeom, stoneMainMat);
-    upperShaft.position.y = PLINTH_TOP_OFFSET + 11.7;
-    upperShaft.castShadow = true;
-    upperShaft.receiveShadow = true;
-    this.group.add(upperShaft);
+    disposableGeoms.push(upperShaftGeom);
+    pushPart(stoneMainParts, upperShaftGeom, 0, PLINTH_TOP_OFFSET + 11.7, 0);
 
     // 4. Tapered architectural stone buttresses with normalized brick UVs
     const buttressW = 0.9;
@@ -259,138 +275,143 @@ export class Watchtower {
       buttressH,
       buttressD
     );
+    disposableGeoms.push(buttressGeom);
     for (let i = 0; i < 4; i++) {
-      // Place buttresses cleanly away from the doorway
       const a = STAIR_DIR_ANGLE + Math.PI * 0.32 + (i * Math.PI) / 2;
-      const buttress = new THREE.Mesh(buttressGeom, stoneTrimMat);
-      buttress.position.set(
+      pushPart(
+        stoneTrimParts,
+        buttressGeom,
         Math.sin(a) * 3.25,
         PLINTH_TOP_OFFSET + 2.9,
-        Math.cos(a) * 3.25
+        Math.cos(a) * 3.25,
+        0.12,
+        a,
+        0
       );
-      buttress.rotation.y = a;
-      buttress.rotation.x = 0.12;
-      buttress.castShadow = true;
-      buttress.receiveShadow = true;
-      this.group.add(buttress);
     }
 
     // 5. Arched doorway with stone surround and warm glowing interior lantern
-    const doorGroup = new THREE.Group();
-    doorGroup.position.set(
-      this.stairFwdX * 3.28,
-      PLINTH_TOP_OFFSET,
-      this.stairFwdZ * 3.28
-    );
-    doorGroup.rotation.y = STAIR_DIR_ANGLE;
+    dummy.position.set(this.stairFwdX * 3.28, PLINTH_TOP_OFFSET, this.stairFwdZ * 3.28);
+    dummy.rotation.set(0, STAIR_DIR_ANGLE, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const doorMat4 = dummy.matrix.clone();
 
-    // Outer stone archway piers with normalized brick UVs
-    const pierGeom = normalizeBoxBrickUVs(
-      new THREE.BoxGeometry(0.46, 2.45, 0.85),
-      0.46,
-      2.45,
-      0.85
-    );
-    const leftPier = new THREE.Mesh(pierGeom, stoneTrimMat);
-    leftPier.position.set(-0.92, 1.22, 0.08);
-    leftPier.castShadow = true;
-    const rightPier = new THREE.Mesh(pierGeom, stoneTrimMat);
-    rightPier.position.set(0.92, 1.22, 0.08);
-    rightPier.castShadow = true;
+    const pierGeom = normalizeBoxBrickUVs(new THREE.BoxGeometry(0.46, 2.45, 0.85), 0.46, 2.45, 0.85);
+    disposableGeoms.push(pierGeom);
+    pushPart(stoneTrimParts, pierGeom, -0.92, 1.22, 0.08, 0, 0, 0, doorMat4);
+    pushPart(stoneTrimParts, pierGeom, 0.92, 1.22, 0.08, 0, 0, 0, doorMat4);
 
-    // Curved stone arch crown
-    const archCrown = new THREE.Mesh(
-      new THREE.TorusGeometry(0.92, 0.28, 6, 12, Math.PI),
-      stoneTrimMat
-    );
-    archCrown.position.set(0, 2.38, 0.16);
-    archCrown.castShadow = true;
+    const archCrownGeom = new THREE.TorusGeometry(0.92, 0.28, 6, 12, Math.PI);
+    disposableGeoms.push(archCrownGeom);
+    pushPart(stoneTrimParts, archCrownGeom, 0, 2.38, 0.16, 0, 0, 0, doorMat4);
 
-    // Warm sunlit/lantern-lit recessed doorway interior (never pure black)
-    const interiorBack = new THREE.Mesh(
-      new THREE.BoxGeometry(1.5, 2.35, 0.35),
-      this.lanternGlowMat
-    );
-    interiorBack.position.set(0, 1.18, -0.08);
+    const interiorBackGeom = new THREE.BoxGeometry(1.5, 2.35, 0.35);
+    disposableGeoms.push(interiorBackGeom);
+    pushPart(glowParts, interiorBackGeom, 0, 1.18, -0.08, 0, 0, 0, doorMat4);
 
-    const interiorArchTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.75, 0.75, 0.35, 10, 1, false, 0, Math.PI),
-      this.lanternGlowMat
-    );
-    interiorArchTop.rotation.x = Math.PI / 2;
-    interiorArchTop.rotation.z = Math.PI / 2;
-    interiorArchTop.position.set(0, 2.32, -0.08);
+    const interiorArchTopGeom = new THREE.CylinderGeometry(0.75, 0.75, 0.35, 10, 1, false, 0, Math.PI);
+    disposableGeoms.push(interiorArchTopGeom);
+    pushPart(glowParts, interiorArchTopGeom, 0, 2.32, -0.08, Math.PI / 2, 0, Math.PI / 2, doorMat4);
 
-    // Small timber lintel & wrought-iron hanging lantern above the arch
-    const lanternFrame = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.32), woodMat);
-    lanternFrame.position.set(0, 2.9, 0.62);
-    const lanternBulb = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), this.lanternGlowMat);
-    lanternBulb.position.set(0, 2.75, 0.62);
+    const lanternFrameGeom = new THREE.BoxGeometry(0.32, 0.42, 0.32);
+    disposableGeoms.push(lanternFrameGeom);
+    pushPart(woodParts, lanternFrameGeom, 0, 2.9, 0.62, 0, 0, 0, doorMat4);
 
-    doorGroup.add(leftPier, rightPier, archCrown, interiorBack, interiorArchTop, lanternFrame, lanternBulb);
-    this.group.add(doorGroup);
+    const lanternBulbGeom = new THREE.OctahedronGeometry(0.16, 0);
+    disposableGeoms.push(lanternBulbGeom);
+    pushPart(glowParts, lanternBulbGeom, 0, 2.75, 0.62, 0, 0, 0, doorMat4);
 
     // Warm point light softly illuminating the front steps (lightweight, no shadows)
     const doorLight = new THREE.PointLight(0xffb454, 14, 12, 1.8);
-    doorLight.position.set(
-      this.stairFwdX * 4.4,
-      PLINTH_TOP_OFFSET + 2.4,
-      this.stairFwdZ * 4.4
-    );
+    doorLight.position.set(this.stairFwdX * 4.4, PLINTH_TOP_OFFSET + 2.4, this.stairFwdZ * 4.4);
+    freezeStaticObject(doorLight);
     this.group.add(doorLight);
 
     // 6. Cantilevered wooden lookout balcony + timber railing + corner posts
     const balconyY = PLINTH_TOP_OFFSET + 14.8;
-    const balconyFloor = new THREE.Mesh(new THREE.CylinderGeometry(4.05, 3.65, 0.65, 8), woodMat);
-    balconyFloor.position.y = balconyY;
-    balconyFloor.castShadow = true;
-    balconyFloor.receiveShadow = true;
-    this.group.add(balconyFloor);
+    const balconyFloorGeom = new THREE.CylinderGeometry(4.05, 3.65, 0.65, 8);
+    disposableGeoms.push(balconyFloorGeom);
+    pushPart(woodParts, balconyFloorGeom, 0, balconyY, 0);
 
-    // Wooden railing ring
-    const railRing = new THREE.Mesh(new THREE.TorusGeometry(3.85, 0.1, 6, 16), woodMat);
-    railRing.rotation.x = Math.PI / 2;
-    railRing.position.y = balconyY + 1.05;
-    this.group.add(railRing);
+    const railRingGeom = new THREE.TorusGeometry(3.85, 0.1, 6, 16);
+    disposableGeoms.push(railRingGeom);
+    pushPart(woodParts, railRingGeom, 0, balconyY + 1.05, 0, Math.PI / 2, 0, 0);
 
     const postGeom = new THREE.BoxGeometry(0.24, 3.6, 0.24);
+    disposableGeoms.push(postGeom);
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      const post = new THREE.Mesh(postGeom, woodMat);
-      post.position.set(Math.sin(a) * 3.65, balconyY + 1.9, Math.cos(a) * 3.65);
-      post.castShadow = true;
-      this.group.add(post);
+      pushPart(woodParts, postGeom, Math.sin(a) * 3.65, balconyY + 1.9, Math.cos(a) * 3.65);
     }
+
+    // Flagpole merged into wood mesh
+    const poleGeom = new THREE.CylinderGeometry(0.06, 0.09, 4.6, 5);
+    disposableGeoms.push(poleGeom);
+    pushPart(woodParts, poleGeom, 3.2, balconyY + 2.5, -1.9);
+
+    // Roof finial merged into stone trim mesh
+    const finialGeom = new THREE.CylinderGeometry(0.1, 0.22, 1.5, 6);
+    disposableGeoms.push(finialGeom);
+    pushPart(stoneTrimParts, finialGeom, 0, balconyY + 7.7, 0);
+
+    // Build merged static meshes (1 draw call per material)
+    const stoneMainMesh = new THREE.Mesh(mergeStaticGeometries(stoneMainParts), stoneMainMat);
+    stoneMainMesh.castShadow = false;
+    stoneMainMesh.receiveShadow = true;
+    freezeStaticObject(stoneMainMesh);
+
+    const stoneTrimMesh = new THREE.Mesh(mergeStaticGeometries(stoneTrimParts), stoneTrimMat);
+    stoneTrimMesh.castShadow = false;
+    stoneTrimMesh.receiveShadow = true;
+    freezeStaticObject(stoneTrimMesh);
+
+    const woodMesh = new THREE.Mesh(mergeStaticGeometries(woodParts), woodMat);
+    woodMesh.castShadow = false;
+    woodMesh.receiveShadow = true;
+    freezeStaticObject(woodMesh);
+
+    const glowMesh = new THREE.Mesh(mergeStaticGeometries(glowParts), this.lanternGlowMat);
+    glowMesh.castShadow = false;
+    glowMesh.receiveShadow = false;
+    freezeStaticObject(glowMesh);
 
     // 7. Scalloped terracotta conical roof
     const roof = new THREE.Mesh(new THREE.ConeGeometry(4.65, 4.4, 8), roofMat);
     roof.position.y = balconyY + 5.1;
-    roof.castShadow = true;
+    roof.castShadow = false;
     roof.receiveShadow = true;
-    this.group.add(roof);
+    freezeStaticObject(roof);
 
-    const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.22, 1.5, 6), stoneTrimMat);
-    finial.position.y = balconyY + 7.7;
-    this.group.add(finial);
+    for (let i = 0; i < disposableGeoms.length; i++) {
+      disposableGeoms[i].dispose();
+    }
 
-    // 8. Floating turquoise wind-crystal beacon above roof
+    this.shadowCastMeshes.push(stoneMainMesh, stoneTrimMesh, woodMesh, roof);
+    this.group.add(stoneMainMesh, stoneTrimMesh, woodMesh, glowMesh, roof);
+
+    // 8. Floating turquoise wind-crystal beacon above roof (animated)
     this.crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.88, 0), crystalMat);
     this.crystal.scale.set(0.85, 1.5, 0.85);
     this.crystal.position.y = this.beaconBaseY + 2.8;
     this.group.add(this.crystal);
 
-    // 9. Swaying terracotta pennant on lookout balcony
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 4.6, 5), woodMat);
-    pole.position.set(3.2, balconyY + 2.5, -1.9);
-    this.group.add(pole);
-
+    // 9. Swaying terracotta pennant on lookout balcony (animated)
     const pennantGeom = new THREE.PlaneGeometry(3.2, 0.95, 1, 1);
     pennantGeom.translate(1.6, 0, 0);
     this.pennant = new THREE.Mesh(pennantGeom, bannerMat);
     this.pennant.position.set(3.2, balconyY + 4.3, -1.9);
     this.group.add(this.pennant);
 
+    freezeStaticObject(this.group);
+    this.group.updateMatrixWorld(true);
     scene.add(this.group);
+  }
+
+  public setCastShadow(enabled: boolean): void {
+    for (let i = 0; i < this.shadowCastMeshes.length; i++) {
+      this.shadowCastMeshes[i].castShadow = enabled;
+    }
   }
 
   /**
@@ -456,7 +477,11 @@ export class Watchtower {
     }
   }
 
-  public update(elapsedTime: number, nightFactor = 0): void {
+  public update(playerPos: THREE.Vector3, elapsedTime: number, nightFactor = 0): void {
+    const dx = playerPos.x - LANDMARK_X;
+    const dz = playerPos.z - LANDMARK_Z;
+    if (dx * dx + dz * dz > TOWER_ANIM_CULL_DIST_SQ) return;
+
     this.crystal.rotation.y = elapsedTime * 0.9;
     this.crystal.position.y = this.beaconBaseY + 2.8 + Math.sin(elapsedTime * 1.8) * 0.35;
     this.pennant.rotation.y = -0.5 + Math.sin(elapsedTime * 2.6) * 0.24;

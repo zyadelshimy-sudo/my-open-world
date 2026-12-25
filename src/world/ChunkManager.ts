@@ -3,7 +3,8 @@ import { createSeededRng } from '../core/MathUtils';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { type SubMeshPart } from '../core/AssetLoader';
 import { createGrassMaterial } from '../shaders/grassShader';
-import { FOG_COLOR, FOG_DENSITY, SUN_DIRECTION } from '../core/Engine';
+import { FOG_COLOR, FOG_DENSITY, FOG_DENSITY_PERFORMANCE, SUN_DIRECTION } from '../core/Engine';
+import { freezeStaticObject } from '../core/GeometryMerge';
 import {
   getTerrainHeight,
   getTerrainSlope,
@@ -138,6 +139,7 @@ export class ChunkManager {
 
   private lastCenterCx = Number.NaN;
   private lastCenterCz = Number.NaN;
+  private activeGridRadius = CHUNK_GRID_RADIUS;
 
   constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
     this.scene = scene;
@@ -253,6 +255,7 @@ export class ChunkManager {
         inst.setMatrixAt(i, matrices[i]);
       }
       inst.instanceMatrix.needsUpdate = true;
+      freezeStaticObject(inst);
       this.scene.add(inst);
       return inst;
     });
@@ -285,6 +288,7 @@ export class ChunkManager {
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    freezeStaticObject(mesh);
     return mesh;
   }
 
@@ -365,8 +369,9 @@ export class ChunkManager {
     this.desiredKeys.clear();
     this.pendingQueue.length = 0;
 
-    for (let dz = -CHUNK_GRID_RADIUS; dz <= CHUNK_GRID_RADIUS; dz++) {
-      for (let dx = -CHUNK_GRID_RADIUS; dx <= CHUNK_GRID_RADIUS; dx++) {
+    const r = this.activeGridRadius;
+    for (let dz = -r; dz <= r; dz++) {
+      for (let dx = -r; dx <= r; dx++) {
         const cx = centerCx + dx;
         const cz = centerCz + dz;
         const key = `${cx},${cz}`;
@@ -433,6 +438,7 @@ export class ChunkManager {
     mesh.position.set(centerX, 0, centerZ);
     mesh.receiveShadow = true;
     mesh.castShadow = false;
+    freezeStaticObject(mesh);
     this.scene.add(mesh);
 
     const colliders: CircleCollider[] = [];
@@ -726,8 +732,22 @@ export class ChunkManager {
   }
 
   public setGraphicsQuality(quality: 'performance' | 'balanced' | 'high'): void {
-    // Keep terrain & solid props intact; trim decorative wildflowers on Performance for mobile GPU headroom
+    // Keep terrain & solid props intact; trim decorative wildflowers & drop to 3x3 chunks on Performance
     this.wildflowers.visible = quality !== 'performance';
+    this.grassUniforms.uFogDensity.value =
+      quality === 'performance' ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
+
+    const nextRadius = quality === 'performance' ? 1 : CHUNK_GRID_RADIUS;
+    if (nextRadius !== this.activeGridRadius) {
+      this.activeGridRadius = nextRadius;
+      if (!Number.isNaN(this.lastCenterCx) && !Number.isNaN(this.lastCenterCz)) {
+        this.updateDesiredGrid(this.lastCenterCx, this.lastCenterCz);
+      }
+    }
+  }
+
+  public syncFogColor(color: THREE.Color): void {
+    this.grassUniforms.uFogColor.value.copy(color);
   }
 
   public getActiveChunkCount(): number {

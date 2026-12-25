@@ -174,19 +174,19 @@ export class GlideTrials {
     this.loadRecords();
 
     // --- Define 3 Scenic Courses with Terrain-Verified Elevations ---
-    // 1. Watchtower Plunge: Watchtower Summit SW edge -> Emerald Coast Bay
-    const wtGateX = LANDMARK_X - 7.5;
-    const wtGateZ = LANDMARK_Z + 7.5;
-    const wtGateY = getTerrainHeight(wtGateX, wtGateZ);
+    // 1. Watchtower Plunge: Watchtower Summit Balcony SW launch rim -> Emerald Coast Bay
+    const wtGateX = LANDMARK_X - 3.35;
+    const wtGateZ = LANDMARK_Z + 3.35;
+    const wtGateY = getTerrainHeight(LANDMARK_X, LANDMARK_Z) + 17.20;
     const wtRings = buildCourseRings(wtGateX, wtGateZ, [
-      [18.5, 18.5, -46.5],
-      [11.0, 16.2, -30.5],
-      [2.0, 14.0, -14.5],
-      [-8.5, 11.8, 2.5],
-      [-20.0, 9.8, 19.5],
-      [-31.5, 8.0, 36.5],
-      [-43.0, 6.4, 52.5],
-      [-55.0, 5.2, 68.0],
+      [19.0, 27.5, -47.0],
+      [11.0, 22.8, -30.5],
+      [2.0, 18.2, -14.5],
+      [-8.5, 14.2, 2.5],
+      [-20.0, 11.2, 19.5],
+      [-31.5, 8.8, 36.5],
+      [-43.0, 6.8, 52.5],
+      [-55.0, 5.4, 68.0],
     ]);
 
     // 2. Canyon Run: Sunstone Arch Mesa -> Western Desert Canyon Floor
@@ -229,7 +229,7 @@ export class GlideTrials {
         gateY: wtGateY,
         gateZ: wtGateZ,
         launchYaw: Math.atan2(wtRings[0].x - wtGateX, wtRings[0].z - wtGateZ),
-        launchYOffset: 10.5,
+        launchYOffset: 2.2,
         goldTime: 13.5,
         silverTime: 18.0,
         bronzeTime: 25.0,
@@ -297,9 +297,12 @@ export class GlideTrials {
 
     for (let i = 0; i < this.courses.length; i++) {
       const c = this.courses[i];
-      this.dummy.position.set(c.gateX, c.gateY - 0.25, c.gateZ);
+      const isWatchtowerSummit = c.id === 'watchtower_plunge';
+      const gateScale = isWatchtowerSummit ? 0.78 : 1.0;
+      const ySink = isWatchtowerSummit ? 0.0 : -0.25;
+      this.dummy.position.set(c.gateX, c.gateY + ySink, c.gateZ);
       this.dummy.rotation.set(0, c.launchYaw, 0);
-      this.dummy.scale.setScalar(1);
+      this.dummy.scale.setScalar(gateScale);
       this.dummy.updateMatrix();
       this.gateArchMesh.setMatrixAt(i, this.dummy.matrix);
       this.gatePortalMesh.setMatrixAt(i, this.dummy.matrix);
@@ -503,7 +506,9 @@ export class GlideTrials {
       if (distSq <= GATE_CULL_DIST_SQ) {
         anyGateNear = true;
       }
-      if (!this.activeCourse && distSq <= 5.2 * 5.2 && Math.abs(playerPos.y - c.gateY) < 4.5) {
+      const triggerR = c.id === 'watchtower_plunge' ? 3.5 : 5.2;
+      const maxDy = c.id === 'watchtower_plunge' ? 2.8 : 4.5;
+      if (!this.activeCourse && distSq <= triggerR * triggerR && Math.abs(playerPos.y - c.gateY) < maxDy) {
         foundNear = c;
       }
     }

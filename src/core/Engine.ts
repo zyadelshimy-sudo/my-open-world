@@ -85,11 +85,10 @@ export class Engine {
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.shadowMap.enabled = !isPerformanceInit;
-    // Balanced default: BasicShadowMap avoids expensive 9-tap PCF filtering on mobile GPUs
-    this.renderer.shadowMap.type =
-      initialQuality === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+    // Smooth PCFShadowMap (1024x1024) on Balanced & High for crisp, block-free character shadows
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = FOG_COLOR.clone();
@@ -104,20 +103,20 @@ export class Engine {
       360
     );
 
-    // Warm golden-hour directional sunlight with tight player-following shadow frustum
-    this.sunLight = new THREE.DirectionalLight(0xffd79a, 2.45);
+    // Warm golden-hour directional sunlight with tight texel-snapped player-following shadow frustum
+    this.sunLight = new THREE.DirectionalLight(0xffd79a, 2.5);
     this.sunLight.castShadow = !isPerformanceInit;
-    const initShadowMapSize = initialQuality === 'high' ? 1024 : 512;
+    const initShadowMapSize = 1024;
     this.sunLight.shadow.mapSize.set(initShadowMapSize, initShadowMapSize);
-    const shadowExtent = initialQuality === 'high' ? 52 : 24;
+    const shadowExtent = initialQuality === 'high' ? 50 : 34;
     this.sunLight.shadow.camera.left = -shadowExtent;
     this.sunLight.shadow.camera.right = shadowExtent;
     this.sunLight.shadow.camera.top = shadowExtent;
     this.sunLight.shadow.camera.bottom = -shadowExtent;
     this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = initialQuality === 'high' ? 170 : 140;
-    this.sunLight.shadow.bias = -0.0007;
-    this.sunLight.shadow.normalBias = 0.038;
+    this.sunLight.shadow.camera.far = initialQuality === 'high' ? 175 : 155;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -178,11 +177,10 @@ export class Engine {
 
     const isPerformance = quality === 'performance';
     const shadowsOn = !isPerformance;
-    const nextShadowType =
-      quality === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
-    const nextMapSize = quality === 'high' ? 1024 : 512;
-    const shadowExtent = quality === 'high' ? 52 : 22;
-    const shadowFar = quality === 'high' ? 170 : 140;
+    const nextShadowType = THREE.PCFShadowMap;
+    const nextMapSize = 1024;
+    const shadowExtent = quality === 'high' ? 50 : 34;
+    const shadowFar = quality === 'high' ? 175 : 155;
 
     this.sunLight.castShadow = shadowsOn;
     this.renderer.shadowMap.enabled = shadowsOn;
@@ -193,6 +191,8 @@ export class Engine {
     this.sunLight.shadow.camera.top = shadowExtent;
     this.sunLight.shadow.camera.bottom = -shadowExtent;
     this.sunLight.shadow.camera.far = shadowFar;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.03;
     this.sunLight.shadow.camera.updateProjectionMatrix();
 
     if (prevMapSize !== nextMapSize) {
@@ -252,12 +252,13 @@ export class Engine {
 
   /**
    * Keeps shadow frustum, sky dome, and water plane centered on the player
-   * without any per-frame allocations.
+   * snapped to texel increments without any per-frame allocations.
    */
   public followTarget(targetPos: THREE.Vector3): void {
-    const snapX = Math.round(targetPos.x);
-    const snapY = Math.round(targetPos.y);
-    const snapZ = Math.round(targetPos.z);
+    const texelStep = (this.sunLight.shadow.camera.right * 2) / 1024;
+    const snapX = Math.round(targetPos.x / texelStep) * texelStep;
+    const snapY = Math.round(targetPos.y / texelStep) * texelStep;
+    const snapZ = Math.round(targetPos.z / texelStep) * texelStep;
 
     this.sunOffset.copy(this.sunDirection).multiplyScalar(82);
     this.sunLight.target.position.set(snapX, snapY, snapZ);

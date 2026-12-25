@@ -1354,4 +1354,196 @@ export class AudioManager {
       osc.stop(start + 1.1);
     }
   }
+
+  /**
+   * Swirling rushing wind + rising harmonic shimmer when launching up the Watchtower Wind Elevator.
+   */
+  public playWindElevator(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.8;
+    filter.frequency.setValueAtTime(280, now);
+    filter.frequency.exponentialRampToValueAtTime(1450, now + 1.15);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.18);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
+
+    src.connect(filter).connect(g).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 1.38);
+
+    // Rising airy chime notes
+    const chime = [392.0, 523.25, 659.25, 783.99];
+    for (let i = 0; i < chime.length; i++) {
+      const t = now + i * 0.14;
+      const osc = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(chime[i], t);
+      og.gain.setValueAtTime(0.001, t);
+      og.gain.linearRampToValueAtTime(0.09, t + 0.03);
+      og.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      osc.connect(og).connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.6);
+    }
+  }
+
+  /**
+   * Soaring Breath-of-the-Wild style golden resonance fanfare on activating the Watchtower Summit Beacon.
+   */
+  public playBeaconActivate(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Deep resonant sky-beam hum
+    const sub = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(130.81, now);
+    sub.frequency.exponentialRampToValueAtTime(196.0, now + 1.4);
+    subG.gain.setValueAtTime(0.001, now);
+    subG.gain.linearRampToValueAtTime(0.18, now + 0.25);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 2.4);
+    sub.connect(subG).connect(this.masterGain);
+    sub.start(now);
+    sub.stop(now + 2.45);
+
+    // Radiant golden Cmaj9 / Lydian arpeggio sweep
+    const notes = [261.63, 392.0, 493.88, 587.33, 739.99, 783.99, 1046.5, 1318.51];
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.095;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i >= 5 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.14, start + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 1.55);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 1.6);
+    }
+  }
+
+  /**
+   * Crisp airy upward whoosh + sparkle tone for mid-air Wind Vault Double Jump.
+   */
+  public playWindVault(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 2.1;
+    filter.frequency.setValueAtTime(520, now);
+    filter.frequency.exponentialRampToValueAtTime(1680, now + 0.22);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.2, now + 0.025);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.26);
+
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(440, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.16);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.11, now + 0.015);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  /**
+   * Energetic rushing gravel/grass hiss for Downhill Slope Slide-Dash.
+   */
+  public playSlopeSlide(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.1;
+    filter.frequency.setValueAtTime(980, now);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.45);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    src.connect(filter).connect(g).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.5);
+  }
+
+  /**
+   * Soft tactile scuff & step-up chime when mantling over a cliff or boulder ledge.
+   */
+  public playLedgeMantle(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(720, now);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    src.connect(filter).connect(g).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.18);
+  }
+
+  /**
+   * Heavy booming impact + bright cyan wind shockwave sweep on Mid-Air Plunge Slam landing.
+   */
+  public playPlungeSlam(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Punchy sub-bass slam
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.28);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.32, now + 0.012);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.36);
+
+    // Radial cyan wind burst hiss
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.2;
+    filter.frequency.setValueAtTime(1350, now);
+    filter.frequency.exponentialRampToValueAtTime(260, now + 0.38);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.28, now + 0.015);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.42);
+  }
 }

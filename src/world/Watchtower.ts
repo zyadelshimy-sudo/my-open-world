@@ -7,17 +7,27 @@ import { getTerrainHeight, LANDMARK_X, LANDMARK_Z } from './TerrainNoise';
 const PLINTH_RADIUS = 5.4;
 const PLINTH_TOP_OFFSET = 2.05;
 const SHAFT_COLLISION_RADIUS = 3.55;
-const STAIR_DIR_ANGLE = Math.atan2(-1.4, 3.6); // Front stairs facing spawn (~south-southwest)
+export const WATCHTOWER_BALCONY_RADIUS = 6.0;
+const BALCONY_Y = PLINTH_TOP_OFFSET + 14.8; // 16.85
+export const WATCHTOWER_BALCONY_TOP_OFFSET = BALCONY_Y + 0.35; // 17.20 above hilltop groundY
+
+export const WATCHTOWER_STAIR_ANGLE = Math.atan2(-1.4, 3.6); // Front stairs facing spawn (~south-southwest)
 const STAIR_RUN = 3.6;
 const STAIR_HALF_WIDTH = 1.65;
 const FOUNDATION_BOTTOM_Y = -4.8; // Extends deeply below hilltop slope so base & stairs never float
 const BRICK_TILE_METERS = 3.0; // Uniform world-space meters per brick texture tile
-const TOWER_ANIM_CULL_DIST_SQ = 110 * 110;
+const TOWER_ANIM_CULL_DIST_SQ = 130 * 130;
+
+// Clean non-overlapping summit balcony landmark offsets (relative to LANDMARK_X, LANDMARK_Z)
+export const SUMMIT_PLUNGE_OFFSET_X = -3.35;
+export const SUMMIT_PLUNGE_OFFSET_Z = 3.35;
+export const SUMMIT_SEAL_OFFSET_X = 2.85;
+export const SUMMIT_SEAL_OFFSET_Z = -2.45;
+export const BEACON_STORAGE_KEY = 'windcrest_watchtower_beacon_v1';
 
 /**
  * Scales box/stair/buttress UVs by real world-space dimensions so masonry bricks
  * match the exact proportions of the main tower walls without stretching.
- * Divides by textureRepeat (3) because stoneMap uses RepeatWrapping (3, 3).
  */
 function normalizeBoxBrickUVs(
   geom: THREE.BufferGeometry,
@@ -28,7 +38,6 @@ function normalizeBoxBrickUVs(
 ): THREE.BufferGeometry {
   const uv = geom.attributes.uv as THREE.BufferAttribute;
   const scale = 1 / (BRICK_TILE_METERS * texRepeat);
-  // BoxGeometry face order: +x, -x, +y, -y, +z, -z (4 verts each)
   const faceDims: [number, number][] = [
     [depth, height],
     [depth, height],
@@ -65,7 +74,6 @@ function normalizeCylinderBrickUVs(
   const circumference = Math.PI * 2 * avgRadius;
   for (let i = 0; i < uv.count; i++) {
     if (Math.abs(norm.getY(i)) > 0.7) {
-      // Top/bottom caps use radial diameter scaling
       uv.setXY(i, uv.getX(i) * avgRadius * 2 * scale, uv.getY(i) * avgRadius * 2 * scale);
     } else {
       uv.setXY(i, uv.getX(i) * circumference * scale, uv.getY(i) * height * scale);
@@ -76,10 +84,12 @@ function normalizeCylinderBrickUVs(
 }
 
 /**
- * Redesigned stylized stone watchtower landmark with procedural masonry,
- * buttresses, wooden balcony & railing, scalloped terracotta roof,
- * arched doorway with warm glowing lantern interior, and solid player collisions.
- * Static sub-parts are merged by material (5 merged static meshes + 2 animated meshes = 7 draw calls).
+ * Interactive stylized stone Watchtower landmark with:
+ * - Glowing front archway housing a swirling cyan Wind Elevator up to the Summit Balcony
+ * - Spacious walkable Watchtower Summit Balcony (r = 6.0m) with timber railing & open SW glide launch
+ * - Central Windcrest Beacon Pedestal + glowing orb + permanent Golden Sky Beam upon activation
+ * - Act III Storm Guardian Seal cleanly situated on the NE summit balcony
+ * - Zero extra PointLights, merged static geometry for minimal draw calls.
  */
 export class Watchtower {
   public readonly group = new THREE.Group();
@@ -90,9 +100,21 @@ export class Watchtower {
   private readonly pennant: THREE.Mesh;
   private readonly lanternGlowMat: THREE.MeshStandardMaterial;
   private readonly shadowCastMeshes: THREE.Mesh[] = [];
-  private readonly beaconBaseY = 23.6;
+  private readonly beaconSpireBaseY = BALCONY_Y + 9.9;
 
-  // Act III Reward: Storm Citadel Seal at Watchtower Summit (zero extra PointLights)
+  // Interactive Wind Elevator inside the glowing archway (1 lightweight additive mesh, zero PointLights)
+  private readonly elevatorSpiral: THREE.Mesh;
+  private readonly elevatorSpiralMat: THREE.MeshBasicMaterial;
+  private elevatorHighlight = 0;
+
+  // Interactive Summit Beacon Pedestal orb + permanent Golden Sky Beam (zero PointLights)
+  private readonly beaconOrb: THREE.Mesh;
+  private readonly beaconOrbMat: THREE.MeshStandardMaterial;
+  private readonly beaconSkyBeam: THREE.Mesh;
+  private readonly beaconSkyBeamMat: THREE.MeshBasicMaterial;
+  private beaconActivated = false;
+
+  // Act III Reward: Storm Citadel Seal cleanly on NE Watchtower Summit Balcony (zero extra PointLights)
   private readonly stormSealGroup = new THREE.Group();
   private readonly stormSealOuterRing: THREE.Mesh;
   private readonly stormSealInnerRing: THREE.Mesh;
@@ -100,15 +122,16 @@ export class Watchtower {
   private stormSealAwakened = false;
 
   // Precomputed stair basis (facing direction pointing outward toward spawn)
-  private readonly stairFwdX = Math.sin(STAIR_DIR_ANGLE);
-  private readonly stairFwdZ = Math.cos(STAIR_DIR_ANGLE);
-  private readonly stairRightX = Math.cos(STAIR_DIR_ANGLE);
-  private readonly stairRightZ = -Math.sin(STAIR_DIR_ANGLE);
+  private readonly stairFwdX = Math.sin(WATCHTOWER_STAIR_ANGLE);
+  private readonly stairFwdZ = Math.cos(WATCHTOWER_STAIR_ANGLE);
+  private readonly stairRightX = Math.cos(WATCHTOWER_STAIR_ANGLE);
+  private readonly stairRightZ = -Math.sin(WATCHTOWER_STAIR_ANGLE);
 
   constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
     this.groundY = getTerrainHeight(LANDMARK_X, LANDMARK_Z);
     this.worldPosition.set(LANDMARK_X, this.groundY, LANDMARK_Z);
     this.group.position.copy(this.worldPosition);
+    this.beaconActivated = this.loadBeaconState();
 
     const stoneMainMat = new THREE.MeshStandardMaterial({
       color: 0xe6dac5,
@@ -148,7 +171,6 @@ export class Watchtower {
       flatShading: true,
     });
 
-    // Subtle moonlight / sunlit Fresnel rim highlight so Watchtower architecture pops at night
     applyFresnelRim(stoneMainMat, 0.72);
     applyFresnelRim(stoneTrimMat, 0.65);
     applyFresnelRim(woodMat, 0.55);
@@ -168,9 +190,9 @@ export class Watchtower {
     });
 
     const crystalMat = new THREE.MeshStandardMaterial({
-      color: 0x5ef7e6,
-      emissive: 0x1fc4bc,
-      emissiveIntensity: 1.4,
+      color: this.beaconActivated ? 0xffe478 : 0x5ef7e6,
+      emissive: this.beaconActivated ? 0xffb830 : 0x1fc4bc,
+      emissiveIntensity: this.beaconActivated ? 2.1 : 1.4,
       roughness: 0.2,
       metalness: 0.1,
       flatShading: true,
@@ -223,7 +245,7 @@ export class Watchtower {
     disposableGeoms.push(plinthDeckGeom);
     pushPart(stoneMainParts, plinthDeckGeom, 0, PLINTH_TOP_OFFSET - plinthDeckH * 0.5, 0);
 
-    // 2. Front stone staircase anchored deeply into the hillside slope (never floats!)
+    // 2. Front stone staircase anchored deeply into the hillside slope
     const stairSteps = 7;
     const stepWidth = STAIR_HALF_WIDTH * 2;
     const stepDepth = STAIR_RUN / stairSteps + 0.26;
@@ -246,12 +268,12 @@ export class Watchtower {
         FOUNDATION_BOTTOM_Y + stepH * 0.5,
         this.stairFwdZ * stepDist,
         0,
-        STAIR_DIR_ANGLE,
+        WATCHTOWER_STAIR_ANGLE,
         0
       );
     }
 
-    // 3. Tiered octagonal stone shaft (lower wider tier + upper slightly narrower tier)
+    // 3. Tiered octagonal stone shaft terminating cleanly beneath the Summit Balcony
     const lowerShaftH = 8.2;
     const lowerShaftGeom = normalizeCylinderBrickUVs(
       new THREE.CylinderGeometry(2.9, 3.55, lowerShaftH, 8),
@@ -272,14 +294,14 @@ export class Watchtower {
 
     const upperShaftH = 6.2;
     const upperShaftGeom = normalizeCylinderBrickUVs(
-      new THREE.CylinderGeometry(2.55, 2.9, upperShaftH, 8),
-      2.72,
+      new THREE.CylinderGeometry(2.85, 2.95, upperShaftH, 8),
+      2.9,
       upperShaftH
     );
     disposableGeoms.push(upperShaftGeom);
     pushPart(stoneMainParts, upperShaftGeom, 0, PLINTH_TOP_OFFSET + 11.7, 0);
 
-    // 4. Tapered architectural stone buttresses with normalized brick UVs
+    // 4. Tapered architectural stone buttresses
     const buttressW = 0.9;
     const buttressH = 6.8;
     const buttressD = 1.35;
@@ -291,7 +313,7 @@ export class Watchtower {
     );
     disposableGeoms.push(buttressGeom);
     for (let i = 0; i < 4; i++) {
-      const a = STAIR_DIR_ANGLE + Math.PI * 0.32 + (i * Math.PI) / 2;
+      const a = WATCHTOWER_STAIR_ANGLE + Math.PI * 0.32 + (i * Math.PI) / 2;
       pushPart(
         stoneTrimParts,
         buttressGeom,
@@ -304,9 +326,9 @@ export class Watchtower {
       );
     }
 
-    // 5. Arched doorway with stone surround and warm glowing interior lantern
+    // 5. Arched doorway with stone surround, warm lantern, and Wind Elevator chamber
     dummy.position.set(this.stairFwdX * 3.28, PLINTH_TOP_OFFSET, this.stairFwdZ * 3.28);
-    dummy.rotation.set(0, STAIR_DIR_ANGLE, 0);
+    dummy.rotation.set(0, WATCHTOWER_STAIR_ANGLE, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     const doorMat4 = dummy.matrix.clone();
@@ -336,38 +358,100 @@ export class Watchtower {
     disposableGeoms.push(lanternBulbGeom);
     pushPart(glowParts, lanternBulbGeom, 0, 2.75, 0.62, 0, 0, 0, doorMat4);
 
-    // Warm point light softly illuminating the front steps (lightweight, no shadows)
+    // Warm point light softly illuminating the front steps (existing single light, zero extra PointLights)
     const doorLight = new THREE.PointLight(0xffb454, 14, 12, 1.8);
     doorLight.position.set(this.stairFwdX * 4.4, PLINTH_TOP_OFFSET + 2.4, this.stairFwdZ * 4.4);
     freezeStaticObject(doorLight);
     this.group.add(doorLight);
 
-    // 6. Cantilevered wooden lookout balcony + timber railing + corner posts
-    const balconyY = PLINTH_TOP_OFFSET + 14.8;
-    const balconyFloorGeom = new THREE.CylinderGeometry(4.05, 3.65, 0.65, 8);
+    // 6. Spacious Walkable Watchtower Summit Balcony (r = 6.0m) + stone corbels + open-SW timber railing
+    const balconyFloorGeom = new THREE.CylinderGeometry(
+      WATCHTOWER_BALCONY_RADIUS,
+      WATCHTOWER_BALCONY_RADIUS - 0.55,
+      0.7,
+      12
+    );
     disposableGeoms.push(balconyFloorGeom);
-    pushPart(woodParts, balconyFloorGeom, 0, balconyY, 0);
+    pushPart(woodParts, balconyFloorGeom, 0, BALCONY_Y, 0);
 
-    const railRingGeom = new THREE.TorusGeometry(3.85, 0.1, 6, 16);
-    disposableGeoms.push(railRingGeom);
-    pushPart(woodParts, railRingGeom, 0, balconyY + 1.05, 0, Math.PI / 2, 0, 0);
+    // Stone trim skirt under the cantilevered balcony
+    const corbelRingGeom = normalizeCylinderBrickUVs(
+      new THREE.CylinderGeometry(WATCHTOWER_BALCONY_RADIUS - 0.4, 3.0, 1.45, 8),
+      4.2,
+      1.45
+    );
+    disposableGeoms.push(corbelRingGeom);
+    pushPart(stoneTrimParts, corbelRingGeom, 0, BALCONY_Y - 1.05, 0);
 
-    const postGeom = new THREE.BoxGeometry(0.24, 3.6, 0.24);
-    disposableGeoms.push(postGeom);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      pushPart(woodParts, postGeom, Math.sin(a) * 3.65, balconyY + 1.9, Math.cos(a) * 3.65);
+    // Low perimeter railing posts & rail segments (leaving SW glide-launch opening clear!)
+    const railPostGeom = new THREE.BoxGeometry(0.18, 1.12, 0.18);
+    const railBarGeom = new THREE.BoxGeometry(2.85, 0.14, 0.16);
+    disposableGeoms.push(railPostGeom, railBarGeom);
+    const launchAngle = Math.atan2(SUMMIT_PLUNGE_OFFSET_X, SUMMIT_PLUNGE_OFFSET_Z);
+    const segCount = 12;
+    for (let i = 0; i < segCount; i++) {
+      const a = (i / segCount) * Math.PI * 2;
+      const midA = ((i + 0.5) / segCount) * Math.PI * 2;
+      let diff = ((midA - launchAngle + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      // Leave wide open SW launch gap for Watchtower Plunge glide gate
+      const isLaunchGap = Math.abs(diff) < 0.52;
+      pushPart(
+        woodParts,
+        railPostGeom,
+        Math.sin(a) * (WATCHTOWER_BALCONY_RADIUS - 0.24),
+        WATCHTOWER_BALCONY_TOP_OFFSET + 0.52,
+        Math.cos(a) * (WATCHTOWER_BALCONY_RADIUS - 0.24),
+        0,
+        a,
+        0
+      );
+      if (!isLaunchGap) {
+        pushPart(
+          woodParts,
+          railBarGeom,
+          Math.sin(midA) * (WATCHTOWER_BALCONY_RADIUS - 0.24),
+          WATCHTOWER_BALCONY_TOP_OFFSET + 0.96,
+          Math.cos(midA) * (WATCHTOWER_BALCONY_RADIUS - 0.24),
+          0,
+          midA,
+          0
+        );
+      }
     }
 
-    // Flagpole merged into wood mesh
-    const poleGeom = new THREE.CylinderGeometry(0.06, 0.09, 4.6, 5);
+    // 6 tall perimeter pavilion columns supporting the elevated terracotta roof cleanly overhead
+    const roofPillarGeom = new THREE.CylinderGeometry(0.17, 0.21, 5.4, 6);
+    disposableGeoms.push(roofPillarGeom);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.26;
+      pushPart(
+        woodParts,
+        roofPillarGeom,
+        Math.sin(a) * 4.55,
+        WATCHTOWER_BALCONY_TOP_OFFSET + 2.7,
+        Math.cos(a) * 4.55
+      );
+    }
+
+    // Central Windcrest Beacon Pedestal on the Summit Balcony (merged into stoneTrimParts — 0 extra draw calls!)
+    const pedBaseGeom = new THREE.CylinderGeometry(1.02, 1.24, 0.36, 8);
+    const pedShaftGeom = new THREE.CylinderGeometry(0.64, 0.84, 0.92, 8);
+    const pedCapGeom = new THREE.CylinderGeometry(0.86, 0.7, 0.22, 8);
+    disposableGeoms.push(pedBaseGeom, pedShaftGeom, pedCapGeom);
+    pushPart(stoneTrimParts, pedBaseGeom, 0, WATCHTOWER_BALCONY_TOP_OFFSET + 0.18, 0);
+    pushPart(stoneMainParts, pedShaftGeom, 0, WATCHTOWER_BALCONY_TOP_OFFSET + 0.78, 0);
+    pushPart(stoneTrimParts, pedCapGeom, 0, WATCHTOWER_BALCONY_TOP_OFFSET + 1.32, 0);
+
+    // Flagpole on east edge of summit balcony
+    const poleGeom = new THREE.CylinderGeometry(0.06, 0.09, 5.2, 5);
     disposableGeoms.push(poleGeom);
-    pushPart(woodParts, poleGeom, 3.2, balconyY + 2.5, -1.9);
+    pushPart(woodParts, poleGeom, 4.9, WATCHTOWER_BALCONY_TOP_OFFSET + 2.6, 1.4);
 
     // Roof finial merged into stone trim mesh
-    const finialGeom = new THREE.CylinderGeometry(0.1, 0.22, 1.5, 6);
+    const finialGeom = new THREE.CylinderGeometry(0.12, 0.26, 1.6, 6);
     disposableGeoms.push(finialGeom);
-    pushPart(stoneTrimParts, finialGeom, 0, balconyY + 7.7, 0);
+    pushPart(stoneTrimParts, finialGeom, 0, BALCONY_Y + 9.4, 0);
 
     // Build merged static meshes (1 draw call per material)
     const stoneMainMesh = new THREE.Mesh(mergeStaticGeometries(stoneMainParts), stoneMainMat);
@@ -390,9 +474,9 @@ export class Watchtower {
     glowMesh.receiveShadow = false;
     freezeStaticObject(glowMesh);
 
-    // 7. Scalloped terracotta conical roof
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(4.65, 4.4, 8), roofMat);
-    roof.position.y = balconyY + 5.1;
+    // 7. Elevated scalloped terracotta conical roof
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(5.55, 4.3, 8), roofMat);
+    roof.position.y = BALCONY_Y + 7.25;
     roof.castShadow = false;
     roof.receiveShadow = true;
     freezeStaticObject(roof);
@@ -404,24 +488,90 @@ export class Watchtower {
     this.shadowCastMeshes.push(stoneMainMesh, stoneTrimMesh, woodMesh, roof);
     this.group.add(stoneMainMesh, stoneTrimMesh, woodMesh, glowMesh, roof);
 
-    // 8. Floating turquoise wind-crystal beacon above roof (animated)
-    this.crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.88, 0), crystalMat);
+    // 8. Swirling Cyan Wind Elevator Spiral inside the glowing archway (1 draw call, culled when far)
+    const spiralOuterG = new THREE.CylinderGeometry(0.68, 0.92, 2.35, 14, 1, true);
+    spiralOuterG.translate(0, 1.18, 0);
+    const spiralRingA = new THREE.TorusGeometry(0.72, 0.05, 5, 16);
+    spiralRingA.rotateX(Math.PI / 2);
+    spiralRingA.translate(0, 0.45, 0);
+    const spiralRingB = new THREE.TorusGeometry(0.56, 0.045, 5, 16);
+    spiralRingB.rotateX(Math.PI / 2);
+    spiralRingB.translate(0, 1.25, 0);
+    const spiralRingC = new THREE.TorusGeometry(0.42, 0.04, 5, 16);
+    spiralRingC.rotateX(Math.PI / 2);
+    spiralRingC.translate(0, 1.98, 0);
+    const idMat = new THREE.Matrix4();
+    const mergedSpiralG = mergeStaticGeometries([
+      { geometry: spiralOuterG, matrix: idMat },
+      { geometry: spiralRingA, matrix: idMat },
+      { geometry: spiralRingB, matrix: idMat },
+      { geometry: spiralRingC, matrix: idMat },
+    ]);
+    spiralOuterG.dispose();
+    spiralRingA.dispose();
+    spiralRingB.dispose();
+    spiralRingC.dispose();
+
+    this.elevatorSpiralMat = new THREE.MeshBasicMaterial({
+      color: 0x5ef8ff,
+      transparent: true,
+      opacity: 0.44,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.elevatorSpiral = new THREE.Mesh(mergedSpiralG, this.elevatorSpiralMat);
+    this.elevatorSpiral.position.set(this.stairFwdX * 3.85, PLINTH_TOP_OFFSET + 0.05, this.stairFwdZ * 3.85);
+    this.elevatorSpiral.renderOrder = 4;
+    this.group.add(this.elevatorSpiral);
+
+    // 9. Interactive Beacon Pedestal Glowing Orb (summit center) + Permanent Golden Sky Beam
+    this.beaconOrbMat = new THREE.MeshStandardMaterial({
+      color: this.beaconActivated ? 0xffe885 : 0x72fff4,
+      emissive: this.beaconActivated ? 0xffb830 : 0x26ded2,
+      emissiveIntensity: this.beaconActivated ? 2.4 : 1.7,
+      roughness: 0.2,
+      metalness: 0.1,
+      flatShading: true,
+    });
+    this.beaconOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.44, 0), this.beaconOrbMat);
+    this.beaconOrb.position.set(0, WATCHTOWER_BALCONY_TOP_OFFSET + 1.95, 0);
+    this.group.add(this.beaconOrb);
+
+    const beamG = new THREE.CylinderGeometry(0.42, 1.18, 145, 12, 1, true);
+    beamG.translate(0, 72.5, 0);
+    this.beaconSkyBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xffd866,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.beaconSkyBeam = new THREE.Mesh(beamG, this.beaconSkyBeamMat);
+    this.beaconSkyBeam.position.set(0, WATCHTOWER_BALCONY_TOP_OFFSET + 1.6, 0);
+    this.beaconSkyBeam.renderOrder = 4;
+    this.beaconSkyBeam.visible = this.beaconActivated;
+    this.group.add(this.beaconSkyBeam);
+
+    // 10. Floating wind-crystal spire above roof (animated)
+    this.crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.94, 0), crystalMat);
     this.crystal.scale.set(0.85, 1.5, 0.85);
-    this.crystal.position.y = this.beaconBaseY + 2.8;
+    this.crystal.position.y = this.beaconSpireBaseY + 1.2;
     this.group.add(this.crystal);
 
-    // 9. Swaying terracotta pennant on lookout balcony (animated)
+    // 11. Swaying terracotta pennant on summit balcony (animated)
     const pennantGeom = new THREE.PlaneGeometry(3.2, 0.95, 1, 1);
     pennantGeom.translate(1.6, 0, 0);
     this.pennant = new THREE.Mesh(pennantGeom, bannerMat);
-    this.pennant.position.set(3.2, balconyY + 4.3, -1.9);
+    this.pennant.position.set(4.9, WATCHTOWER_BALCONY_TOP_OFFSET + 4.7, 1.4);
     this.group.add(this.pennant);
 
-    // 10. Storm Citadel Seal atop Watchtower Summit (awakens upon Act III completion, zero PointLights)
+    // 12. Storm Citadel Seal cleanly on NE Summit Balcony (awakens upon Act III completion, zero PointLights)
     const sealOuterMat = new THREE.MeshBasicMaterial({
       color: 0xb978ff,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.85,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
@@ -429,7 +579,7 @@ export class Watchtower {
     const sealInnerMat = new THREE.MeshBasicMaterial({
       color: 0x64f4ff,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.9,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
@@ -437,28 +587,28 @@ export class Watchtower {
     const sealPillarMat = new THREE.MeshBasicMaterial({
       color: 0xa26eff,
       transparent: true,
-      opacity: 0.2,
+      opacity: 0.22,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
 
-    const outerRingG = new THREE.RingGeometry(4.1, 4.65, 24);
+    const outerRingG = new THREE.RingGeometry(1.15, 1.52, 24);
     outerRingG.rotateX(-Math.PI / 2);
     this.stormSealOuterRing = new THREE.Mesh(outerRingG, sealOuterMat);
-    this.stormSealOuterRing.position.y = PLINTH_TOP_OFFSET + 0.14;
+    this.stormSealOuterRing.position.set(SUMMIT_SEAL_OFFSET_X, WATCHTOWER_BALCONY_TOP_OFFSET + 0.08, SUMMIT_SEAL_OFFSET_Z);
     this.stormSealOuterRing.renderOrder = 4;
 
-    const innerRingG = new THREE.TorusGeometry(3.6, 0.08, 5, 16);
+    const innerRingG = new THREE.TorusGeometry(0.95, 0.06, 5, 16);
     innerRingG.rotateX(Math.PI / 2);
     this.stormSealInnerRing = new THREE.Mesh(innerRingG, sealInnerMat);
-    this.stormSealInnerRing.position.y = PLINTH_TOP_OFFSET + 0.55;
+    this.stormSealInnerRing.position.set(SUMMIT_SEAL_OFFSET_X, WATCHTOWER_BALCONY_TOP_OFFSET + 0.45, SUMMIT_SEAL_OFFSET_Z);
     this.stormSealInnerRing.renderOrder = 4;
 
-    const pillarG = new THREE.CylinderGeometry(1.1, 3.8, 34, 12, 1, true);
-    pillarG.translate(0, 17, 0);
+    const pillarG = new THREE.CylinderGeometry(0.42, 1.28, 22, 10, 1, true);
+    pillarG.translate(0, 11, 0);
     this.stormSealPillar = new THREE.Mesh(pillarG, sealPillarMat);
-    this.stormSealPillar.position.y = PLINTH_TOP_OFFSET + 0.1;
+    this.stormSealPillar.position.set(SUMMIT_SEAL_OFFSET_X, WATCHTOWER_BALCONY_TOP_OFFSET + 0.06, SUMMIT_SEAL_OFFSET_Z);
     this.stormSealPillar.renderOrder = 3;
 
     this.stormSealGroup.add(this.stormSealOuterRing, this.stormSealInnerRing, this.stormSealPillar);
@@ -468,6 +618,90 @@ export class Watchtower {
     freezeStaticObject(this.group);
     this.group.updateMatrixWorld(true);
     scene.add(this.group);
+  }
+
+  public getPlinthFloorY(): number {
+    return this.groundY + PLINTH_TOP_OFFSET;
+  }
+
+  public getSummitFloorY(): number {
+    return this.groundY + WATCHTOWER_BALCONY_TOP_OFFSET;
+  }
+
+  /**
+   * World position of the stone landing directly in front of the glowing archway Wind Elevator.
+   */
+  public getElevatorEntryPos(out: THREE.Vector3): THREE.Vector3 {
+    return out.set(
+      LANDMARK_X + this.stairFwdX * 4.35,
+      this.groundY + PLINTH_TOP_OFFSET,
+      LANDMARK_Z + this.stairFwdZ * 4.35
+    );
+  }
+
+  /**
+   * Clear walkable arrival spot on the Watchtower Summit Balcony (south-southeast side, facing the Beacon Pedestal).
+   */
+  public getSummitLandingPos(out: THREE.Vector3): THREE.Vector3 {
+    return out.set(
+      LANDMARK_X + this.stairFwdX * 3.15,
+      this.groundY + WATCHTOWER_BALCONY_TOP_OFFSET,
+      LANDMARK_Z + this.stairFwdZ * 3.15
+    );
+  }
+
+  /**
+   * Center of the Summit Beacon Pedestal.
+   */
+  public getBeaconPedestalPos(out: THREE.Vector3): THREE.Vector3 {
+    return out.set(LANDMARK_X, this.groundY + WATCHTOWER_BALCONY_TOP_OFFSET, LANDMARK_Z);
+  }
+
+  public isBeaconActivated(): boolean {
+    return this.beaconActivated;
+  }
+
+  /**
+   * Permanently activates the Watchtower Summit Beacon, shooting a golden sky beam from the spire.
+   */
+  public activateBeacon(): boolean {
+    if (this.beaconActivated) return false;
+    this.beaconActivated = true;
+    this.saveBeaconState();
+    this.beaconSkyBeam.visible = true;
+    this.beaconOrbMat.color.setHex(0xffe885);
+    this.beaconOrbMat.emissive.setHex(0xffb830);
+    this.beaconOrbMat.emissiveIntensity = 2.4;
+    const cMat = this.crystal.material as THREE.MeshStandardMaterial;
+    cMat.color.setHex(0xffe478);
+    cMat.emissive.setHex(0xffb830);
+    return true;
+  }
+
+  /**
+   * True when the explorer is standing on the stone landing in front of the glowing Watchtower archway.
+   */
+  public isPlayerAtElevator(playerPos: THREE.Vector3): boolean {
+    const entryX = LANDMARK_X + this.stairFwdX * 4.25;
+    const entryZ = LANDMARK_Z + this.stairFwdZ * 4.25;
+    const dx = playerPos.x - entryX;
+    const dz = playerPos.z - entryZ;
+    const relY = playerPos.y - this.groundY;
+    return dx * dx + dz * dz <= 4.35 * 4.35 && relY >= 0.9 && relY <= 5.5;
+  }
+
+  /**
+   * True when the explorer is standing on the Summit Balcony near the Windcrest Beacon Pedestal.
+   */
+  public isPlayerNearBeacon(playerPos: THREE.Vector3): boolean {
+    const dx = playerPos.x - LANDMARK_X;
+    const dz = playerPos.z - LANDMARK_Z;
+    const relY = playerPos.y - this.groundY;
+    return (
+      dx * dx + dz * dz <= 4.25 * 4.25 &&
+      relY >= WATCHTOWER_BALCONY_TOP_OFFSET - 1.5 &&
+      relY <= WATCHTOWER_BALCONY_TOP_OFFSET + 4.5
+    );
   }
 
   public setStormSealAwakened(awakened: boolean): void {
@@ -482,20 +716,26 @@ export class Watchtower {
   }
 
   /**
-   * Returns the solid walkable height of the watchtower stone base & front staircase
-   * at world (x, z), or -Infinity if outside the foundation footprint.
+   * Returns the solid walkable height of either the Watchtower Summit Balcony
+   * (when player is near/above balcony height) or the stone plinth & front staircase.
    */
-  public getFloorHeight(x: number, z: number): number {
+  public getFloorHeight(x: number, z: number, currentY = -Infinity): number {
     const dx = x - LANDMARK_X;
     const dz = z - LANDMARK_Z;
     const dist = Math.hypot(dx, dz);
 
-    // Solid circular stone plinth deck
+    // 1. Walkable Watchtower Summit Balcony deck
+    const summitY = this.groundY + WATCHTOWER_BALCONY_TOP_OFFSET;
+    if (dist <= WATCHTOWER_BALCONY_RADIUS + 0.15 && currentY >= summitY - 1.8) {
+      return summitY;
+    }
+
+    // 2. Solid circular stone plinth deck at tower base
     if (dist <= PLINTH_RADIUS + 0.15) {
       return this.groundY + PLINTH_TOP_OFFSET;
     }
 
-    // Smooth front staircase ramp aligned with the 7 anchored stone steps
+    // 3. Smooth front staircase ramp aligned with the 7 anchored stone steps
     const along = dx * this.stairFwdX + dz * this.stairFwdZ;
     const across = Math.abs(dx * this.stairRightX + dz * this.stairRightZ);
     const stairStart = PLINTH_RADIUS - 0.15;
@@ -509,8 +749,8 @@ export class Watchtower {
   }
 
   /**
-   * Pushes player horizontally outside the watchtower stone shaft and plinth side wall
-   * so they can never clip into the foundation or tower stonework.
+   * Pushes player horizontally outside the stone shaft, lower plinth side walls,
+   * and the central Summit Beacon Pedestal on the upper balcony.
    */
   public resolveHorizontalCollision(position: THREE.Vector3, playerRadius = 0.45): void {
     const dx = position.x - LANDMARK_X;
@@ -520,9 +760,20 @@ export class Watchtower {
 
     const relY = position.y - this.groundY;
 
-    // Collision against the tall stone shaft (always active above deck height)
+    // On the Watchtower Summit Balcony: collide cleanly with central Beacon Pedestal only
+    if (relY >= WATCHTOWER_BALCONY_TOP_OFFSET - 1.2 && relY < WATCHTOWER_BALCONY_TOP_OFFSET + 5.2) {
+      const pedMinDist = 1.08 + playerRadius;
+      if (dist < pedMinDist) {
+        const push = pedMinDist / dist;
+        position.x = LANDMARK_X + dx * push;
+        position.z = LANDMARK_Z + dz * push;
+      }
+      return;
+    }
+
+    // Collision against the tall stone shaft below the balcony
     const shaftMinDist = SHAFT_COLLISION_RADIUS + playerRadius;
-    if (dist < shaftMinDist && relY < 20.0) {
+    if (dist < shaftMinDist && relY < WATCHTOWER_BALCONY_TOP_OFFSET - 1.2) {
       const push = shaftMinDist / dist;
       position.x = LANDMARK_X + dx * push;
       position.z = LANDMARK_Z + dz * push;
@@ -544,28 +795,73 @@ export class Watchtower {
     }
   }
 
-  public update(playerPos: THREE.Vector3, elapsedTime: number, nightFactor = 0): void {
+  public update(playerPos: THREE.Vector3, elapsedTime: number, nightFactor = 0, atElevator = false): void {
     const dx = playerPos.x - LANDMARK_X;
     const dz = playerPos.z - LANDMARK_Z;
-    const inRange = dx * dx + dz * dz <= TOWER_ANIM_CULL_DIST_SQ;
+    const distSq = dx * dx + dz * dz;
+
+    // Keep permanent golden sky beam visible across the whole island once activated!
+    this.beaconSkyBeam.visible = this.beaconActivated;
+    if (this.beaconActivated) {
+      this.beaconSkyBeam.rotation.y = elapsedTime * 0.32;
+      this.beaconSkyBeamMat.opacity = 0.22 + nightFactor * 0.16 + Math.sin(elapsedTime * 2.5) * 0.04;
+    }
+
+    const inRange = distSq <= TOWER_ANIM_CULL_DIST_SQ;
     this.stormSealGroup.visible = this.stormSealAwakened && inRange;
+    this.elevatorSpiral.visible = distSq <= 68 * 68;
     if (!inRange) return;
 
-    this.crystal.rotation.y = elapsedTime * 0.9;
-    this.crystal.position.y = this.beaconBaseY + 2.8 + Math.sin(elapsedTime * 1.8) * 0.35;
+    this.crystal.rotation.y = elapsedTime * (this.beaconActivated ? 1.45 : 0.9);
+    this.crystal.position.y = this.beaconSpireBaseY + 1.2 + Math.sin(elapsedTime * 1.8) * 0.35;
     this.pennant.rotation.y = -0.5 + Math.sin(elapsedTime * 2.6) * 0.24;
     this.lanternGlowMat.emissiveIntensity =
       1.75 + nightFactor * 1.85 + Math.sin(elapsedTime * 4.2) * 0.22;
     const cMat = this.crystal.material as THREE.MeshStandardMaterial;
-    cMat.emissiveIntensity = 1.4 + nightFactor * 1.75;
+    cMat.emissiveIntensity = (this.beaconActivated ? 2.1 : 1.4) + nightFactor * 1.65;
+
+    // Swirling cyan Wind Elevator inside doorway (brightens & speeds up when explorer steps on landing)
+    if (this.elevatorSpiral.visible) {
+      const targetHl = atElevator ? 1 : 0;
+      this.elevatorHighlight += (targetHl - this.elevatorHighlight) * 0.14;
+      this.elevatorSpiral.rotation.y = elapsedTime * (2.2 + this.elevatorHighlight * 2.4);
+      const pulse = 1 + Math.sin(elapsedTime * 4.6) * 0.05 + this.elevatorHighlight * 0.12;
+      this.elevatorSpiral.scale.set(pulse, 1 + this.elevatorHighlight * 0.14, pulse);
+      this.elevatorSpiralMat.opacity =
+        0.34 + this.elevatorHighlight * 0.36 + nightFactor * 0.12 + Math.sin(elapsedTime * 5.2) * 0.06;
+    }
+
+    // Summit Beacon Pedestal Orb animation
+    this.beaconOrb.rotation.y = elapsedTime * (this.beaconActivated ? 1.8 : 1.0);
+    this.beaconOrb.rotation.x = Math.sin(elapsedTime * 1.4) * 0.22;
+    this.beaconOrb.position.y = WATCHTOWER_BALCONY_TOP_OFFSET + 1.96 + Math.sin(elapsedTime * 2.6) * 0.12;
+    this.beaconOrbMat.emissiveIntensity =
+      (this.beaconActivated ? 2.4 : 1.65) + nightFactor * 1.1 + Math.sin(elapsedTime * 3.8) * 0.28;
 
     if (this.stormSealAwakened) {
-      this.stormSealOuterRing.rotation.z = elapsedTime * 0.55;
-      this.stormSealInnerRing.rotation.y = -elapsedTime * 1.15;
-      this.stormSealInnerRing.position.y = PLINTH_TOP_OFFSET + 0.58 + Math.sin(elapsedTime * 2.4) * 0.14;
-      this.stormSealPillar.rotation.y = elapsedTime * 0.42;
+      this.stormSealOuterRing.rotation.z = elapsedTime * 0.65;
+      this.stormSealInnerRing.rotation.y = -elapsedTime * 1.25;
+      this.stormSealInnerRing.position.y =
+        WATCHTOWER_BALCONY_TOP_OFFSET + 0.45 + Math.sin(elapsedTime * 2.4) * 0.12;
+      this.stormSealPillar.rotation.y = elapsedTime * 0.45;
       (this.stormSealPillar.material as THREE.MeshBasicMaterial).opacity =
-        0.16 + nightFactor * 0.1 + Math.sin(elapsedTime * 3.1) * 0.04;
+        0.18 + nightFactor * 0.12 + Math.sin(elapsedTime * 3.1) * 0.04;
+    }
+  }
+
+  private loadBeaconState(): boolean {
+    try {
+      return localStorage.getItem(BEACON_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private saveBeaconState(): void {
+    try {
+      localStorage.setItem(BEACON_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage errors
     }
   }
 }

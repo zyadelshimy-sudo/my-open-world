@@ -47,8 +47,8 @@ const MAX_BUSH_PER_CHUNK = 5;
 const MAX_CACTUS_PER_CHUNK = 5;
 const MAX_RUIN_PER_CHUNK = 2;
 const MAX_ARCH_PER_CHUNK = 1;
-const MAX_GRASS_PER_CHUNK = 220;
-const MAX_FLOWERS_PER_CHUNK = 24;
+const MAX_GRASS_PER_CHUNK = 340;
+const MAX_FLOWERS_PER_CHUNK = 28;
 
 export type SculptedPoolKind =
   | 'tree'
@@ -66,6 +66,16 @@ export interface CircleCollider {
   x: number;
   z: number;
   radius: number;
+  topY?: number;
+  climbable?: boolean;
+}
+
+export interface ClimbHitInfo {
+  wallX: number;
+  wallZ: number;
+  normalX: number;
+  normalZ: number;
+  topY: number;
 }
 
 interface ActiveChunk {
@@ -150,9 +160,10 @@ export class ChunkManager {
   private readonly grass: THREE.InstancedMesh;
   private readonly grassMatrices: THREE.Matrix4[] = [];
   private readonly wildflowers: THREE.InstancedMesh;
+  private readonly cobblestones: THREE.InstancedMesh;
 
   private readonly grassUniforms: ReturnType<typeof createGrassMaterial>['uniforms'];
-  private grassDensityCap = 165;
+  private grassDensityCap = 260;
 
   // Pre-allocated scratch objects (zero per-frame allocations)
   private readonly dummyObj = new THREE.Object3D();
@@ -160,10 +171,13 @@ export class ChunkManager {
   private readonly scratchColor = new THREE.Color();
   private readonly whiteColor = new THREE.Color(0xffffff);
   private readonly grassPalette = [
-    new THREE.Color(0x5ea641),
+    new THREE.Color(0x52963d),
+    new THREE.Color(0x63ab42),
     new THREE.Color(0x78b847),
-    new THREE.Color(0x95c54b),
-    new THREE.Color(0x52963e),
+    new THREE.Color(0x8ec24a),
+    new THREE.Color(0xa6cb4e),
+    new THREE.Color(0x4b8a42),
+    new THREE.Color(0x7fb452),
   ];
   private readonly flowerPalette = [
     new THREE.Color(0xfce36d),
@@ -315,7 +329,110 @@ export class ChunkManager {
       lambert: createLambertEquivalent(flowerMat),
     });
 
-    this.scene.add(this.grass, this.wildflowers);
+    // Warm hand-painted cobblestone path curving from Spawn & Base Camp up the hill to the Watchtower stairs (1 draw call)
+    const cobbleGeom = new THREE.CylinderGeometry(0.46, 0.54, 0.14, 7);
+    const cobbleMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.stoneMap,
+      bumpMap: textures.stoneBump,
+      bumpScale: 0.05,
+      roughness: 0.9,
+      metalness: 0.02,
+      flatShading: true,
+    });
+    const cobblePalette = [
+      new THREE.Color(0xe6d4b3),
+      new THREE.Color(0xd9c29c),
+      new THREE.Color(0xcfb48b),
+      new THREE.Color(0xeadcc0),
+      new THREE.Color(0xc9a882),
+    ];
+    const cobbleRng = createSeededRng(20261225);
+    const stairFootX = LANDMARK_X + Math.sin(Math.atan2(-1.4, 3.6)) * 9.0;
+    const stairFootZ = LANDMARK_Z + Math.cos(Math.atan2(-1.4, 3.6)) * 9.0;
+    const pathSteps = 44;
+    const maxCobbles = pathSteps * 3 + 12;
+    this.cobblestones = new THREE.InstancedMesh(cobbleGeom, cobbleMat, maxCobbles);
+    this.cobblestones.castShadow = false;
+    this.cobblestones.receiveShadow = true;
+    this.cobblestones.frustumCulled = false;
+
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const slopeNorm = new THREE.Vector3();
+    const tiltQuat = new THREE.Quaternion();
+    const yawQuat = new THREE.Quaternion();
+    let cobbleIdx = 0;
+
+    for (let s = 0; s <= pathSteps && cobbleIdx < maxCobbles; s++) {
+      const t = s / pathSteps;
+      // Smooth scenic road curving from near Spawn past Watchtower Base Camp straight to the Watchtower stairs
+      const cx =
+        (1 - t) * (1 - t) * 4.0 +
+        2 * (1 - t) * t * 29.5 +
+        t * t * stairFootX;
+      const cz =
+        (1 - t) * (1 - t) * -6.0 +
+        2 * (1 - t) * t * -42.0 +
+        t * t * stairFootZ;
+
+      const tNext = Math.min(1, t + 0.02);
+      const nx =
+        (1 - tNext) * (1 - tNext) * 4.0 +
+        2 * (1 - tNext) * tNext * 29.5 +
+        tNext * tNext * stairFootX;
+      const nz =
+        (1 - tNext) * (1 - tNext) * -6.0 +
+        2 * (1 - tNext) * tNext * -42.0 +
+        tNext * tNext * stairFootZ;
+      const tanLen = Math.max(0.001, Math.hypot(nx - cx, nz - cz));
+      const rightX = -(nz - cz) / tanLen;
+      const rightZ = (nx - cx) / tanLen;
+
+      // 3 staggered warm paving stones across road width (center + left/right border stones)
+      const laneOffsets = [0, -0.92, 0.92];
+      for (let lane = 0; lane < laneOffsets.length && cobbleIdx < maxCobbles; lane++) {
+        if (lane > 0 && cobbleRng() < 0.22) continue;
+        const off = laneOffsets[lane] + (cobbleRng() - 0.5) * 0.28;
+        const jitterAlong = (cobbleRng() - 0.5) * 0.42;
+        const sx = cx + rightX * off + ((nx - cx) / tanLen) * jitterAlong;
+        const sz = cz + rightZ * off + ((nz - cz) / tanLen) * jitterAlong;
+        const sy = getTerrainHeight(sx, sz);
+        if (sy < WATER_LEVEL + 1.0) continue;
+
+        const hL = getTerrainHeight(sx - 0.5, sz);
+        const hR = getTerrainHeight(sx + 0.5, sz);
+        const hD = getTerrainHeight(sx, sz - 0.5);
+        const hU = getTerrainHeight(sx, sz + 0.5);
+        slopeNorm.set(hL - hR, 1.0, hD - hU).normalize();
+        tiltQuat.setFromUnitVectors(upVec, slopeNorm);
+        yawQuat.setFromAxisAngle(upVec, cobbleRng() * Math.PI * 2);
+
+        const scaleX = (lane === 0 ? 1.18 : 0.85) * (0.85 + cobbleRng() * 0.35);
+        const scaleZ = (lane === 0 ? 0.96 : 0.78) * (0.85 + cobbleRng() * 0.35);
+        this.dummyObj.position.set(sx, sy + 0.015, sz);
+        this.dummyObj.quaternion.copy(tiltQuat).multiply(yawQuat);
+        this.dummyObj.scale.set(scaleX, 0.75 + cobbleRng() * 0.3, scaleZ);
+        this.dummyObj.updateMatrix();
+        this.cobblestones.setMatrixAt(cobbleIdx, this.dummyObj.matrix);
+        this.cobblestones.setColorAt(
+          cobbleIdx,
+          cobblePalette[Math.floor(cobbleRng() * cobblePalette.length)]
+        );
+        cobbleIdx++;
+      }
+    }
+    for (let i = cobbleIdx; i < maxCobbles; i++) {
+      this.cobblestones.setMatrixAt(i, this.zeroMatrix);
+    }
+    this.cobblestones.instanceMatrix.needsUpdate = true;
+    if (this.cobblestones.instanceColor) this.cobblestones.instanceColor.needsUpdate = true;
+    freezeStaticObject(this.cobblestones);
+    this.poolMaterialPairs.set(this.cobblestones, {
+      standard: cobbleMat,
+      lambert: createLambertEquivalent(cobbleMat),
+    });
+
+    this.scene.add(this.grass, this.wildflowers, this.cobblestones);
   }
 
   /**
@@ -402,6 +519,7 @@ export class ChunkManager {
   /**
    * Resolves smooth circle-vs-circle pushback against every tree trunk, boulder, cactus, and ruin
    * in the player's current chunk and neighboring chunks (zero allocations).
+   * Skips horizontal pushback when the player is standing cleanly above a climbable boulder/ruin top.
    */
   public resolveCircleCollisions(position: THREE.Vector3, playerRadius = 0.45): void {
     const baseCx = Math.floor(position.x / CHUNK_SIZE);
@@ -416,6 +534,9 @@ export class ChunkManager {
         const list = chunk.colliders;
         for (let i = 0; i < list.length; i++) {
           const c = list[i];
+          if (c.climbable && c.topY !== undefined && position.y >= c.topY - 0.35) {
+            continue;
+          }
           const ox = position.x - c.x;
           const oz = position.z - c.z;
           const minDist = c.radius + playerRadius;
@@ -430,6 +551,83 @@ export class ChunkManager {
         }
       }
     }
+  }
+
+  /**
+   * Returns the top walkable surface height if the player is standing atop a climbed boulder or ruin.
+   */
+  public getClimbableFloorY(x: number, z: number, currentY: number): number {
+    const baseCx = Math.floor(x / CHUNK_SIZE);
+    const baseCz = Math.floor(z / CHUNK_SIZE);
+    let bestY = -Infinity;
+
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const chunk = this.activeChunks.get(`${baseCx + dx},${baseCz + dz}`);
+        if (!chunk) continue;
+        const list = chunk.colliders;
+        for (let i = 0; i < list.length; i++) {
+          const c = list[i];
+          if (!c.climbable || c.topY === undefined) continue;
+          if (currentY < c.topY - 0.45) continue;
+          const ox = x - c.x;
+          const oz = z - c.z;
+          const r = c.radius + 0.2;
+          if (ox * ox + oz * oz <= r * r && c.topY > bestY) {
+            bestY = c.topY;
+          }
+        }
+      }
+    }
+    return bestY;
+  }
+
+  /**
+   * Zero-allocation probe for a climbable boulder or ruin wall immediately ahead of the explorer.
+   */
+  public findClimbableObstacle(
+    pos: THREE.Vector3,
+    dirX: number,
+    dirZ: number,
+    playerRadius: number,
+    outHit: ClimbHitInfo
+  ): boolean {
+    const baseCx = Math.floor(pos.x / CHUNK_SIZE);
+    const baseCz = Math.floor(pos.z / CHUNK_SIZE);
+
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const chunk = this.activeChunks.get(`${baseCx + dx},${baseCz + dz}`);
+        if (!chunk) continue;
+        const list = chunk.colliders;
+        for (let i = 0; i < list.length; i++) {
+          const c = list[i];
+          if (!c.climbable || c.topY === undefined) continue;
+          const heightAboveFeet = c.topY - pos.y;
+          if (heightAboveFeet < 0.7 || heightAboveFeet > 4.6) continue;
+
+          const ox = pos.x - c.x;
+          const oz = pos.z - c.z;
+          const dist = Math.hypot(ox, oz);
+          const contactDist = c.radius + playerRadius + 0.45;
+          if (dist > contactDist || dist < 0.05) continue;
+
+          const nx = ox / dist;
+          const nz = oz / dist;
+          // Player must be pushing toward the obstacle face
+          const pushingInto = -(nx * dirX + nz * dirZ);
+          if (pushingInto < 0.35) continue;
+
+          outHit.normalX = nx;
+          outHit.normalZ = nz;
+          outHit.wallX = c.x + nx * (c.radius + playerRadius + 0.06);
+          outHit.wallZ = c.z + nz * (c.radius + playerRadius + 0.06);
+          outHit.topY = c.topY;
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   public prewarmAround(x: number, z: number): void {
@@ -450,6 +648,11 @@ export class ChunkManager {
   public update(playerPos: THREE.Vector3, elapsedTime: number): void {
     this.grassUniforms.uTime.value = elapsedTime;
     this.grassUniforms.uPlayerPos.value.copy(playerPos);
+
+    // Distance-cull Watchtower cobblestone road when player is in Sunstone/Frostpeak
+    const cdx = playerPos.x - 18;
+    const cdz = playerPos.z + 34;
+    this.cobblestones.visible = cdx * cdx + cdz * cdz <= 135 * 135;
 
     const centerCx = Math.floor(playerPos.x / CHUNK_SIZE);
     const centerCz = Math.floor(playerPos.z / CHUNK_SIZE);
@@ -689,7 +892,7 @@ export class ChunkManager {
         this.dummyObj.scale.set(sx, sy, sz);
         this.dummyObj.updateMatrix();
         this.writeBucketInstance('desert_rock', slot, counts.desert_rock++, this.dummyObj.matrix);
-        colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85 });
+        colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85, topY: h + sy * 2.35, climbable: true });
       } else if (biome === 'frostpeak') {
         if (counts.ice_rock >= MAX_ICE_ROCK_PER_CHUNK) continue;
         const sx = 0.8 + rng() * 1.1;
@@ -700,7 +903,7 @@ export class ChunkManager {
         this.dummyObj.scale.set(sx, sy, sz);
         this.dummyObj.updateMatrix();
         this.writeBucketInstance('ice_rock', slot, counts.ice_rock++, this.dummyObj.matrix);
-        colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85 });
+        colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85, topY: h + sy * 1.45, climbable: true });
       } else {
         if (counts.boulder >= MAX_BOULDER_PER_CHUNK) continue;
         const sx = 0.72 + rng() * 1.15;
@@ -712,7 +915,7 @@ export class ChunkManager {
         this.dummyObj.updateMatrix();
         this.writeBucketInstance('boulder', slot, counts.boulder++, this.dummyObj.matrix);
         if (h > WATER_LEVEL + 0.4) {
-          colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85 });
+          colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85, topY: h + sy * 1.25, climbable: true });
         }
       }
     }
@@ -764,13 +967,14 @@ export class ChunkManager {
         if (getTrailFactor(wx, wz) > 0.3) continue;
 
         const scale = 0.85 + rng() * 0.5;
+        const syRuin = scale * (0.8 + rng() * 0.45);
         this.dummyObj.position.set(wx, h - 0.16, wz);
         this.dummyObj.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
-        this.dummyObj.scale.set(scale, scale * (0.8 + rng() * 0.45), scale);
+        this.dummyObj.scale.set(scale, syRuin, scale);
         this.dummyObj.updateMatrix();
 
         this.writeBucketInstance('ruin', slot, counts.ruin++, this.dummyObj.matrix);
-        colliders.push({ x: wx, z: wz, radius: 0.76 * scale });
+        colliders.push({ x: wx, z: wz, radius: 0.76 * scale, topY: h + syRuin * 3.1, climbable: true });
       }
     }
 
@@ -796,8 +1000,8 @@ export class ChunkManager {
         const offset = 1.85 * scale;
         const cosY = Math.cos(yaw);
         const sinY = Math.sin(yaw);
-        colliders.push({ x: wx + cosY * offset, z: wz - sinY * offset, radius: 0.65 * scale });
-        colliders.push({ x: wx - cosY * offset, z: wz + sinY * offset, radius: 0.65 * scale });
+        colliders.push({ x: wx + cosY * offset, z: wz - sinY * offset, radius: 0.65 * scale, topY: h + scale * 3.8, climbable: true });
+        colliders.push({ x: wx - cosY * offset, z: wz + sinY * offset, radius: 0.65 * scale, topY: h + scale * 3.8, climbable: true });
       }
     }
 
@@ -933,7 +1137,7 @@ export class ChunkManager {
     this.grassUniforms.uFogDensity.value =
       isPerformance ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
 
-    const nextGrassCap = quality === 'performance' ? 85 : quality === 'balanced' ? 165 : MAX_GRASS_PER_CHUNK;
+    const nextGrassCap = quality === 'performance' ? 110 : quality === 'balanced' ? 260 : MAX_GRASS_PER_CHUNK;
     if (nextGrassCap !== this.grassDensityCap) {
       this.grassDensityCap = nextGrassCap;
       for (const chunk of this.activeChunks.values()) {
@@ -1003,7 +1207,7 @@ export class ChunkManager {
     this.terrainMaterialStandard.dispose();
     this.terrainMaterialLambert.dispose();
 
-    const allPools: THREE.InstancedMesh[] = [this.grass, this.wildflowers];
+    const allPools: THREE.InstancedMesh[] = [this.grass, this.wildflowers, this.cobblestones];
     for (let k = 0; k < POOL_KINDS.length; k++) {
       allPools.push(...this.buckets[POOL_KINDS[k]].meshes);
     }

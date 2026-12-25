@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { clamp, damp, lerpAngle } from '../core/MathUtils';
 import { InputManager } from '../controls/InputManager';
-import { getTerrainHeight, SPAWN_X, SPAWN_Z, WATER_LEVEL } from '../world/TerrainNoise';
+import { getTerrainHeight, LANDMARK_X, LANDMARK_Z, SPAWN_X, SPAWN_Z, WATER_LEVEL } from '../world/TerrainNoise';
 import { Watchtower } from '../world/Watchtower';
-import { ChunkManager } from '../world/ChunkManager';
+import { ChunkManager, type ClimbHitInfo } from '../world/ChunkManager';
 import { CampNPCs } from '../world/CampNPCs';
 import { BiomeLandmarks } from '../world/BiomeLandmarks';
 import { LandmarkPuzzles } from '../world/LandmarkPuzzles';
@@ -13,24 +13,34 @@ import { nativeBridge } from '../native/NativeBridge';
 import { CharacterMesh } from './CharacterMesh';
 
 const WALK_SPEED = 5.4;
-const SPRINT_SPEED = 9.4;
-const GLIDE_SPEED = 11.2;
+const SPRINT_SPEED = 9.6;
+const GLIDE_SPEED = 11.4;
 const DASH_SPEED = 15.6;
+const SLIDE_SPEED = 16.8;
+const SLIDE_MAX_SPEED = 20.2;
 const DASH_DURATION = 0.30;
 const DODGE_IFRAME_DURATION = 0.35;
 const DASH_COOLDOWN = 0.62;
 const HURT_IFRAME_DURATION = 0.80;
 
+// Pro movement feel constants
+const COYOTE_TIME = 0.12;
+const JUMP_BUFFER_TIME = 0.15;
+const JUMP_VELOCITY = 10.6;
+const WIND_VAULT_VELOCITY = 10.4;
+const CLIMB_SPEED = 4.2;
+const MANTLE_DURATION = 0.26;
+const ELEVATOR_DURATION = 1.35;
+
 const ATTACK_DURATIONS = [0.23, 0.23, 0.31] as const;
 const ATTACK_LUNGES = [7.4, 8.2, 10.6] as const;
 const COMBO_WINDOW = 0.78;
 export const GUST_BLAST_COOLDOWN = 4.0;
-const DIVE_FALL_SPEED = -21.5;
+const DIVE_FALL_SPEED = -25.0;
 
 const GRAVITY = -23.0;
 const GLIDE_GRAVITY = -3.4;
 const GLIDE_MAX_FALL = -2.6;
-const JUMP_VELOCITY = 10.6;
 const PLAYER_RADIUS = 0.45;
 
 export interface PlayerCombatCallbacks {
@@ -54,14 +64,22 @@ export interface PlayerCombatCallbacks {
     dirZ: number
   ) => void;
   onDodgeDust: (origin: THREE.Vector3) => void;
+  onSlideSparks?: (origin: THREE.Vector3) => void;
+  onWindBurst?: (origin: THREE.Vector3, count?: number) => void;
+  onLandingDip?: (strength: number) => void;
   onPlayerDamaged: (health: number, maxHealth: number) => void;
   onPlayerDefeated: () => void;
 }
 
 /**
- * Handles player locomotion, health, dodge-roll invulnerability, 3-hit melee Wind Blade combo,
- * aerial dive-attacks, Gust Blast ranged ability, solid collisions, thermal updraft lift,
- * stamina, glide duration tracking, teleporting for Fast Travel, water splashes, and audio cues.
+ * Handles Genshin / Breath-of-the-Wild style player locomotion & combat:
+ * - Coyote time (0.12s) & jump buffering (0.15s)
+ * - Double Jump / Wind Vault with swirling cyan boot ring + hold/third-tap glider
+ * - Automatic Cliff, Boulder & Ruin Climbing with smooth Ledge Mantle
+ * - Downhill Slope Slide-Dash with extra downhill momentum & trailing dust sparks
+ * - Mid-Air Plunge Slam (folds glider, rockets down, AoE shockwave + knockback + haptics)
+ * - Watchtower Wind Elevator swirling ascent up to the Summit Balcony
+ * - Smooth lean-into-turns, 3-hit Wind Blade combo, Gust Blast, stamina, and audio/haptics.
  */
 export class PlayerController {
   public readonly mesh: CharacterMesh;
@@ -71,6 +89,11 @@ export class PlayerController {
   public isDashing = false;
   public isDodgeRolling = false;
   public isDiveAttacking = false;
+  public isSprinting = false;
+  public isSliding = false;
+  public isClimbing = false;
+  public isMantling = false;
+  public isOnElevator = false;
   public stamina = 1.0;
   public isExhausted = false;
   public glideSpeedMultiplier = 1.0;
@@ -106,6 +129,33 @@ export class PlayerController {
   private glideBoostTimer = 0;
   private glideBoostSpeed = 0;
 
+  // Pro movement timers & states (zero per-frame allocations)
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
+  private hasDoubleJumped = false;
+  private jumpHoldAirTimer = 0;
+  private slideTimer = 0;
+  private slideTotalTimer = 0;
+  private slideSparkTimer = 0;
+
+  // Cliff / boulder / ruin climbing & ledge mantle state
+  private climbNormalX = 0;
+  private climbNormalZ = 1;
+  private climbTargetTopY = 0;
+  private climbPhase = 0;
+  private climbCooldown = 0;
+  private climbIsTerrain = false;
+  private mantleTimer = 0;
+  private readonly mantleStart = new THREE.Vector3();
+  private readonly mantleEnd = new THREE.Vector3();
+
+  // Watchtower Wind Elevator swirling ascent state
+  private elevatorElapsed = 0;
+  private elevatorParticleTimer = 0;
+  private readonly elevatorStart = new THREE.Vector3();
+  private readonly elevatorEnd = new THREE.Vector3();
+  private onElevatorArrive?: () => void;
+
   // 3-hit melee combo state
   private attackTimer = 0;
   private comboStep = 0;
@@ -116,6 +166,13 @@ export class PlayerController {
   // Pre-allocated scratch objects (zero per-frame allocations)
   private readonly tmpLockPos = new THREE.Vector3();
   private readonly tmpOrigin = new THREE.Vector3();
+  private readonly tmpClimbHit: ClimbHitInfo = {
+    wallX: 0,
+    wallZ: 0,
+    normalX: 0,
+    normalZ: 1,
+    topY: 0,
+  };
   private combatCallbacks: PlayerCombatCallbacks | null = null;
 
   constructor(scene: THREE.Scene, contactShadowTexture: THREE.Texture) {
@@ -127,6 +184,7 @@ export class PlayerController {
     this.mesh.contactShadow.position.set(SPAWN_X, startY + 0.06, SPAWN_Z);
     scene.add(this.mesh.root);
     scene.add(this.mesh.contactShadow);
+    scene.add(this.mesh.plungeShockwave);
   }
 
   public setCombatCallbacks(cbs: PlayerCombatCallbacks): void {
@@ -170,7 +228,7 @@ export class PlayerController {
   }
 
   public isInvulnerable(): boolean {
-    return this.hurtIframeTimer > 0 || this.dodgeIframeTimer > 0 || this.isRespawning;
+    return this.hurtIframeTimer > 0 || this.dodgeIframeTimer > 0 || this.isRespawning || this.isOnElevator;
   }
 
   public isHurtIframe(): boolean {
@@ -182,6 +240,43 @@ export class PlayerController {
     this.stamina = 1.0;
     this.isExhausted = false;
     this.hurtIframeTimer = 0;
+  }
+
+  /**
+   * Launches the explorer smoothly up the Watchtower Wind Elevator onto the walkable Summit Balcony.
+   */
+  public startTowerElevator(
+    startPos: THREE.Vector3,
+    summitPos: THREE.Vector3,
+    audio: AudioManager,
+    onArrive?: () => void
+  ): void {
+    if (this.isOnElevator) return;
+    this.isOnElevator = true;
+    this.isGrounded = false;
+    this.isGliding = false;
+    this.isDashing = false;
+    this.isSliding = false;
+    this.isClimbing = false;
+    this.isMantling = false;
+    this.isDiveAttacking = false;
+    this.attackTimer = 0;
+    this.attackBuffered = false;
+    this.hasDoubleJumped = false;
+    this.velocity.set(0, 0, 0);
+
+    this.elevatorElapsed = 0;
+    this.elevatorParticleTimer = 0;
+    this.elevatorStart.copy(startPos);
+    this.elevatorEnd.copy(summitPos);
+    this.onElevatorArrive = onArrive;
+
+    // Face smoothly toward the Watchtower spire during ascent
+    this.facingYaw = Math.atan2(LANDMARK_X - summitPos.x, LANDMARK_Z - summitPos.z);
+    this.mesh.triggerWindVaultEffect();
+    this.combatCallbacks?.onWindBurst?.(this.position, 18);
+    audio.playWindElevator();
+    nativeBridge.hapticMedium();
   }
 
   /**
@@ -197,6 +292,9 @@ export class PlayerController {
     this.attackBuffered = false;
     this.isDiveAttacking = false;
     this.isGliding = false;
+    this.isSliding = false;
+    this.isClimbing = false;
+    this.isMantling = false;
 
     // Knockback away from attacker
     const dx = this.position.x - sourceX;
@@ -231,6 +329,14 @@ export class PlayerController {
     this.isDashing = false;
     this.isDodgeRolling = false;
     this.isDiveAttacking = false;
+    this.isSliding = false;
+    this.isClimbing = false;
+    this.isMantling = false;
+    this.isOnElevator = false;
+    this.isSprinting = false;
+    this.hasDoubleJumped = false;
+    this.coyoteTimer = COYOTE_TIME;
+    this.jumpBufferTimer = 0;
     this.attackTimer = 0;
     this.attackBuffered = false;
     this.wasInUpdraft = false;
@@ -244,14 +350,11 @@ export class PlayerController {
   public respawnAt(x: number, y: number, z: number): void {
     this.teleportTo(x, y, z);
     this.health = this.maxHealth;
-    this.hurtIframeTimer = 1.5; // Brief safe window after respawning
+    this.hurtIframeTimer = 1.5;
     this.dodgeIframeTimer = 0;
     this.isRespawning = false;
   }
 
-  /**
-   * Refills stamina by a fraction (e.g. +0.25 per Sky-Ring) and clears exhaustion.
-   */
   public refillStamina(amount: number): void {
     this.stamina = Math.min(1.0, this.stamina + amount);
     if (this.stamina > 0.15) {
@@ -259,9 +362,6 @@ export class PlayerController {
     }
   }
 
-  /**
-   * Triggers a forward speed burst + gentle upward glide lift (used when flying through a Sky-Ring).
-   */
   public triggerGlideBoost(duration: number, boostSpeed: number, upwardLift = 1.8): void {
     this.glideBoostTimer = Math.max(this.glideBoostTimer, duration);
     this.glideBoostSpeed = Math.max(this.glideBoostSpeed, boostSpeed);
@@ -274,9 +374,6 @@ export class PlayerController {
     }
   }
 
-  /**
-   * Launches the player smoothly into an active glide from a Sky-Ring Trial Gate facing ring #1.
-   */
   public launchIntoGlide(x: number, y: number, z: number, facingYaw: number): void {
     this.position.set(x, y, z);
     this.facingYaw = facingYaw;
@@ -285,6 +382,11 @@ export class PlayerController {
     this.isDashing = false;
     this.isDodgeRolling = false;
     this.isDiveAttacking = false;
+    this.isSliding = false;
+    this.isClimbing = false;
+    this.isMantling = false;
+    this.isOnElevator = false;
+    this.hasDoubleJumped = true;
     this.attackTimer = 0;
     this.attackBuffered = false;
     this.airTime = 0.5;
@@ -297,13 +399,66 @@ export class PlayerController {
     this.mesh.root.rotation.y = this.facingYaw;
   }
 
+  private performGroundJump(audio: AudioManager, isSlideJump = false): void {
+    this.velocity.y = isSlideJump ? JUMP_VELOCITY * 1.06 : JUMP_VELOCITY;
+    this.isGrounded = false;
+    this.isGliding = false;
+    this.isDiveAttacking = false;
+    this.isSliding = false;
+    this.slideTimer = 0;
+    this.attackTimer = 0;
+    this.attackBuffered = false;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.airTime = 0;
+    this.jumpHoldAirTimer = 0;
+    this.hasDoubleJumped = false;
+    if (isSlideJump) {
+      this.mesh.triggerWindVaultEffect();
+      this.combatCallbacks?.onWindBurst?.(this.position, 8);
+    }
+    audio.playJump();
+    nativeBridge.hapticLight();
+  }
+
+  private performWindVault(wishX: number, wishZ: number, moveMag: number, audio: AudioManager): void {
+    this.velocity.y = WIND_VAULT_VELOCITY;
+    this.hasDoubleJumped = true;
+    this.isGliding = false;
+    this.jumpBufferTimer = 0;
+    this.jumpHoldAirTimer = 0;
+    if (moveMag > 0.1) {
+      const dirX = wishX / moveMag;
+      const dirZ = wishZ / moveMag;
+      this.facingYaw = Math.atan2(dirX, dirZ);
+      this.velocity.x = Math.max(Math.abs(this.velocity.x), 7.2) * dirX;
+      this.velocity.z = Math.max(Math.abs(this.velocity.z), 7.2) * dirZ;
+    }
+    this.mesh.triggerWindVaultEffect();
+    this.combatCallbacks?.onWindBurst?.(this.position, 14);
+    audio.playWindVault();
+    nativeBridge.hapticLight();
+  }
+
+  private beginMantle(targetX: number, targetY: number, targetZ: number, audio: AudioManager): void {
+    this.isClimbing = false;
+    this.isMantling = true;
+    this.mantleTimer = 0;
+    this.mantleStart.copy(this.position);
+    this.mantleEnd.set(targetX, targetY, targetZ);
+    this.velocity.set(0, 0, 0);
+    this.hasDoubleJumped = false;
+    this.climbCooldown = 0.25;
+    audio.playLedgeMantle();
+    nativeBridge.hapticLight();
+  }
+
   private performMeleeSwing(audio: AudioManager): void {
     const step = this.comboStep;
     this.attackTimer = ATTACK_DURATIONS[step];
     this.comboWindowTimer = COMBO_WINDOW;
     this.comboStep = (step + 1) % 3;
 
-    // Soft-lock aim toward closest enemy within 10m in front of player
     const fwdX = Math.sin(this.facingYaw);
     const fwdZ = Math.cos(this.facingYaw);
     if (
@@ -356,12 +511,222 @@ export class PlayerController {
       return;
     }
 
+    // --- 0. Watchtower Wind Elevator swirling ascent ---
+    if (this.isOnElevator) {
+      this.elevatorElapsed += dt;
+      const rawT = clamp(this.elevatorElapsed / ELEVATOR_DURATION, 0, 1);
+      // Smooth ease-in-out vertical rise with gentle outward bow clearing the tower edge
+      const ease = rawT < 0.5
+        ? 2 * rawT * rawT
+        : 1 - Math.pow(-2 * rawT + 2, 2) * 0.5;
+      const bow = Math.sin(rawT * Math.PI);
+
+      // Gentle spiral offset outward along front of tower so player never clips stonework
+      const spiralAngle = rawT * Math.PI * 2;
+      const outBowX = Math.sin(Math.atan2(-1.4, 3.6)) * bow * 2.6 + Math.cos(spiralAngle) * bow * 0.55;
+      const outBowZ = Math.cos(Math.atan2(-1.4, 3.6)) * bow * 2.6 + Math.sin(spiralAngle) * bow * 0.55;
+
+      this.position.lerpVectors(this.elevatorStart, this.elevatorEnd, ease);
+      this.position.x += outBowX;
+      this.position.z += outBowZ;
+      this.position.y += bow * 1.4;
+
+      this.elevatorParticleTimer += dt;
+      if (this.elevatorParticleTimer >= 0.08) {
+        this.elevatorParticleTimer = 0;
+        this.combatCallbacks?.onWindBurst?.(this.position, 6);
+      }
+
+      this.mesh.root.position.copy(this.position);
+      this.mesh.root.rotation.y = this.facingYaw + rawT * Math.PI * 2;
+      this.mesh.contactShadow.position.set(this.position.x, this.elevatorEnd.y + 0.055, this.position.z);
+      (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.16;
+      this.mesh.updateAnimation(6.0, false, false, false, 0, dt, this.animPhase, elapsedTime, false, false, false);
+
+      if (rawT >= 1) {
+        this.isOnElevator = false;
+        this.position.copy(this.elevatorEnd);
+        this.velocity.set(0, 0, 0);
+        this.isGrounded = true;
+        this.hasDoubleJumped = false;
+        this.stamina = 1.0;
+        this.isExhausted = false;
+        this.facingYaw = Math.atan2(LANDMARK_X - this.position.x, LANDMARK_Z - this.position.z);
+        this.mesh.root.position.copy(this.position);
+        this.mesh.root.rotation.y = this.facingYaw;
+        this.mesh.triggerWindVaultEffect();
+        this.combatCallbacks?.onWindBurst?.(this.position, 14);
+        this.combatCallbacks?.onLandingDip?.(0.2);
+        nativeBridge.hapticSuccess();
+        const cb = this.onElevatorArrive;
+        this.onElevatorArrive = undefined;
+        cb?.();
+      }
+      return;
+    }
+
     if (this.dashCooldown > 0) this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     if (this.dodgeIframeTimer > 0) this.dodgeIframeTimer = Math.max(0, this.dodgeIframeTimer - dt);
     if (this.hurtIframeTimer > 0) this.hurtIframeTimer = Math.max(0, this.hurtIframeTimer - dt);
     if (this.gustCooldown > 0) this.gustCooldown = Math.max(0, this.gustCooldown - dt);
     if (this.diveHitCooldown > 0) this.diveHitCooldown = Math.max(0, this.diveHitCooldown - dt);
     if (this.glideBoostTimer > 0) this.glideBoostTimer = Math.max(0, this.glideBoostTimer - dt);
+    if (this.climbCooldown > 0) this.climbCooldown = Math.max(0, this.climbCooldown - dt);
+
+    // Coyote time & jump input buffer timers
+    if (this.isGrounded) {
+      this.coyoteTimer = COYOTE_TIME;
+    } else if (this.coyoteTimer > 0) {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+    if (jumpPressed) {
+      this.jumpBufferTimer = JUMP_BUFFER_TIME;
+    } else if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+    }
+
+    // --- 1. Smooth Ledge Mantle completion ---
+    if (this.isMantling) {
+      this.mantleTimer += dt;
+      const t = clamp(this.mantleTimer / MANTLE_DURATION, 0, 1);
+      const ease = 1 - (1 - t) * (1 - t);
+      this.position.lerpVectors(this.mantleStart, this.mantleEnd, ease);
+      this.position.y += Math.sin(t * Math.PI) * 0.42;
+
+      this.mesh.root.position.copy(this.position);
+      this.mesh.root.rotation.y = this.facingYaw;
+      this.mesh.contactShadow.position.set(this.position.x, this.mantleEnd.y + 0.055, this.position.z);
+      this.mesh.updateAnimation(4.0, false, false, false, 0, dt, this.animPhase, elapsedTime, false, false, false, false, false, true);
+
+      if (t >= 1) {
+        this.isMantling = false;
+        this.isGrounded = true;
+        this.position.copy(this.mantleEnd);
+        this.velocity.set(Math.sin(this.facingYaw) * 2.2, 0, Math.cos(this.facingYaw) * 2.2);
+        this.coyoteTimer = COYOTE_TIME;
+        this.hasDoubleJumped = false;
+      }
+      return;
+    }
+
+    const moveMag = Math.min(1, Math.hypot(input.moveX, input.moveY));
+    const sinCam = Math.sin(cameraYaw);
+    const cosCam = Math.cos(cameraYaw);
+    const wishX = input.moveX * cosCam - input.moveY * sinCam;
+    const wishZ = -input.moveX * sinCam - input.moveY * cosCam;
+
+    // --- 2. Active Cliff / Boulder / Ruin Climbing ---
+    if (this.isClimbing) {
+      this.isSprinting = false;
+      this.isSliding = false;
+      this.isGliding = false;
+      this.isGrounded = false;
+      this.hasDoubleJumped = false;
+
+      // Face into the wall
+      const intoX = -this.climbNormalX;
+      const intoZ = -this.climbNormalZ;
+      this.facingYaw = lerpAngle(this.facingYaw, Math.atan2(intoX, intoZ), 1 - Math.exp(-16 * dt));
+
+      // Project movement stick into wall-up (pushing into wall) and wall-tangent (shimmy)
+      const pushIntoWall = moveMag > 0.08 ? (wishX * intoX + wishZ * intoZ) : 0;
+      const tanX = -this.climbNormalZ;
+      const tanZ = this.climbNormalX;
+      const shimmy = moveMag > 0.08 ? (wishX * tanX + wishZ * tanZ) : 0;
+
+      // Pulling firmly away from the wall releases grip cleanly
+      if (pushIntoWall < -0.55 || this.isExhausted || this.stamina <= 0.01) {
+        this.isClimbing = false;
+        this.climbCooldown = 0.35;
+        this.velocity.set(this.climbNormalX * 3.2, 1.2, this.climbNormalZ * 3.2);
+      } else if (jumpPressed) {
+        // Crisp Wall Vault Leap upward while climbing!
+        this.stamina = Math.max(0, this.stamina - 0.14 * this.staminaDrainMultiplier);
+        this.staminaRegenDelay = this.staminaRegenDelayBase;
+        if (this.stamina <= 0.001) this.isExhausted = true;
+        this.position.y += 1.15;
+        this.climbPhase += 2.6;
+        audio.playJump();
+        nativeBridge.hapticLight();
+        this.combatCallbacks?.onDodgeDust(this.position);
+      } else {
+        const climbMove = clamp(pushIntoWall, -0.5, 1.0);
+        const dy = climbMove * CLIMB_SPEED * dt;
+        this.position.y += dy;
+        this.position.x += tanX * shimmy * 2.5 * dt;
+        this.position.z += tanZ * shimmy * 2.5 * dt;
+
+        const movingOnWall = Math.abs(climbMove) + Math.abs(shimmy);
+        if (movingOnWall > 0.1) {
+          this.climbPhase += dt * 7.8 * Math.min(1.4, movingOnWall);
+          this.stamina = Math.max(0, this.stamina - 0.20 * this.staminaDrainMultiplier * dt);
+          this.staminaRegenDelay = this.staminaRegenDelayBase;
+          if (this.stamina <= 0.001) this.isExhausted = true;
+        }
+      }
+
+      // Check if we reached the top lip for a smooth Ledge Mantle!
+      if (this.isClimbing) {
+        const lipX = this.position.x + intoX * 1.15;
+        const lipZ = this.position.z + intoZ * 1.15;
+        if (this.climbIsTerrain) {
+          const lipTerrainY = getTerrainHeight(lipX, lipZ);
+          const beyondY = getTerrainHeight(lipX + intoX * 0.85, lipZ + intoZ * 0.85);
+          const slopeBeyond = Math.abs(beyondY - lipTerrainY) / 0.85;
+          if (lipTerrainY - this.position.y <= 1.2 && slopeBeyond < 0.58) {
+            this.beginMantle(lipX, Math.max(lipTerrainY, this.position.y + 0.35), lipZ, audio);
+            return;
+          }
+          // Stay snug against the cliff slope
+          const feetY = getTerrainHeight(this.position.x, this.position.z);
+          if (this.position.y < feetY) {
+            this.position.y = feetY;
+            this.isClimbing = false;
+            this.isGrounded = true;
+          }
+        } else {
+          // Boulder, ruin wall, or Watchtower plinth lip
+          if (this.climbTargetTopY - this.position.y <= 1.25) {
+            const landX = this.position.x + intoX * 1.05;
+            const landZ = this.position.z + intoZ * 1.05;
+            this.beginMantle(landX, this.climbTargetTopY, landZ, audio);
+            return;
+          }
+          // Dropped back down to ground
+          const gY = getTerrainHeight(this.position.x, this.position.z);
+          if (this.position.y <= gY + 0.05 && pushIntoWall <= 0) {
+            this.position.y = gY;
+            this.isClimbing = false;
+            this.isGrounded = true;
+          }
+        }
+      }
+
+      this.mesh.root.position.copy(this.position);
+      this.mesh.root.rotation.y = this.facingYaw;
+      const gFloor = getTerrainHeight(this.position.x, this.position.z);
+      this.mesh.contactShadow.position.set(this.position.x, gFloor + 0.055, this.position.z);
+      (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
+        clamp(0.62 - Math.max(0, this.position.y - gFloor) * 0.08, 0.08, 0.62);
+      this.mesh.updateAnimation(
+        0,
+        false,
+        false,
+        false,
+        0,
+        dt,
+        this.animPhase,
+        elapsedTime,
+        false,
+        this.hurtIframeTimer > 0,
+        false,
+        false,
+        true,
+        false,
+        this.climbPhase
+      );
+      return;
+    }
 
     if (this.dashTimer > 0) {
       this.dashTimer = Math.max(0, this.dashTimer - dt);
@@ -381,17 +746,44 @@ export class PlayerController {
       }
     }
 
-    const moveMag = Math.min(1, Math.hypot(input.moveX, input.moveY));
-    const sinCam = Math.sin(cameraYaw);
-    const cosCam = Math.cos(cameraYaw);
+    // Compute slope along current movement direction for Downhill Slope Slide detection
+    const curHorizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
+    const probeDirX = moveMag > 0.08 ? wishX / moveMag : Math.sin(this.facingYaw);
+    const probeDirZ = moveMag > 0.08 ? wishZ / moveMag : Math.cos(this.facingYaw);
+    const curTerrainY = getTerrainHeight(this.position.x, this.position.z);
+    const aheadTerrainY = getTerrainHeight(this.position.x + probeDirX * 1.15, this.position.z + probeDirZ * 1.15);
+    const slopeAlongMove = (aheadTerrainY - curTerrainY) / 1.15;
 
-    const wishX = input.moveX * cosCam - input.moveY * sinCam;
-    const wishZ = -input.moveX * sinCam - input.moveY * cosCam;
-
-    // Dodge-Roll / Dash / Glide (can cancel attack recovery for snappy touchscreen feel!)
+    // --- 3. Dodge-Roll / Downhill Slope Slide-Dash / Airborne Glide toggle ---
     if (glideDashPressed) {
       if (this.isGrounded) {
-        if (this.dashCooldown <= 0 && !this.isExhausted && this.stamina >= 0.14) {
+        const wantsDownhillSlide =
+          slopeAlongMove < -0.15 &&
+          (input.sprinting || curHorizSpeed > 5.8) &&
+          !this.isSliding;
+
+        if (wantsDownhillSlide && this.dashCooldown <= 0 && !this.isExhausted && this.stamina >= 0.12) {
+          // Fast Downhill Slope Slide with extra momentum & trailing dust sparks!
+          this.isSliding = true;
+          this.slideTimer = 0.72;
+          this.slideTotalTimer = 0;
+          this.slideSparkTimer = 0;
+          this.dashCooldown = 0.55;
+          this.dodgeIframeTimer = 0.25;
+          this.attackTimer = 0;
+          this.attackBuffered = false;
+          this.stamina = Math.max(0, this.stamina - 0.14 * this.staminaDrainMultiplier);
+          this.staminaRegenDelay = this.staminaRegenDelayBase;
+          if (this.stamina <= 0.001) this.isExhausted = true;
+          this.facingYaw = Math.atan2(probeDirX, probeDirZ);
+          const boost = clamp(SLIDE_SPEED + Math.abs(slopeAlongMove) * 7.5, SLIDE_SPEED, SLIDE_MAX_SPEED);
+          this.velocity.x = probeDirX * boost;
+          this.velocity.z = probeDirZ * boost;
+          audio.playSlopeSlide();
+          nativeBridge.hapticLight();
+          this.combatCallbacks?.onSlideSparks?.(this.position);
+        } else if (this.dashCooldown <= 0 && !this.isExhausted && this.stamina >= 0.14) {
+          this.isSliding = false;
           this.dashTimer = DASH_DURATION;
           this.dodgeIframeTimer = DODGE_IFRAME_DURATION;
           this.dashCooldown = DASH_COOLDOWN;
@@ -402,11 +794,9 @@ export class PlayerController {
           this.stamina = Math.max(0, this.stamina - 0.22 * this.staminaDrainMultiplier);
           this.staminaRegenDelay = this.staminaRegenDelayBase;
           if (this.stamina <= 0.001) this.isExhausted = true;
-          const dirX = moveMag > 0.08 ? wishX / moveMag : Math.sin(this.facingYaw);
-          const dirZ = moveMag > 0.08 ? wishZ / moveMag : Math.cos(this.facingYaw);
-          this.facingYaw = Math.atan2(dirX, dirZ);
-          this.velocity.x = dirX * DASH_SPEED;
-          this.velocity.z = dirZ * DASH_SPEED;
+          this.facingYaw = Math.atan2(probeDirX, probeDirZ);
+          this.velocity.x = probeDirX * DASH_SPEED;
+          this.velocity.z = probeDirZ * DASH_SPEED;
           audio.playDash();
           nativeBridge.hapticLight();
           this.combatCallbacks?.onDodgeDust(this.position);
@@ -416,28 +806,60 @@ export class PlayerController {
       }
     }
 
-    // Jump / Airborne Glide toggle
-    if (jumpPressed) {
-      if (this.isGrounded) {
-        this.velocity.y = JUMP_VELOCITY;
-        this.isGrounded = false;
-        this.isGliding = false;
-        this.isDiveAttacking = false;
-        this.attackTimer = 0;
-        this.attackBuffered = false;
-        this.airTime = 0;
-        audio.playJump();
-        nativeBridge.hapticLight();
-      } else if (this.airTime > 0.16 && !this.isExhausted && !this.isDiveAttacking) {
-        this.isGliding = !this.isGliding;
+    // Active Downhill Slope Slide update
+    if (this.isSliding) {
+      this.slideTimer -= dt;
+      this.slideTotalTimer += dt;
+      this.slideSparkTimer += dt;
+      if (this.slideSparkTimer >= 0.065) {
+        this.slideSparkTimer = 0;
+        this.combatCallbacks?.onSlideSparks?.(this.position);
+      }
+      // Extend slide gently while racing down a steep hill (up to 1.45s)
+      if (slopeAlongMove < -0.18 && this.slideTotalTimer < 1.45) {
+        this.slideTimer = Math.max(this.slideTimer, 0.2);
+      }
+      if (this.slideTimer <= 0 || !this.isGrounded || curHorizSpeed < 4.5) {
+        this.isSliding = false;
       }
     }
 
-    // Melee Attack (3-hit grounded combo OR Aerial Dive-Attack while airborne!)
+    // --- 4. Jump (Coyote Time + Jump Buffering + Double Jump Wind Vault + Hold/Third-Tap Glider) ---
+    if (this.jumpBufferTimer > 0 && (this.isGrounded || this.coyoteTimer > 0)) {
+      this.performGroundJump(audio, this.isSliding);
+    } else if (jumpPressed && !this.isGrounded && !this.isDiveAttacking) {
+      if (!this.hasDoubleJumped && !this.isGliding && this.airTime > 0.06) {
+        this.performWindVault(wishX, wishZ, moveMag, audio);
+      } else if (this.airTime > 0.14 && (!this.isExhausted || this.isGliding)) {
+        this.isGliding = !this.isGliding;
+        this.jumpBufferTimer = 0;
+      }
+    }
+
+    // Hold Jump in mid-air to smoothly unfurl glider after peak / Wind Vault
+    if (
+      input.jumpHeld &&
+      !this.isGrounded &&
+      !this.isGliding &&
+      !this.isDiveAttacking &&
+      !this.isExhausted &&
+      this.velocity.y < -0.6 &&
+      this.airTime > 0.22
+    ) {
+      this.jumpHoldAirTimer += dt;
+      if (this.jumpHoldAirTimer >= 0.18) {
+        this.isGliding = true;
+      }
+    } else {
+      this.jumpHoldAirTimer = 0;
+    }
+
+    // --- 5. Melee Attack (3-hit grounded combo OR Mid-Air Plunge Slam!) ---
     if (attackPressed) {
-      if (!this.isGrounded && this.airTime > 0.12 && !this.isDiveAttacking) {
+      if (!this.isGrounded && (this.isGliding || this.airTime > 0.08) && !this.isDiveAttacking) {
         this.isDiveAttacking = true;
         this.isGliding = false;
+        this.isSliding = false;
         this.velocity.y = DIVE_FALL_SPEED;
         const fwdX = Math.sin(this.facingYaw);
         const fwdZ = Math.cos(this.facingYaw);
@@ -450,16 +872,18 @@ export class PlayerController {
           const d = Math.hypot(tx, tz);
           if (d > 0.2) {
             this.facingYaw = Math.atan2(tx, tz);
-            this.velocity.x = (tx / d) * Math.min(11, d * 2.5);
-            this.velocity.z = (tz / d) * Math.min(11, d * 2.5);
+            this.velocity.x = (tx / d) * Math.min(12, d * 2.6);
+            this.velocity.z = (tz / d) * Math.min(12, d * 2.6);
           }
         }
         this.mesh.triggerSlashEffect(2, true);
+        this.combatCallbacks?.onWindBurst?.(this.position, 10);
         audio.playSwordSwing(2);
         nativeBridge.hapticMedium();
         this.combatCallbacks?.onMeleeSwing(this.position, this.facingYaw, 2, true);
-        this.diveHitCooldown = 0.18;
+        this.diveHitCooldown = 0.16;
       } else if (this.isGrounded && !this.isDashing) {
+        this.isSliding = false;
         if (this.attackTimer <= 0.04) {
           this.performMeleeSwing(audio);
         } else if (this.attackTimer <= 0.13) {
@@ -468,24 +892,21 @@ export class PlayerController {
       }
     }
 
-    // Execute buffered combo chain immediately when previous swing completes
     if (this.attackBuffered && this.attackTimer <= 0 && this.isGrounded && !this.isDashing) {
       this.attackBuffered = false;
       this.performMeleeSwing(audio);
     }
 
-    // Mid-air dive-attack continuous slash check against airborne Frost Wisps
     if (this.isDiveAttacking && this.diveHitCooldown <= 0) {
       this.diveHitCooldown = 0.14;
       this.combatCallbacks?.onMeleeSwing(this.position, this.facingYaw, 2, true);
     }
 
-    // Gust Blast (Ranged Wind Projectile with Gale Mastery cooldown scaling)
+    // --- 6. Gust Blast (Ranged Wind Projectile) ---
     if (gustPressed && this.gustCooldown <= 0) {
       this.gustCooldown = this.gustCooldownDuration;
       this.tmpOrigin.set(this.position.x, this.position.y + 1.25, this.position.z);
 
-      // Prefer soft-locked target in 3D (hits hovering Frost Wisps reliably!)
       const camFwdX = -sinCam;
       const camFwdZ = -cosCam;
       let dirX = Math.sin(this.facingYaw);
@@ -530,7 +951,8 @@ export class PlayerController {
 
     const isAttacking = this.attackTimer > 0;
     const wantsSprint =
-      input.sprinting && moveMag > 0.05 && this.isGrounded && !this.isExhausted && !isAttacking;
+      input.sprinting && moveMag > 0.05 && this.isGrounded && !this.isExhausted && !isAttacking && !this.isSliding;
+    this.isSprinting = wantsSprint;
 
     if (this.isGliding) {
       this.stamina = Math.max(0, this.stamina - 0.18 * this.staminaDrainMultiplier * dt);
@@ -555,10 +977,12 @@ export class PlayerController {
     }
 
     let targetSpeed = 0;
-    if (this.isDashing) {
+    if (this.isSliding) {
+      const slopeBoost = slopeAlongMove < -0.08 ? Math.abs(slopeAlongMove) * 8.5 : 0;
+      targetSpeed = clamp(SLIDE_SPEED + slopeBoost - this.slideTotalTimer * 2.2, 8.5, SLIDE_MAX_SPEED);
+    } else if (this.isDashing) {
       targetSpeed = DASH_SPEED;
     } else if (isAttacking) {
-      // Gentle forward carry during sword swing without overriding lunge burst
       targetSpeed = moveMag > 0.15 ? 2.2 : 0;
     } else if (this.isGliding) {
       const baseGlide = GLIDE_SPEED * this.glideSpeedMultiplier * this.upgradeGlideSpeedMultiplier;
@@ -574,7 +998,15 @@ export class PlayerController {
     const targetVx = targetSpeed > 0 ? dirX * targetSpeed : 0;
     const targetVz = targetSpeed > 0 ? dirZ * targetSpeed : 0;
 
-    const accel = isAttacking ? 7.5 : this.isGrounded ? 13 : this.isGliding ? 4.5 : 6.0;
+    const accel = this.isSliding
+      ? 4.2
+      : isAttacking
+        ? 7.5
+        : this.isGrounded
+          ? 13
+          : this.isGliding
+            ? 4.5
+            : 6.4;
     this.velocity.x = damp(this.velocity.x, targetVx, accel, dt);
     this.velocity.z = damp(this.velocity.z, targetVz, accel, dt);
 
@@ -601,6 +1033,58 @@ export class PlayerController {
     this.position.y += this.velocity.y * dt;
     this.position.z += this.velocity.z * dt;
 
+    // --- 7. Automatic Cliff, Boulder, Ruin & Plinth Climb Latch ---
+    if (
+      this.climbCooldown <= 0 &&
+      !this.isExhausted &&
+      this.stamina > 0.14 &&
+      !this.isDiveAttacking &&
+      !this.isSliding &&
+      !this.isDashing &&
+      !isAttacking &&
+      moveMag > 0.25
+    ) {
+      // A. Climbable boulders, desert spires, ice rocks, ruin pillars & arches
+      if (chunkManager.findClimbableObstacle(this.position, dirX, dirZ, PLAYER_RADIUS, this.tmpClimbHit)) {
+        this.isClimbing = true;
+        this.isGliding = false;
+        this.climbIsTerrain = false;
+        this.climbNormalX = this.tmpClimbHit.normalX;
+        this.climbNormalZ = this.tmpClimbHit.normalZ;
+        this.climbTargetTopY = this.tmpClimbHit.topY;
+        this.position.x = this.tmpClimbHit.wallX;
+        this.position.z = this.tmpClimbHit.wallZ;
+        this.velocity.set(0, 0, 0);
+        nativeBridge.hapticLight();
+      } else {
+        // B. Steep terrain cliff face (slope > 34° ahead and rising above waist)
+        const probeX = this.position.x + dirX * 0.9;
+        const probeZ = this.position.z + dirZ * 0.9;
+        const cliffAheadY = getTerrainHeight(probeX, probeZ);
+        const rise = cliffAheadY - this.position.y;
+        const towerCheck = watchtower.getFloorHeight(probeX, probeZ, this.position.y);
+        if (rise > 0.72 && rise < 4.5 && towerCheck < -1000 && cliffAheadY > WATER_LEVEL + 1.2) {
+          const hL = getTerrainHeight(probeX - 0.6, probeZ);
+          const hR = getTerrainHeight(probeX + 0.6, probeZ);
+          const hD = getTerrainHeight(probeX, probeZ - 0.6);
+          const hU = getTerrainHeight(probeX, probeZ + 0.6);
+          const gx = hL - hR;
+          const gz = hD - hU;
+          const gLen = Math.hypot(gx, gz);
+          if (gLen > 0.01) {
+            this.isClimbing = true;
+            this.isGliding = false;
+            this.climbIsTerrain = true;
+            this.climbNormalX = gx / gLen;
+            this.climbNormalZ = gz / gLen;
+            this.climbTargetTopY = cliffAheadY + 1.0;
+            this.velocity.set(0, 0, 0);
+            nativeBridge.hapticLight();
+          }
+        }
+      }
+    }
+
     // Smooth circle-vs-circle pushback against world props, tower walls, NPCs, landmarks, puzzles & enemies
     chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
     watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
@@ -612,11 +1096,12 @@ export class PlayerController {
     }
 
     const terrainY = getTerrainHeight(this.position.x, this.position.z);
-    const towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z);
-    const floorY = Math.max(terrainY, towerFloorY, WATER_LEVEL - 0.55);
+    const towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z, this.position.y);
+    const climbableFloorY = chunkManager.getClimbableFloorY(this.position.x, this.position.z, this.position.y);
+    const floorY = Math.max(terrainY, towerFloorY, climbableFloorY, WATER_LEVEL - 0.55);
 
-    const inWater = terrainY < WATER_LEVEL + 0.14 && towerFloorY < -1000;
-    const onStone = towerFloorY >= terrainY - 0.1;
+    const inWater = terrainY < WATER_LEVEL + 0.14 && towerFloorY < -1000 && climbableFloorY < -1000;
+    const onStone = towerFloorY >= terrainY - 0.1 || climbableFloorY >= terrainY - 0.1;
 
     const prevFallSpeed = -this.velocity.y;
     if (this.position.y <= floorY + 0.06 && this.velocity.y <= 0) {
@@ -625,10 +1110,13 @@ export class PlayerController {
       this.isGrounded = true;
       this.isGliding = false;
       this.airTime = 0;
+      this.hasDoubleJumped = false;
       if (this.isDiveAttacking) {
         this.isDiveAttacking = false;
-        this.attackTimer = 0.14;
-        audio.playHitImpact(true);
+        this.attackTimer = 0.16;
+        this.mesh.triggerPlungeShockwave(this.position);
+        this.combatCallbacks?.onLandingDip?.(0.46);
+        audio.playPlungeSlam();
         nativeBridge.hapticHeavy();
         this.combatCallbacks?.onDiveLand(this.position);
       }
@@ -642,7 +1130,10 @@ export class PlayerController {
       }
     }
 
+    // Landing feedback + subtle camera landing dip
     if (this.isGrounded && !this.wasGrounded && prevFallSpeed > 2.2) {
+      const dipStrength = clamp((prevFallSpeed - 2.0) / 28.0, 0.12, 0.38);
+      this.combatCallbacks?.onLandingDip?.(dipStrength);
       nativeBridge.hapticMedium();
       if (inWater) {
         const strength = clamp(prevFallSpeed / 9.5, 0.7, 1.35);
@@ -663,16 +1154,22 @@ export class PlayerController {
     if (horizSpeed > 0.35 && !isAttacking) {
       const targetFacing = Math.atan2(this.velocity.x, this.velocity.z);
       const prevYaw = this.facingYaw;
-      const turnRate = this.isGliding ? 5.5 : 12.0;
+      const turnRate = this.isGliding ? 5.5 : this.isSliding ? 6.8 : 12.5;
       this.facingYaw = lerpAngle(this.facingYaw, targetFacing, 1 - Math.exp(-turnRate * dt));
       yawDiff = ((this.facingYaw - prevYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     }
 
-    const targetBank = this.isGliding ? clamp(-yawDiff * 14, -0.34, 0.34) : 0;
-    this.turnBank = damp(this.turnBank, targetBank, 9, dt);
+    // Smooth lean-into-turns while gliding, slope-sliding, running, and sprinting!
+    const speedFactor = clamp(horizSpeed / SPRINT_SPEED, 0, 1.2);
+    const targetBank = this.isGliding
+      ? clamp(-yawDiff * 14, -0.34, 0.34)
+      : this.isSliding
+        ? clamp(-yawDiff * 11, -0.26, 0.26)
+        : clamp(-yawDiff * 8.5 * speedFactor, -0.2, 0.2);
+    this.turnBank = damp(this.turnBank, targetBank, 9.5, dt);
 
-    if (this.isGrounded && horizSpeed > 0.6 && !this.isDashing) {
+    if (this.isGrounded && horizSpeed > 0.6 && !this.isDashing && !this.isSliding) {
       const stepInterval = wantsSprint ? 0.28 : 0.43;
       this.stepTimer += dt;
       if (this.stepTimer >= stepInterval) {
@@ -718,7 +1215,11 @@ export class PlayerController {
       elapsedTime,
       isAttacking,
       this.hurtIframeTimer > 0,
-      this.isDiveAttacking
+      this.isDiveAttacking,
+      this.isSliding,
+      false,
+      false,
+      this.climbPhase
     );
 
     this.wasGrounded = this.isGrounded;

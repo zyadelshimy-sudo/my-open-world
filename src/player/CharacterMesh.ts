@@ -89,12 +89,20 @@ export class CharacterMesh {
   private readonly leftTrail: THREE.Mesh;
   private readonly rightTrail: THREE.Mesh;
 
-  // Combat VFX: glowing Wind Blade & pooled cyan-gold arc slash mesh (zero per-frame allocations)
+  // Combat & Movement VFX: glowing Wind Blade, pooled cyan arc slash, Wind Vault boot ring, and Plunge Slam shockwave
   private readonly windBladeMesh: THREE.Mesh;
   private readonly windBladeMat: THREE.MeshStandardMaterial;
   private readonly slashPivot = new THREE.Group();
   private readonly slashMesh: THREE.Mesh;
   private readonly slashMat: THREE.MeshBasicMaterial;
+  private readonly windVaultRing: THREE.Mesh;
+  private readonly windVaultMat: THREE.MeshBasicMaterial;
+  private windVaultTimer = 0;
+  private readonly plungeAura: THREE.Mesh;
+  private readonly plungeAuraMat: THREE.MeshBasicMaterial;
+  public readonly plungeShockwave: THREE.Mesh;
+  private readonly plungeShockwaveMat: THREE.MeshBasicMaterial;
+  private plungeShockwaveTimer = 0;
   private slashTimer = 0;
   private slashDuration = 0.2;
   private slashComboStep = 0;
@@ -335,6 +343,71 @@ export class CharacterMesh {
     this.slashPivot.add(this.slashMesh);
     this.slashPivot.visible = false;
     this.root.add(this.slashPivot);
+
+    // Pooled swirling cyan Wind Vault ring under boots (0 draw calls when inactive)
+    const vaultOuterG = new THREE.TorusGeometry(0.62, 0.065, 5, 20);
+    vaultOuterG.rotateX(Math.PI / 2);
+    const vaultDiscG = new THREE.RingGeometry(0.24, 0.56, 20);
+    vaultDiscG.rotateX(-Math.PI / 2);
+    const idMat = new THREE.Matrix4();
+    const vaultGeom = mergeStaticGeometries([
+      { geometry: vaultOuterG, matrix: idMat },
+      { geometry: vaultDiscG, matrix: idMat },
+    ]);
+    vaultOuterG.dispose();
+    vaultDiscG.dispose();
+    this.windVaultMat = new THREE.MeshBasicMaterial({
+      color: 0x62faff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.windVaultRing = new THREE.Mesh(vaultGeom, this.windVaultMat);
+    this.windVaultRing.position.set(0, 0.14, 0);
+    this.windVaultRing.renderOrder = 5;
+    this.windVaultRing.visible = false;
+    this.root.add(this.windVaultRing);
+
+    // Pooled glowing cyan Plunge Slam downward aura sheath (0 draw calls when inactive)
+    const auraG = new THREE.CylinderGeometry(0.95, 0.18, 2.2, 12, 1, true);
+    auraG.translate(0, 1.05, 0);
+    this.plungeAuraMat = new THREE.MeshBasicMaterial({
+      color: 0x4ef6ff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.plungeAura = new THREE.Mesh(auraG, this.plungeAuraMat);
+    this.plungeAura.renderOrder = 5;
+    this.plungeAura.visible = false;
+    this.root.add(this.plungeAura);
+
+    // Pooled world-space expanding cyan AoE Plunge Slam shockwave ring (0 draw calls when inactive)
+    const shockOuterG = new THREE.TorusGeometry(1.0, 0.085, 5, 24);
+    shockOuterG.rotateX(Math.PI / 2);
+    const shockInnerG = new THREE.RingGeometry(0.55, 0.96, 24);
+    shockInnerG.rotateX(-Math.PI / 2);
+    const shockGeom = mergeStaticGeometries([
+      { geometry: shockOuterG, matrix: idMat },
+      { geometry: shockInnerG, matrix: idMat },
+    ]);
+    shockOuterG.dispose();
+    shockInnerG.dispose();
+    this.plungeShockwaveMat = new THREE.MeshBasicMaterial({
+      color: 0x5efaff,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.plungeShockwave = new THREE.Mesh(shockGeom, this.plungeShockwaveMat);
+    this.plungeShockwave.renderOrder = 5;
+    this.plungeShockwave.visible = false;
   }
 
   private buildFallback(): void {
@@ -397,7 +470,24 @@ export class CharacterMesh {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.frustumCulled = false;
-        applyFresnelRim(mesh.material, 1.05);
+
+        const applyMattePbr = (m: THREE.Material): void => {
+          if (m instanceof THREE.MeshStandardMaterial) {
+            m.roughness = 0.78;
+            m.metalness = 0.05;
+            m.envMapIntensity = 0.45;
+            applyFresnelRim(m, 0.85);
+            m.needsUpdate = true;
+          }
+        };
+
+        if (Array.isArray(mesh.material)) {
+          for (let i = 0; i < mesh.material.length; i++) {
+            applyMattePbr(mesh.material[i]);
+          }
+        } else if (mesh.material) {
+          applyMattePbr(mesh.material);
+        }
       }
       if (obj.name === 'UpperArm.L') this.upperArmL = obj;
       else if (obj.name === 'UpperArm.R') this.upperArmR = obj;
@@ -683,6 +773,28 @@ export class CharacterMesh {
     }
   }
 
+  /**
+   * Fires the swirling cyan Wind Vault boot ring effect on mid-air Double Jump.
+   */
+  public triggerWindVaultEffect(): void {
+    this.windVaultTimer = 0.38;
+    this.windVaultRing.visible = true;
+    this.windVaultRing.scale.set(0.55, 1, 0.55);
+    this.windVaultRing.position.y = 0.14;
+    this.windVaultMat.opacity = 0.92;
+  }
+
+  /**
+   * Fires the world-space expanding glowing cyan AoE shockwave ring on Plunge Slam impact.
+   */
+  public triggerPlungeShockwave(worldPos: THREE.Vector3): void {
+    this.plungeShockwaveTimer = 0.42;
+    this.plungeShockwave.position.set(worldPos.x, worldPos.y + 0.16, worldPos.z);
+    this.plungeShockwave.scale.set(0.85, 1, 0.85);
+    this.plungeShockwaveMat.opacity = 0.95;
+    this.plungeShockwave.visible = true;
+  }
+
   public updateAnimation(
     horizSpeed: number,
     isGrounded: boolean,
@@ -694,8 +806,51 @@ export class CharacterMesh {
     elapsedTime: number,
     isAttacking = false,
     isHurtIframe = false,
-    isDiveAttacking = false
+    isDiveAttacking = false,
+    isSliding = false,
+    isClimbing = false,
+    isMantling = false,
+    climbPhase = 0
   ): void {
+    // Animate pooled Wind Vault swirling boot ring
+    if (this.windVaultTimer > 0) {
+      this.windVaultTimer = Math.max(0, this.windVaultTimer - dt);
+      const p = 1 - this.windVaultTimer / 0.38;
+      const scale = 0.55 + p * 1.65;
+      this.windVaultRing.scale.set(scale, 1, scale);
+      this.windVaultRing.rotation.y += dt * 11.5;
+      this.windVaultRing.position.y = 0.14 - p * 0.22;
+      this.windVaultMat.opacity = (1 - p) * (1 - p) * 0.92;
+      if (this.windVaultTimer <= 0) {
+        this.windVaultRing.visible = false;
+      }
+    }
+
+    // Animate pooled glowing cyan Plunge Slam downward aura sheath
+    if (isDiveAttacking) {
+      this.plungeAura.visible = true;
+      this.plungeAura.rotation.y = elapsedTime * 14.0;
+      const pulse = 0.92 + Math.sin(elapsedTime * 28.0) * 0.1;
+      this.plungeAura.scale.set(pulse, 1.05, pulse);
+      this.plungeAuraMat.opacity = 0.62;
+    } else if (this.plungeAura.visible) {
+      this.plungeAura.visible = false;
+    }
+
+    // Animate pooled expanding cyan Plunge Slam AoE shockwave ring
+    if (this.plungeShockwaveTimer > 0) {
+      this.plungeShockwaveTimer = Math.max(0, this.plungeShockwaveTimer - dt);
+      const p = 1 - this.plungeShockwaveTimer / 0.42;
+      const easeOut = 1 - (1 - p) * (1 - p);
+      const r = 0.85 + easeOut * 4.95;
+      this.plungeShockwave.scale.set(r, 1, r);
+      this.plungeShockwave.rotation.y += dt * 5.2;
+      this.plungeShockwaveMat.opacity = (1 - p) * 0.92;
+      if (this.plungeShockwaveTimer <= 0) {
+        this.plungeShockwave.visible = false;
+      }
+    }
+
     // Update pooled Wind Blade arc slash VFX (zero allocations)
     if (this.bladeVisibleTimer > 0) {
       this.bladeVisibleTimer -= dt;
@@ -717,19 +872,16 @@ export class CharacterMesh {
         const s = (0.85 + p * 0.55) * tierBoost;
         this.slashPivot.scale.set(s, s, s);
       } else if (this.slashComboStep === 0) {
-        // Right-to-left horizontal sweep
         this.slashPivot.position.set(0, 1.12, 0.22);
         this.slashPivot.rotation.set(0.08, 0.95 - p * 2.1, -0.2);
         const s = (0.92 + p * 0.25) * tierBoost;
         this.slashPivot.scale.set(s, 1, s);
       } else if (this.slashComboStep === 1) {
-        // Reverse diagonal sweep
         this.slashPivot.position.set(0, 1.16, 0.26);
         this.slashPivot.rotation.set(-0.08, -0.95 + p * 2.1, 0.34);
         const s = (0.98 + p * 0.28) * tierBoost;
         this.slashPivot.scale.set(-s, 1, s);
       } else {
-        // Finisher wide heavy cleave
         this.slashPivot.position.set(0, 1.08, 0.32);
         this.slashPivot.rotation.set(0.12, 1.25 - p * 2.7, 0.06);
         const s = (1.15 + p * 0.38) * tierBoost;
@@ -750,7 +902,6 @@ export class CharacterMesh {
     const targetGlide = isGliding ? 1 : 0;
     this.gliderBlend = THREE.MathUtils.lerp(this.gliderBlend, targetGlide, 1 - Math.exp(-11 * dt));
 
-    // Completely hide folded glider pack & wings while on the ground so nothing floats detached
     const b = this.gliderBlend;
     const gliderVis = b > 0.03;
     this.gliderGroup.visible = gliderVis;
@@ -766,7 +917,6 @@ export class CharacterMesh {
       this.leftWingPivot.visible = true;
       this.rightWingPivot.visible = true;
 
-      // Subtle translucent wingtip wind ribbons (with dynamic Solar Flare or Storm-Crown pulse)
       const isSolar = this.trailStyle === 'solar';
       const trailPeak = this.stormCrownEnabled ? 0.78 : isSolar ? 0.68 : 0.48;
       const pulseSpeed = this.stormCrownEnabled ? 16.0 : isSolar ? 14.0 : 9.0;
@@ -789,25 +939,42 @@ export class CharacterMesh {
       this.rightTrail.visible = trailAlpha > 0.01;
     }
 
-    // Gentle banking roll into left/right turns while soaring
-    const bankAngle = isGliding ? turnBank * 1.15 : 0;
-    this.root.rotation.z = THREE.MathUtils.lerp(this.root.rotation.z, bankAngle, 1 - Math.exp(-10 * dt));
+    // Smooth lean-into-turns while gliding, running, sprinting, and slope-sliding!
+    const bankAngle = isGliding ? turnBank * 1.15 : isClimbing || isMantling ? 0 : turnBank;
+    this.root.rotation.z = THREE.MathUtils.lerp(this.root.rotation.z, bankAngle, 1 - Math.exp(-11 * dt));
     this.gliderGroup.rotation.x = THREE.MathUtils.lerp(
       this.gliderGroup.rotation.x,
       isGliding ? 0.2 + Math.sin(elapsedTime * 2.8) * 0.03 : 0,
       1 - Math.exp(-8 * dt)
     );
 
+    // Subtle crouch drop during downhill Slope Slide
+    const targetModelY = isSliding ? -0.26 : 0;
+    this.modelContainer.position.y = THREE.MathUtils.lerp(
+      this.modelContainer.position.y,
+      targetModelY,
+      1 - Math.exp(-14 * dt)
+    );
+
     if (this.isLoaded && this.mixer) {
       if (this.hurtAnimTimer > 0) {
-        // Hold hit reaction briefly
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, -0.14, 1 - Math.exp(-16 * dt));
+      } else if (isMantling) {
+        this.transitionTo('run', 0.1);
+        if (this.actions.run) this.actions.run.setEffectiveTimeScale(1.3);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.36, 1 - Math.exp(-16 * dt));
+      } else if (isClimbing) {
+        this.transitionTo('idle', 0.14);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.14, 1 - Math.exp(-12 * dt));
+      } else if (isSliding) {
+        this.transitionTo('idle', 0.12);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, -0.34, 1 - Math.exp(-14 * dt));
       } else if (isDashing && this.actions.roll) {
         this.transitionTo('roll', 0.08);
         this.actions.roll.setEffectiveTimeScale(1.75);
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.22, 1 - Math.exp(-14 * dt));
       } else if (isDiveAttacking) {
-        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.52, 1 - Math.exp(-14 * dt));
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.56, 1 - Math.exp(-14 * dt));
       } else if (isAttacking) {
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.14, 1 - Math.exp(-16 * dt));
       } else if (isGliding) {
@@ -822,7 +989,7 @@ export class CharacterMesh {
         if (this.actions.run) {
           this.actions.run.setEffectiveTimeScale(Math.max(0.85, Math.min(1.4, horizSpeed / 8.5)));
         }
-        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.06, 1 - Math.exp(-10 * dt));
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.08, 1 - Math.exp(-10 * dt));
       } else if (horizSpeed > 0.35) {
         this.transitionTo('walk', 0.2);
         if (this.actions.walk) {
@@ -836,8 +1003,23 @@ export class CharacterMesh {
 
       this.mixer.update(dt);
 
-      // Graceful soaring pose for backpack wings: arms swept slightly outward & back, legs trailing
-      if (this.gliderBlend > 0.02) {
+      // Procedural climbing limb reach over the skeletal rig
+      if (isClimbing) {
+        const reach = Math.sin(climbPhase);
+        if (this.upperArmL) {
+          this.aimBoneInRootSpace(this.upperArmL, -0.32, 0.72 + reach * 0.28, 0.58, 0.85);
+        }
+        if (this.upperArmR) {
+          this.aimBoneInRootSpace(this.upperArmR, 0.32, 0.72 - reach * 0.28, 0.58, 0.85);
+        }
+        if (this.upperLegL) {
+          this.aimBoneInRootSpace(this.upperLegL, -0.14, -0.58 - reach * 0.25, 0.45, 0.72);
+        }
+        if (this.upperLegR) {
+          this.aimBoneInRootSpace(this.upperLegR, 0.14, -0.58 + reach * 0.25, 0.45, 0.72);
+        }
+      } else if (this.gliderBlend > 0.02) {
+        // Graceful soaring pose for backpack wings: arms swept slightly outward & back, legs trailing
         const w = this.gliderBlend;
         if (this.upperArmL) {
           this.aimBoneInRootSpace(this.upperArmL, -0.78, -0.32, -0.52, w * 0.85);
@@ -856,6 +1038,14 @@ export class CharacterMesh {
       return;
     }
 
+    if (isClimbing) {
+      const reach = Math.sin(climbPhase) * 0.55;
+      this.fbLeftArm.rotation.x = -2.2 + reach;
+      this.fbRightArm.rotation.x = -2.2 - reach;
+      this.fbLeftLeg.rotation.x = -0.35 - reach * 0.6;
+      this.fbRightLeg.rotation.x = -0.35 + reach * 0.6;
+      return;
+    }
     if (isGliding) {
       this.fbLeftArm.rotation.z = -0.85;
       this.fbRightArm.rotation.z = 0.85;

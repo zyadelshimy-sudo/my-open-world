@@ -188,7 +188,7 @@ export class TouchControls {
     this.lookZone.addEventListener('touchcancel', endLook, { passive: true });
   }
 
-  private bindButton(btn: HTMLButtonElement, onPress: () => void): void {
+  private bindButton(btn: HTMLButtonElement, onPress: () => void, onRelease?: () => void): void {
     const press = (e: Event): void => {
       e.preventDefault();
       e.stopPropagation();
@@ -197,6 +197,7 @@ export class TouchControls {
     };
     const release = (): void => {
       btn.classList.remove('is-pressed');
+      onRelease?.();
     };
     btn.addEventListener('touchstart', press, { passive: false });
     btn.addEventListener('touchend', release, { passive: true });
@@ -207,7 +208,16 @@ export class TouchControls {
   }
 
   private bindActionButtons(): void {
-    this.bindButton(this.btnJump, () => this.input.triggerJump());
+    this.bindButton(
+      this.btnJump,
+      () => {
+        this.input.setTouchJumpHeld(true);
+        this.input.triggerJump();
+      },
+      () => {
+        this.input.setTouchJumpHeld(false);
+      }
+    );
     this.bindButton(this.btnGlide, () => this.input.triggerGlideOrDash());
     this.bindButton(this.btnAttack, () => this.input.triggerAttack());
     this.bindButton(this.btnGust, () => this.input.triggerGustBlast());

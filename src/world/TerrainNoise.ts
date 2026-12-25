@@ -152,6 +152,15 @@ export function getTerrainHeight(x: number, z: number): number {
     h = lerp(h, 13.8, plateauBlend * 0.72 + flatTop * 0.28);
   }
 
+  // Flat scenic Watchtower Base Camp terrace so Elowen, Forge, Campfire, and Tent sit level with zero overlap
+  const campDx = x - 25.5;
+  const campDz = z - -53.5;
+  const campDistSq = campDx * campDx + campDz * campDz;
+  if (campDistSq < 144) {
+    const campBlend = 1 - smoothstep(5.8, 11.8, Math.sqrt(campDistSq));
+    h = lerp(h, 11.4, campBlend * 0.85);
+  }
+
   // Ancient Sun Arch & Ruined Obelisk mesa plateau
   const sx = x - SUNSTONE_X;
   const sz = z - SUNSTONE_Z;

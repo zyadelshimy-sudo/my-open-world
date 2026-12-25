@@ -2288,18 +2288,43 @@ body,
   touch-action: manipulation;
 }
 
-/* Boss Challenge & Start Glide Trial Contextual Buttons */
+/* Watchtower Elevator, Summit Beacon, Boss Challenge & Start Glide Trial Contextual Buttons (zero backdrop-filter) */
+#btn-ascend-tower,
+#btn-activate-beacon,
 #btn-boss-challenge,
 #btn-start-trial {
   pointer-events: auto;
   min-height: 44px;
-  padding: 9px 18px;
+  min-width: 44px;
+  padding: 10px 20px;
   border-radius: 999px;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 800;
   letter-spacing: 0.04em;
   cursor: pointer;
   touch-action: manipulation;
+  transition: transform 0.12s ease;
+}
+
+#btn-ascend-tower:active,
+#btn-activate-beacon:active,
+#btn-boss-challenge:active,
+#btn-start-trial:active {
+  transform: scale(0.95);
+}
+
+#btn-ascend-tower {
+  background: linear-gradient(135deg, #1fd4e0, #3ef8d4);
+  border: 1.5px solid #e8ffff;
+  color: #0b222a;
+  box-shadow: 0 6px 22px rgba(48, 232, 232, 0.5);
+}
+
+#btn-activate-beacon {
+  background: linear-gradient(135deg, #ffb938, #ffe578);
+  border: 1.5px solid #fffdf0;
+  color: #241806;
+  box-shadow: 0 6px 24px rgba(255, 198, 72, 0.58);
 }
 
 #btn-boss-challenge {
@@ -2316,6 +2341,8 @@ body,
   box-shadow: 0 6px 20px rgba(78, 242, 224, 0.45);
 }
 
+#btn-ascend-tower[hidden],
+#btn-activate-beacon[hidden],
 #btn-boss-challenge[hidden],
 #btn-start-trial[hidden] {
   display: none;

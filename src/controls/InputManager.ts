@@ -12,7 +12,8 @@ export class InputManager {
   public lookDeltaX = 0;
   public lookDeltaY = 0;
 
-  // Edge-triggered action flags
+  // Edge-triggered action flags + jump hold state for smooth hold-to-glide
+  public jumpHeld = false;
   private jumpQueued = false;
   private glideDashQueued = false;
   private attackQueued = false;
@@ -22,6 +23,7 @@ export class InputManager {
   private touchMoveX = 0;
   private touchMoveY = 0;
   private touchSprint = false;
+  private touchJumpHeld = false;
 
   // Keyboard state
   private readonly keys = new Set<string>();
@@ -48,6 +50,10 @@ export class InputManager {
     this.touchMoveX = x;
     this.touchMoveY = y;
     this.touchSprint = sprint;
+  }
+
+  public setTouchJumpHeld(held: boolean): void {
+    this.touchJumpHeld = held;
   }
 
   public addLookDelta(dx: number, dy: number): void {
@@ -120,6 +126,7 @@ export class InputManager {
       this.moveY = this.touchMoveY;
       this.sprinting = this.touchSprint;
     }
+    this.jumpHeld = this.touchJumpHeld || this.keys.has('Space');
   }
 
   private readonly onKeyDown = (e: KeyboardEvent): void => {
@@ -147,6 +154,8 @@ export class InputManager {
 
   private readonly onBlur = (): void => {
     this.keys.clear();
+    this.touchJumpHeld = false;
+    this.jumpHeld = false;
     this.isMouseDragging = false;
   };
 

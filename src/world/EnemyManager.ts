@@ -868,26 +868,26 @@ export class EnemyManager {
   }
 
   /**
-   * Radial cyan wind burst when landing an Aerial Dive-Attack.
+   * Radial cyan wind shockwave AoE burst when landing a Mid-Air Plunge Slam.
    */
   public handleDiveLand(origin: THREE.Vector3): void {
-    this.spawnParticles(origin.x, origin.y + 0.35, origin.z, 18, 0.38, 0.96, 1.0, 5.8);
+    this.spawnParticles(origin.x, origin.y + 0.35, origin.z, 26, 0.38, 0.98, 1.0, 7.2);
     let anyHit = false;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       if (!e.alive) continue;
       const dx = e.x - origin.x;
       const dz = e.z - origin.z;
-      const maxR = 4.2 + this.meleeReachBonus + e.radius;
+      const maxR = 5.4 + this.meleeReachBonus + e.radius;
       const distSq = dx * dx + dz * dz;
       if (distSq > maxR * maxR) continue;
       const dist = Math.max(0.1, Math.sqrt(distSq));
-      const dmg = Math.round((e.type === 'wisp' ? 46 : 34) * this.meleeDamageMultiplier);
-      this.damageEnemy(e, dmg, dx / dist, dz / dist, 13.0, e.type === 'wisp');
+      const dmg = Math.round((e.type === 'wisp' ? 52 : 40) * this.meleeDamageMultiplier);
+      this.damageEnemy(e, dmg, dx / dist, dz / dist, 16.5, e.type === 'wisp');
       anyHit = true;
     }
     if (anyHit) {
-      this.hooks?.onHitStop(0.035, 0.22);
+      this.hooks?.onHitStop(0.04, 0.28);
     }
   }
 
@@ -916,6 +916,20 @@ export class EnemyManager {
    */
   public spawnDodgeDust(origin: THREE.Vector3): void {
     this.spawnParticles(origin.x, origin.y + 0.18, origin.z, 10, 0.85, 0.88, 0.78, 3.4);
+  }
+
+  /**
+   * Spawns trailing dust & amber sparks during a Downhill Slope Slide.
+   */
+  public spawnSlideSparks(origin: THREE.Vector3): void {
+    this.spawnParticles(origin.x, origin.y + 0.14, origin.z, 5, 0.96, 0.84, 0.56, 3.2);
+  }
+
+  /**
+   * Spawns a crisp swirling cyan wind burst for Wind Vault double-jump and Wind Elevator ascent.
+   */
+  public spawnWindBurst(origin: THREE.Vector3, count = 12): void {
+    this.spawnParticles(origin.x, origin.y + 0.25, origin.z, count, 0.42, 0.98, 1.0, 4.4);
   }
 
   /**

@@ -14,6 +14,7 @@ import {
 import { WindShards } from '../world/WindShards';
 import { CampNPCs } from '../world/CampNPCs';
 import { TreasureChests } from '../world/TreasureChests';
+import { Watchtower } from '../world/Watchtower';
 import { AudioManager } from '../audio/AudioManager';
 
 interface MapLandmark {
@@ -23,6 +24,7 @@ interface MapLandmark {
   y: number;
   z: number;
   biomeRequired?: BiomeId;
+  requiresBeacon?: boolean;
   color: string;
 }
 
@@ -36,6 +38,8 @@ const MAP_SIZE = 280;
  * Toggleable stylized World Map modal showing all 3 biomes color-coded
  * (Emerald Coast, Sunstone Canyon, Frostpeak Summit) with discoverable Fast Travel pins,
  * Wind Shards, and 15 Treasure Chest pins.
+ * Activating the Watchtower Summit Beacon unlocks Watchtower Summit Fast Travel
+ * and reveals all uncollected Wind Shards and Treasure Chests across the island.
  * Renders terrain onto an offscreen 2D canvas **once** at startup (0 FPS impact in gameplay).
  */
 export class WorldMap {
@@ -51,6 +55,7 @@ export class WorldMap {
 
   private readonly windShards: WindShards;
   private readonly treasureChests: TreasureChests;
+  private readonly watchtower: Watchtower;
   private readonly audio: AudioManager;
   private readonly isDiscovered: (b: BiomeId) => boolean;
   private readonly onTeleport: (x: number, y: number, z: number) => void;
@@ -63,12 +68,14 @@ export class WorldMap {
     windShards: WindShards,
     campNpcs: CampNPCs,
     treasureChests: TreasureChests,
+    watchtower: Watchtower,
     audio: AudioManager,
     isDiscovered: (b: BiomeId) => boolean,
     onTeleport: (x: number, y: number, z: number) => void
   ) {
     this.windShards = windShards;
     this.treasureChests = treasureChests;
+    this.watchtower = watchtower;
     this.audio = audio;
     this.isDiscovered = isDiscovered;
     this.onTeleport = onTeleport;
@@ -84,11 +91,11 @@ export class WorldMap {
     this.travelBtn = document.getElementById('map-fast-travel') as HTMLButtonElement;
     this.fadeEl = document.getElementById('fade-overlay')!;
 
-    const towerGroundY = getTerrainHeight(LANDMARK_X, LANDMARK_Z);
+    const summitLand = watchtower.getSummitLandingPos(new THREE.Vector3());
     const elowenPos = campNpcs.getNpcPosition('elowen');
     const rowanPos = campNpcs.getNpcPosition('rowan');
     const towerBaseX = elowenPos.x + 2.2;
-    const towerBaseZ = elowenPos.z + 2.2;
+    const towerBaseZ = elowenPos.z + 2.6;
     const coastalX = rowanPos.x + 2.0;
     const coastalZ = rowanPos.z + 1.8;
 
@@ -104,10 +111,11 @@ export class WorldMap {
       {
         id: 'tower-summit',
         label: 'Watchtower Summit',
-        x: LANDMARK_X - 1.5,
-        y: towerGroundY + 2.05,
-        z: LANDMARK_Z + 4.3,
-        color: '#e46a46',
+        x: summitLand.x,
+        y: summitLand.y,
+        z: summitLand.z,
+        requiresBeacon: true,
+        color: '#ffd95c',
       },
       {
         id: 'coastal-camp',
@@ -239,6 +247,12 @@ export class WorldMap {
     return [px, py];
   }
 
+  private isLandmarkUnlocked(lm: MapLandmark): boolean {
+    if (lm.requiresBeacon && !this.watchtower.isBeaconActivated()) return false;
+    if (lm.biomeRequired && !this.isDiscovered(lm.biomeRequired)) return false;
+    return true;
+  }
+
   private handleCanvasTap(e: MouseEvent): void {
     const rect = this.canvas.getBoundingClientRect();
     const scaleX = MAP_SIZE / rect.width;
@@ -249,7 +263,7 @@ export class WorldMap {
     let best: MapLandmark | null = null;
     let bestDist = 26;
     for (const lm of this.landmarks) {
-      if (lm.biomeRequired && !this.isDiscovered(lm.biomeRequired)) continue;
+      if (!this.isLandmarkUnlocked(lm)) continue;
       const [lx, ly] = this.worldToMap(lm.x, lm.z);
       const d = Math.hypot(cx - lx, cy - ly);
       if (d < bestDist) {
@@ -264,7 +278,9 @@ export class WorldMap {
       this.travelBtn.hidden = false;
       this.audio.playDialogueBlip(false);
     } else {
-      this.selectedLabelEl.textContent = 'Tap a landmark pin to Fast Travel';
+      this.selectedLabelEl.textContent = this.watchtower.isBeaconActivated()
+        ? 'Tap a landmark pin to Fast Travel'
+        : 'Sync Watchtower Beacon to reveal shards & Summit travel';
       this.travelBtn.hidden = true;
     }
   }
@@ -289,21 +305,45 @@ export class WorldMap {
     const ctx = this.ctx;
     ctx.drawImage(this.terrainImg, 0, 0);
 
-    // Draw Wind Shard pins
-    const spots = this.windShards.getSpots();
-    for (let i = 0; i < spots.length; i++) {
-      const [sx, sy] = this.worldToMap(spots[i].x, spots[i].z);
-      const done = this.windShards.isCollected(i);
+    const beaconSynced = this.watchtower.isBeaconActivated();
+    const localRevealSq = 48 * 48;
+
+    // Draw subtle Watchtower Beacon sync aura on map once activated
+    if (beaconSynced) {
+      const [tx, ty] = this.worldToMap(LANDMARK_X, LANDMARK_Z);
       ctx.beginPath();
-      ctx.arc(sx, sy, done ? 2.2 : 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = done ? 'rgba(200,220,220,0.42)' : '#6efcf0';
-      ctx.fill();
+      ctx.arc(tx, ty, 38, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255, 222, 108, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
 
-    // Draw 15 Treasure Chest pins (bright gold when unopened, muted outline when opened)
+    // Draw Wind Shard pins (revealed island-wide once Watchtower Beacon is synced, else nearby/collected)
+    const spots = this.windShards.getSpots();
+    for (let i = 0; i < spots.length; i++) {
+      const done = this.windShards.isCollected(i);
+      const sdx = spots[i].x - playerPos.x;
+      const sdz = spots[i].z - playerPos.z;
+      if (!done && !beaconSynced && sdx * sdx + sdz * sdz > localRevealSq) continue;
+      const [sx, sy] = this.worldToMap(spots[i].x, spots[i].z);
+      ctx.beginPath();
+      ctx.arc(sx, sy, done ? 2.2 : 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = done ? 'rgba(200,220,220,0.42)' : '#6efcf0';
+      ctx.fill();
+      if (!done && beaconSynced) {
+        ctx.strokeStyle = 'rgba(18, 42, 48, 0.78)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    // Draw 15 Treasure Chest pins (revealed island-wide once Watchtower Beacon is synced, else nearby/opened)
     const chests = this.treasureChests.getChestSummaries();
     for (let i = 0; i < chests.length; i++) {
       const c = chests[i];
+      const cdx = c.spot.x - playerPos.x;
+      const cdz = c.spot.z - playerPos.z;
+      if (!c.opened && !beaconSynced && cdx * cdx + cdz * cdz > localRevealSq) continue;
       const [cx, cy] = this.worldToMap(c.spot.x, c.spot.z);
       if (c.opened) {
         ctx.fillStyle = 'rgba(210, 200, 175, 0.35)';
@@ -317,9 +357,9 @@ export class WorldMap {
       }
     }
 
-    // Draw landmark pins (biome pins appear once discovered)
+    // Draw landmark pins (biome & Watchtower Summit pins appear once unlocked)
     for (const lm of this.landmarks) {
-      if (lm.biomeRequired && !this.isDiscovered(lm.biomeRequired)) continue;
+      if (!this.isLandmarkUnlocked(lm)) continue;
       const [lx, ly] = this.worldToMap(lm.x, lm.z);
       const isSelected = this.selectedLandmark?.id === lm.id;
       ctx.save();

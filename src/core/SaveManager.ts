@@ -12,6 +12,7 @@ export const PROGRESS_STORAGE_KEYS: readonly string[] = [
   'windcrest_upgrades_v1',
   'windcrest_chests_v1',
   'windcrest_glide_trials_v1',
+  'windcrest_watchtower_beacon_v1',
 ];
 
 const SLOT_KEY_PREFIX = 'windcrest_save_slot_';

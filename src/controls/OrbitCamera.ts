@@ -2,9 +2,14 @@ import * as THREE from 'three';
 import { clamp, damp } from '../core/MathUtils';
 import { getTerrainHeight, WATER_LEVEL } from '../world/TerrainNoise';
 
+const BASE_FOV = 58;
+const FAST_FOV_BOOST = 6.0; // +6° during sprint, slope slide, dash, and fast gliding
+
 /**
  * Smoothly damped 3rd-person orbit camera with terrain collision avoidance,
  * cinematic Watchtower Title Screen orbit, smooth ~0.9s intro fly-in,
+ * 4-second 360° panoramic Watchtower Beacon synchronization sweep,
+ * dynamic FOV widening (+6°), subtle landing camera dip,
  * post-boss sunrise victory orbit, and free-orbit Photo Mode.
  * Zero per-frame heap allocations.
  */
@@ -16,6 +21,11 @@ export class OrbitCamera {
   private targetYaw = -0.34;
   private targetPitch = 0.13;
   private currentDistance = 7.4;
+  private currentFov = BASE_FOV;
+
+  // Subtle damped landing camera dip (zero allocations)
+  private landingDip = 0;
+  private landingDipVel = 0;
 
   private readonly minPitch = -0.18;
   private readonly maxPitch = 1.05;
@@ -43,6 +53,16 @@ export class OrbitCamera {
   private readonly flyInEndPos = new THREE.Vector3();
   private readonly flyInEndLook = new THREE.Vector3();
 
+  // 4-second 360° Panoramic Watchtower Beacon Sync Sweep
+  private beaconSweepActive = false;
+  private beaconSweepElapsed = 0;
+  private beaconSweepDuration = 4.0;
+  private beaconStartYaw = 0;
+  private readonly beaconCenter = new THREE.Vector3();
+  private readonly beaconReturnPos = new THREE.Vector3();
+  private readonly beaconReturnLook = new THREE.Vector3();
+  private onBeaconSweepComplete?: () => void;
+
   // Cinematic Watchtower victory orbit state
   private victoryOrbitActive = false;
   private victoryAngle = 0;
@@ -53,7 +73,7 @@ export class OrbitCamera {
   private photoDistance = 7.8;
 
   public applyLookDelta(dx: number, dy: number): void {
-    if (this.victoryOrbitActive || this.titleOrbitActive || this.flyInActive) return;
+    if (this.victoryOrbitActive || this.titleOrbitActive || this.flyInActive || this.beaconSweepActive) return;
     this.targetYaw -= dx * this.sensitivity;
     const minP = this.photoModeActive ? -0.35 : this.minPitch;
     const maxP = this.photoModeActive ? 1.25 : this.maxPitch;
@@ -77,6 +97,39 @@ export class OrbitCamera {
   }
 
   /**
+   * Triggers a subtle damped vertical landing dip on jumps, drops, and Plunge Slams.
+   */
+  public triggerLandingDip(strength: number): void {
+    const clamped = clamp(strength, 0.12, 0.52);
+    if (clamped > -this.landingDip) {
+      this.landingDipVel -= clamped * 8.5;
+    }
+  }
+
+  /**
+   * Starts a smooth 4-second 360° panoramic sweep around the Watchtower Summit & Windcrest Island
+   * when activating the Windcrest Beacon Pedestal.
+   */
+  public startBeaconSweep(
+    centerX: number,
+    centerY: number,
+    centerZ: number,
+    duration = 4.0,
+    onComplete?: () => void
+  ): void {
+    this.beaconSweepActive = true;
+    this.beaconSweepElapsed = 0;
+    this.beaconSweepDuration = Math.max(2.5, duration);
+    this.beaconCenter.set(centerX, centerY + 2.2, centerZ);
+    this.beaconStartYaw = this.yaw;
+    this.onBeaconSweepComplete = onComplete;
+  }
+
+  public isBeaconSweepActive(): boolean {
+    return this.beaconSweepActive;
+  }
+
+  /**
    * Slowly orbits the live 3D camera around the Watchtower at golden hour for the Title Screen.
    */
   public startTitleOrbit(
@@ -87,14 +140,15 @@ export class OrbitCamera {
   ): void {
     this.titleOrbitActive = true;
     this.flyInActive = false;
+    this.beaconSweepActive = false;
     this.victoryOrbitActive = false;
     this.photoModeActive = false;
-    this.titleCenter.set(centerX, centerY + 11.2, centerZ);
+    this.titleCenter.set(centerX, centerY + 12.2, centerZ);
     if (snapCamera) {
-      const radius = 31.5;
+      const radius = 32.5;
       const camX = this.titleCenter.x + Math.sin(this.titleAngle) * radius;
       const camZ = this.titleCenter.z + Math.cos(this.titleAngle) * radius;
-      const camY = this.titleCenter.y + 6.8 + Math.sin(this.titleAngle * 0.65) * 1.4;
+      const camY = this.titleCenter.y + 7.2 + Math.sin(this.titleAngle * 0.65) * 1.4;
       snapCamera.position.set(camX, camY, camZ);
       this.currentCamLook.set(this.titleCenter.x, this.titleCenter.y - 0.8, this.titleCenter.z);
       snapCamera.lookAt(this.currentCamLook);
@@ -138,10 +192,9 @@ export class OrbitCamera {
   }
 
   /**
-   * Aligns camera behind a heading yaw (used when launching a Sky-Ring Glide Trial).
+   * Aligns camera behind a heading yaw (used when launching a Sky-Ring Glide Trial or Wind Elevator).
    */
   public alignBehindYaw(facingYaw: number, pitch = 0.16): void {
-    // Camera looks in (-sin(yaw), -cos(yaw)), so behind facingYaw is facingYaw + PI
     const behind = facingYaw + Math.PI;
     this.targetYaw = behind;
     this.yaw = behind;
@@ -154,7 +207,7 @@ export class OrbitCamera {
    */
   public startVictoryOrbit(centerX: number, centerY: number, centerZ: number): void {
     this.victoryOrbitActive = true;
-    this.victoryCenter.set(centerX, centerY + 11.5, centerZ);
+    this.victoryCenter.set(centerX, centerY + 12.5, centerZ);
     this.victoryAngle = this.yaw;
   }
 
@@ -172,6 +225,14 @@ export class OrbitCamera {
   public addShake(amount: number): void {
     if (amount > this.shakeIntensity) {
       this.shakeIntensity = Math.min(0.42, amount);
+    }
+  }
+
+  private applyFov(camera: THREE.PerspectiveCamera, targetFov: number, dt: number): void {
+    this.currentFov = damp(this.currentFov, targetFov, 6.8, dt);
+    if (Math.abs(camera.fov - this.currentFov) > 0.02) {
+      camera.fov = this.currentFov;
+      camera.updateProjectionMatrix();
     }
   }
 
@@ -207,14 +268,17 @@ export class OrbitCamera {
     playerPos: THREE.Vector3,
     isGliding: boolean,
     isDashing: boolean,
-    dt: number
+    dt: number,
+    isFastMove = false,
+    isPlunging = false
   ): void {
     if (this.titleOrbitActive) {
+      this.applyFov(camera, BASE_FOV, dt);
       this.titleAngle += dt * 0.14;
-      const radius = 31.5;
+      const radius = 32.5;
       const camX = this.titleCenter.x + Math.sin(this.titleAngle) * radius;
       const camZ = this.titleCenter.z + Math.cos(this.titleAngle) * radius;
-      const camY = this.titleCenter.y + 6.8 + Math.sin(this.titleAngle * 0.65) * 1.4;
+      const camY = this.titleCenter.y + 7.2 + Math.sin(this.titleAngle * 0.65) * 1.4;
       this.desiredPos.set(camX, camY, camZ);
       camera.position.lerp(this.desiredPos, 1 - Math.exp(-2.6 * dt));
       this.currentCamLook.set(this.titleCenter.x, this.titleCenter.y - 0.8, this.titleCenter.z);
@@ -223,9 +287,9 @@ export class OrbitCamera {
     }
 
     if (this.flyInActive) {
+      this.applyFov(camera, BASE_FOV, dt);
       this.flyInElapsed += dt;
       const rawT = clamp(this.flyInElapsed / this.flyInDuration, 0, 1);
-      // Smooth quintic ease-in-out for a cinematic zero-jank glide behind the explorer
       const ease = rawT < 0.5
         ? 4 * rawT * rawT * rawT
         : 1 - Math.pow(-2 * rawT + 2, 3) * 0.5;
@@ -235,7 +299,6 @@ export class OrbitCamera {
       this.flyInEndLook.set(this.smoothedTarget.x, this.smoothedTarget.y + 0.15, this.smoothedTarget.z);
 
       camera.position.lerpVectors(this.flyInStartPos, this.flyInEndPos, ease);
-      // Subtle graceful upward arc mid-flight so camera clears hillside trees cleanly
       camera.position.y += Math.sin(rawT * Math.PI) * 3.8;
       this.currentCamLook.lerpVectors(this.flyInStartLook, this.flyInEndLook, ease);
       camera.lookAt(this.currentCamLook);
@@ -246,7 +309,51 @@ export class OrbitCamera {
       return;
     }
 
+    if (this.beaconSweepActive) {
+      this.beaconSweepElapsed += dt;
+      const rawT = clamp(this.beaconSweepElapsed / this.beaconSweepDuration, 0, 1);
+      // Smooth S-curve full 360° panoramic sweep around the Watchtower Summit & island vista
+      const ease = rawT < 0.5
+        ? 2 * rawT * rawT
+        : 1 - Math.pow(-2 * rawT + 2, 2) * 0.5;
+      const envelope = Math.sin(rawT * Math.PI); // 0 -> 1 -> 0 smooth zoom-out & return
+      const angle = this.beaconStartYaw + ease * Math.PI * 2;
+      const radius = 8.2 + envelope * 20.5;
+      const camY = this.beaconCenter.y + 2.4 + envelope * 9.5;
+      const sweepX = this.beaconCenter.x + Math.sin(angle) * radius;
+      const sweepZ = this.beaconCenter.z + Math.cos(angle) * radius;
+
+      this.applyFov(camera, BASE_FOV + envelope * 5.0, dt);
+
+      if (rawT > 0.84) {
+        // Blend smoothly back behind the explorer over the final 16%
+        const retT = clamp((rawT - 0.84) / 0.16, 0, 1);
+        const smoothRet = retT * retT * (3 - 2 * retT);
+        this.smoothedTarget.set(playerPos.x, playerPos.y + 1.55, playerPos.z);
+        this.computeStandardCameraPos(this.smoothedTarget, this.baseDistance, this.beaconReturnPos);
+        this.beaconReturnLook.set(this.smoothedTarget.x, this.smoothedTarget.y + 0.15, this.smoothedTarget.z);
+        this.desiredPos.set(sweepX, camY, sweepZ).lerp(this.beaconReturnPos, smoothRet);
+        this.lookTarget.set(this.beaconCenter.x, this.beaconCenter.y + 1.8, this.beaconCenter.z).lerp(this.beaconReturnLook, smoothRet);
+      } else {
+        this.desiredPos.set(sweepX, camY, sweepZ);
+        this.lookTarget.set(this.beaconCenter.x, this.beaconCenter.y + 1.8 * envelope, this.beaconCenter.z);
+      }
+
+      camera.position.lerp(this.desiredPos, 1 - Math.exp(-8.5 * dt));
+      this.currentCamLook.lerp(this.lookTarget, 1 - Math.exp(-8.5 * dt));
+      camera.lookAt(this.currentCamLook);
+
+      if (rawT >= 1) {
+        this.beaconSweepActive = false;
+        const cb = this.onBeaconSweepComplete;
+        this.onBeaconSweepComplete = undefined;
+        cb?.();
+      }
+      return;
+    }
+
     if (this.victoryOrbitActive) {
+      this.applyFov(camera, BASE_FOV + 2, dt);
       this.victoryAngle += dt * 0.48;
       const radius = 26.5;
       const camX = this.victoryCenter.x + Math.sin(this.victoryAngle) * radius;
@@ -265,25 +372,44 @@ export class OrbitCamera {
       this.initialized = true;
     }
 
+    // Damped spring recovery for subtle landing camera dip
+    const springForce = -this.landingDip * 95 - this.landingDipVel * 14;
+    this.landingDipVel += springForce * dt;
+    this.landingDip = clamp(this.landingDip + this.landingDipVel * dt, -0.52, 0.14);
+    if (Math.abs(this.landingDip) < 0.001 && Math.abs(this.landingDipVel) < 0.001) {
+      this.landingDip = 0;
+      this.landingDipVel = 0;
+    }
+
+    // Dynamic FOV widening (+6° during sprint, slope slide, dash, fast gliding, or plunge)
+    const targetFov = this.photoModeActive
+      ? BASE_FOV
+      : isPlunging
+        ? BASE_FOV + 7.0
+        : isGliding || isDashing || isFastMove
+          ? BASE_FOV + FAST_FOV_BOOST
+          : BASE_FOV;
+    this.applyFov(camera, targetFov, dt);
+
     // Smoothly damp orientation
     this.yaw = damp(this.yaw, this.targetYaw, 14, dt);
     this.pitch = damp(this.pitch, this.targetPitch, 14, dt);
 
-    // Follow player smoothly
+    // Follow player smoothly with subtle landing dip
     const targetX = playerPos.x;
-    const targetY = playerPos.y + (isGliding ? 1.85 : 1.55);
+    const targetY = playerPos.y + (isGliding ? 1.85 : 1.55) + this.landingDip;
     const targetZ = playerPos.z;
     this.smoothedTarget.x = damp(this.smoothedTarget.x, targetX, 12, dt);
-    this.smoothedTarget.y = damp(this.smoothedTarget.y, targetY, 10, dt);
+    this.smoothedTarget.y = damp(this.smoothedTarget.y, targetY, 12, dt);
     this.smoothedTarget.z = damp(this.smoothedTarget.z, targetZ, 12, dt);
 
-    // Pull back when gliding/dashing, or honor user zoom distance in Photo Mode
+    // Pull back when gliding/dashing/fast-moving, or honor user zoom distance in Photo Mode
     const desiredDist = this.photoModeActive
       ? this.photoDistance
       : isGliding
         ? 9.4
-        : isDashing
-          ? 8.4
+        : isDashing || isFastMove
+          ? 8.3
           : this.baseDistance;
     this.currentDistance = damp(this.currentDistance, desiredDist, 7, dt);
 

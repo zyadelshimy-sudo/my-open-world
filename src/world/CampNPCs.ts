@@ -7,8 +7,6 @@ import {
   FROSTPEAK_X,
   FROSTPEAK_Z,
   getTerrainHeight,
-  LANDMARK_X,
-  LANDMARK_Z,
   SUNSTONE_X,
   SUNSTONE_Z,
   WATER_LEVEL,
@@ -41,7 +39,9 @@ interface CampPropCollider {
 
 const CAMPFIRE_STORAGE_KEY = 'windcrest_campfires_v1';
 const CAMPFIRE_DISCOVER_DIST_SQ = 26 * 26;
-const SPARK_COUNT = 26;
+const CAMP_SPARK_COUNT = 26;
+const FORGE_EMBER_COUNT = 16;
+const TOTAL_SPARK_COUNT = CAMP_SPARK_COUNT + FORGE_EMBER_COUNT;
 
 /**
  * Spirals outward from (targetX, targetZ) to find a verified dry-land coordinate
@@ -188,7 +188,6 @@ export class CampNPCs {
   private readonly fallbackTentMeshes: THREE.Object3D[] = [];
   private readonly fallbackCampfireMeshes: THREE.Object3D[] = [];
   private readonly fallbackCrateMeshes: THREE.Object3D[] = [];
-  private readonly forgeRuneRing: THREE.Mesh;
   private readonly forgeGlowMat: THREE.MeshStandardMaterial;
   private readonly clearZones: Array<{ x: number; z: number; radius: number }> = [];
 
@@ -197,10 +196,11 @@ export class CampNPCs {
   private readonly projScreenMatrix = new THREE.Matrix4();
   private readonly tmpSphere = new THREE.Sphere(new THREE.Vector3(), 2.4);
 
-  // Campfire rising sparks (single draw call, zero PointLights, follows nearest campfire)
+  // Campfire + Runic Forge rising embers (single draw call, zero PointLights)
   private readonly sparks: THREE.Points;
   private readonly sparkPos: Float32Array;
-  private readonly sparkPhase = new Float32Array(SPARK_COUNT);
+  private readonly sparkCol: Float32Array;
+  private readonly sparkPhase = new Float32Array(TOTAL_SPARK_COUNT);
   private readonly embersMat: THREE.MeshStandardMaterial;
 
   constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
@@ -215,8 +215,8 @@ export class CampNPCs {
 
     const dummy = new THREE.Object3D();
 
-    // --- 1. Warden Elowen (Watchtower Base Camp on verified dry ground) ---
-    const elowenSite = findDryCampSite(LANDMARK_X - 5.2, LANDMARK_Z + 11.2, WATER_LEVEL + 2.5, 4.0);
+    // --- 1. Warden Elowen (Flat Watchtower Base Camp terrace, cleanly spaced from Forge, Campfire & Tent) ---
+    const elowenSite = findDryCampSite(25.5, -53.5, WATER_LEVEL + 2.5, 4.0);
     const elowenPos = new THREE.Vector3(elowenSite.x, elowenSite.y, elowenSite.z);
 
     const elowenRoot = new THREE.Group();
@@ -236,10 +236,10 @@ export class CampNPCs {
       {
         id: 'watchtower',
         name: 'Watchtower Base Camp',
-        fx: elowenSite.x + 2.2,
-        fz: elowenSite.z + 1.0,
-        rx: elowenSite.x + 2.2,
-        rz: elowenSite.z + 3.1,
+        fx: elowenSite.x + 3.5,
+        fz: elowenSite.z + 1.3,
+        rx: elowenSite.x + 3.2,
+        rz: elowenSite.z + 3.5,
       },
       {
         id: 'coastal',
@@ -331,9 +331,9 @@ export class CampNPCs {
     this.fallbackCampfireMeshes.push(embers);
     emberGeom.dispose();
 
-    // --- Warden Elowen's Glowing Runic Forge / Anvil (beside Watchtower Base Camp) ---
-    const forgeX = elowenSite.x - 2.35;
-    const forgeZ = elowenSite.z - 0.85;
+    // --- Warden Elowen's Glowing Runic Forge / Anvil (cleanly spaced west of Elowen on flat ground) ---
+    const forgeX = elowenSite.x - 4.3;
+    const forgeZ = elowenSite.z - 0.55;
     const forgeY = getTerrainHeight(forgeX, forgeZ);
     this.forgePosition.set(forgeX, forgeY, forgeZ);
     this.propColliders.push({ x: forgeX, z: forgeZ, radius: 1.05 });
@@ -351,10 +351,10 @@ export class CampNPCs {
       flatShading: true,
     });
     this.forgeGlowMat = new THREE.MeshStandardMaterial({
-      color: 0x8efcf2,
-      emissive: 0x38e2d8,
-      emissiveIntensity: 2.2,
-      roughness: 0.2,
+      color: 0xffc66e,
+      emissive: 0xff7b28,
+      emissiveIntensity: 1.9,
+      roughness: 0.28,
       flatShading: true,
     });
 
@@ -411,27 +411,18 @@ export class CampNPCs {
     anvilTopG.dispose();
     anvilHornG.dispose();
 
-    // Glowing Runic Slab inlaid atop the anvil + orbiting cyan-gold rune halo
-    const runeSlabG = new THREE.BoxGeometry(0.66, 0.06, 0.32);
-    dummy.position.set(forgeX, forgeY + 1.47, forgeZ);
-    dummy.rotation.set(0, -anvilYaw, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
+    // Heated ember-glowing runic ingot slab resting directly atop the anvil (no floating rings or arches)
+    const runeSlabG = new THREE.BoxGeometry(0.62, 0.06, 0.28);
     const runeSlab = new THREE.Mesh(runeSlabG, this.forgeGlowMat);
     runeSlab.position.set(forgeX, forgeY + 1.47, forgeZ);
     runeSlab.rotation.y = -anvilYaw;
     freezeStaticObject(runeSlab);
+    scene.add(forgePlinth, anvilMesh, runeSlab);
 
-    const forgeRingG = new THREE.TorusGeometry(0.74, 0.045, 5, 18);
-    forgeRingG.rotateX(Math.PI / 2);
-    this.forgeRuneRing = new THREE.Mesh(forgeRingG, this.forgeGlowMat);
-    this.forgeRuneRing.position.set(forgeX, forgeY + 1.62, forgeZ);
-    scene.add(forgePlinth, anvilMesh, runeSlab, this.forgeRuneRing);
-
-    // Wooden signpost grounded cleanly into slope (merged into 1 draw call)
+    // Wooden signpost beside the cobblestone road pointing toward the Watchtower stairs
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5536, roughness: 0.88, flatShading: true });
-    const postX = elowenSite.x - 1.75;
-    const postZ = elowenSite.z + 1.65;
+    const postX = elowenSite.x + 4.5;
+    const postZ = elowenSite.z - 2.1;
     const postY = getTerrainHeight(postX, postZ);
     const postGeom = new THREE.CylinderGeometry(0.08, 0.1, 2.35, 5);
     const boardGeom = new THREE.BoxGeometry(1.15, 0.34, 0.08);
@@ -459,19 +450,36 @@ export class CampNPCs {
     postGeom.dispose();
     boardGeom.dispose();
 
-    // Pooled campfire rising sparks (automatically orbits whichever campfire is nearest)
-    this.sparkPos = new Float32Array(SPARK_COUNT * 3);
-    for (let i = 0; i < SPARK_COUNT; i++) {
+    // Pooled rising sparks: 26 campfire sparks + 16 subtle rising forge embers (1 draw call total!)
+    this.sparkPos = new Float32Array(TOTAL_SPARK_COUNT * 3);
+    this.sparkCol = new Float32Array(TOTAL_SPARK_COUNT * 3);
+    for (let i = 0; i < TOTAL_SPARK_COUNT; i++) {
       this.sparkPhase[i] = Math.random();
+      const idx = i * 3;
+      this.sparkPos[idx + 1] = -999;
+      if (i < CAMP_SPARK_COUNT) {
+        // Warm golden campfire sparks
+        this.sparkCol[idx] = 1.0;
+        this.sparkCol[idx + 1] = 0.72;
+        this.sparkCol[idx + 2] = 0.32;
+      } else {
+        // Subtle glowing amber-orange Runic Forge embers
+        const isAmber = i % 3 !== 0;
+        this.sparkCol[idx] = isAmber ? 1.0 : 0.48;
+        this.sparkCol[idx + 1] = isAmber ? 0.56 : 0.94;
+        this.sparkCol[idx + 2] = isAmber ? 0.18 : 0.96;
+      }
     }
     const sparkGeom = new THREE.BufferGeometry();
     sparkGeom.setAttribute('position', new THREE.BufferAttribute(this.sparkPos, 3));
+    sparkGeom.setAttribute('color', new THREE.BufferAttribute(this.sparkCol, 3));
     const sparkMat = new THREE.PointsMaterial({
       map: particleTexture,
-      color: 0xffc668,
-      size: 0.32,
+      color: 0xffffff,
+      vertexColors: true,
+      size: 0.28,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.88,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -490,46 +498,46 @@ export class CampNPCs {
     rowanRoot.add(rowanFallback);
     scene.add(rowanRoot);
 
-    // Record sculpted Canvas Tent placements across Watchtower, Coastal, and Frostpeak camps
+    // Record sculpted Canvas Tent placements cleanly spaced well apart from NPCs, Forges, and Campfires
     const tentPlacements: Array<[number, number, number, number]> = [
-      [rowanSite.x - 2.35, rowanSite.z + 1.45, 0.45, 1.0],
-      [elowenSite.x + 1.2, elowenSite.z - 2.9, -0.55, 1.05],
-      [frostCampX - 2.4, frostCampZ + 1.1, 0.8, 0.95],
+      [rowanSite.x - 4.1, rowanSite.z + 2.1, 0.55, 0.92],
+      [elowenSite.x - 1.6, elowenSite.z - 5.2, 0.32, 0.9],
+      [frostCampX - 3.6, frostCampZ + 1.8, 0.8, 0.9],
     ];
     for (const [tx, tz, tyaw, tscale] of tentPlacements) {
       const ty = getTerrainHeight(tx, tz);
-      dummy.position.set(tx, ty - 0.14, tz);
+      dummy.position.set(tx, ty - 0.1, tz);
       dummy.rotation.set(0, tyaw, 0);
       dummy.scale.setScalar(tscale);
       dummy.updateMatrix();
       this.tentMatrices.push(dummy.matrix.clone());
-      this.propColliders.push({ x: tx, z: tz, radius: 1.35 * tscale });
-      this.clearZones.push({ x: tx, z: tz, radius: 4.0 });
+      this.propColliders.push({ x: tx, z: tz, radius: 1.45 * tscale });
+      this.clearZones.push({ x: tx, z: tz, radius: 4.4 });
     }
 
     // Fallback A-frame canvas tent (hidden once tent.glb loads)
-    const tentX = rowanSite.x - 2.35;
-    const tentZ = rowanSite.z + 1.45;
+    const tentX = rowanSite.x - 4.1;
+    const tentZ = rowanSite.z + 2.1;
     const tentY = getTerrainHeight(tentX, tentZ);
     const tentMat = new THREE.MeshStandardMaterial({ color: 0xf0e4ca, roughness: 0.85, flatShading: true });
-    const tent = new THREE.Mesh(new THREE.ConeGeometry(1.75, 2.25, 4), tentMat);
-    tent.position.set(tentX, tentY + 0.96 - 0.14, tentZ);
-    tent.rotation.y = 0.45;
-    tent.scale.set(1.1, 1.0, 1.35);
+    const tent = new THREE.Mesh(new THREE.ConeGeometry(1.65, 2.1, 4), tentMat);
+    tent.position.set(tentX, tentY + 0.92 - 0.1, tentZ);
+    tent.rotation.y = 0.55;
+    tent.scale.set(1.05, 1.0, 1.25);
     tent.castShadow = false;
     tent.receiveShadow = true;
     freezeStaticObject(tent);
     scene.add(tent);
     this.fallbackTentMeshes.push(tent);
 
-    // Sculpted Wooden Supply Crates across all 4 camps (instanced once crate.glb loads)
+    // Sculpted Wooden Supply Crates tucked neatly beside tents with zero overlap
     const cratePlacements: Array<[number, number, number, number]> = [
-      [rowanSite.x - 1.35, rowanSite.z - 1.15, 0.25, 1.0],
-      [rowanSite.x - 1.95, rowanSite.z - 0.45, -0.3, 0.78],
-      [elowenSite.x + 2.8, elowenSite.z - 1.1, 0.6, 0.95],
-      [elowenSite.x - 1.35, elowenSite.z - 2.2, -0.2, 0.82],
-      [solSite.x + 2.6, solSite.z - 0.8, 0.4, 0.9],
-      [frostCampX + 2.0, frostCampZ - 1.2, -0.45, 0.92],
+      [rowanSite.x - 2.4, rowanSite.z - 1.4, 0.25, 0.95],
+      [rowanSite.x - 3.1, rowanSite.z - 0.7, -0.3, 0.76],
+      [elowenSite.x + 1.2, elowenSite.z - 4.7, 0.55, 0.9],
+      [elowenSite.x - 4.2, elowenSite.z - 3.8, -0.2, 0.8],
+      [solSite.x + 2.8, solSite.z - 0.9, 0.4, 0.9],
+      [frostCampX + 2.2, frostCampZ - 1.3, -0.45, 0.9],
     ];
     for (const [cx, cz, cyaw, cscale] of cratePlacements) {
       const cy = getTerrainHeight(cx, cz);
@@ -770,7 +778,7 @@ export class CampNPCs {
         mesh.receiveShadow = true;
         mesh.frustumCulled = true;
 
-        // Clone material so each NPC keeps distinct stylized colors without affecting the player
+        // Clone material so each NPC keeps distinct stylized matte colors with zero plastic glare
         const tintMaterial = (srcMat: THREE.Material): THREE.Material => {
           const mat = srcMat.clone();
           if (mat instanceof THREE.MeshStandardMaterial) {
@@ -782,7 +790,10 @@ export class CampNPCs {
             } else if (name.includes('white')) {
               mat.color.setHex(cfg.clothHex);
             }
-            applyFresnelRim(mat, 1.0);
+            mat.roughness = 0.78;
+            mat.metalness = 0.05;
+            mat.envMapIntensity = 0.45;
+            applyFresnelRim(mat, 0.85);
             mat.needsUpdate = true;
           }
           return mat;
@@ -821,11 +832,26 @@ export class CampNPCs {
     const mountInstanced = (
       parts: SubMeshPart[] | undefined,
       matrices: THREE.Matrix4[],
-      fallbacks: THREE.Object3D[]
+      fallbacks: THREE.Object3D[],
+      isTent = false
     ): void => {
       if (!parts || parts.length === 0 || matrices.length === 0) return;
       for (let p = 0; p < parts.length; p++) {
         const part = parts[p];
+        if (isTent && part.material instanceof THREE.MeshStandardMaterial) {
+          part.material.roughness = 0.88;
+          part.material.metalness = 0.0;
+          part.material.side = THREE.DoubleSide;
+          // Lift overly dark tent interior/canvas tones so tents read warmly in sunlight
+          const lum =
+            part.material.color.r * 0.299 +
+            part.material.color.g * 0.587 +
+            part.material.color.b * 0.114;
+          if (lum < 0.22 && !part.material.map) {
+            part.material.color.setHex(0x8a6a4a);
+          }
+          part.material.needsUpdate = true;
+        }
         const inst = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
         inst.castShadow = false;
         inst.receiveShadow = true;
@@ -842,7 +868,7 @@ export class CampNPCs {
       }
     };
 
-    mountInstanced(props.tent, this.tentMatrices, this.fallbackTentMeshes);
+    mountInstanced(props.tent, this.tentMatrices, this.fallbackTentMeshes, true);
     mountInstanced(props.campfire, this.campfireMatrices, this.fallbackCampfireMeshes);
     mountInstanced(props.crate, this.crateMatrices, this.fallbackCrateMeshes);
   }
@@ -1043,15 +1069,12 @@ export class CampNPCs {
       }
     }
 
-    // Distance-culled Runic Forge halo animation (<= 70m)
+    // Distance-culled Runic Forge ingot glow (<= 70m)
     const forgeDx = playerPos.x - this.forgePosition.x;
     const forgeDz = playerPos.z - this.forgePosition.z;
     const nearForge = forgeDx * forgeDx + forgeDz * forgeDz <= FIRE_CULL_DIST_SQ;
-    this.forgeRuneRing.visible = nearForge;
     if (nearForge) {
-      this.forgeRuneRing.rotation.y = elapsedTime * 1.15;
-      this.forgeRuneRing.position.y = this.forgePosition.y + 1.64 + Math.sin(elapsedTime * 2.6) * 0.06;
-      this.forgeGlowMat.emissiveIntensity = 1.9 + nightFactor * 1.4 + Math.sin(elapsedTime * 4.2) * 0.35;
+      this.forgeGlowMat.emissiveIntensity = 1.65 + nightFactor * 1.25 + Math.sin(elapsedTime * 4.2) * 0.28;
     }
 
     // Track nearest campfire for discovery & distance-culled rising sparks (<= 70m)
@@ -1072,28 +1095,56 @@ export class CampNPCs {
     }
 
     const nearFire = nearestFire !== null && nearestDistSq <= FIRE_CULL_DIST_SQ;
-    this.sparks.visible = nearFire;
+    const showSparks = nearFire || nearForge;
+    this.sparks.visible = showSparks;
 
-    if (nearFire && nearestFire) {
-      // Campfire embers pulse brighter at night (zero PointLights)
-      this.embersMat.emissiveIntensity = 1.9 + nightFactor * 1.8 + Math.sin(elapsedTime * 7.5) * 0.35;
-
-      // Rising pooled campfire sparks around the active nearest campfire
+    if (showSparks) {
       const attr = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
-      const ox = nearestFire.position.x;
-      const oy = nearestFire.position.y;
-      const oz = nearestFire.position.z;
-      for (let i = 0; i < SPARK_COUNT; i++) {
-        this.sparkPhase[i] = (this.sparkPhase[i] + dt * (0.42 + (i % 5) * 0.08)) % 1.0;
-        const life = this.sparkPhase[i];
-        const idx = i * 3;
-        const angle = i * 2.3 + elapsedTime * 1.4;
-        const swirl = 0.25 + life * 0.38;
-        arr[idx] = ox + Math.cos(angle) * swirl;
-        arr[idx + 1] = oy + 0.18 + life * 2.35;
-        arr[idx + 2] = oz + Math.sin(angle) * swirl;
+
+      if (nearFire && nearestFire) {
+        // Campfire embers pulse brighter at night (zero PointLights)
+        this.embersMat.emissiveIntensity = 1.9 + nightFactor * 1.8 + Math.sin(elapsedTime * 7.5) * 0.35;
+        const ox = nearestFire.position.x;
+        const oy = nearestFire.position.y;
+        const oz = nearestFire.position.z;
+        for (let i = 0; i < CAMP_SPARK_COUNT; i++) {
+          this.sparkPhase[i] = (this.sparkPhase[i] + dt * (0.42 + (i % 5) * 0.08)) % 1.0;
+          const life = this.sparkPhase[i];
+          const idx = i * 3;
+          const angle = i * 2.3 + elapsedTime * 1.4;
+          const swirl = 0.25 + life * 0.38;
+          arr[idx] = ox + Math.cos(angle) * swirl;
+          arr[idx + 1] = oy + 0.18 + life * 2.35;
+          arr[idx + 2] = oz + Math.sin(angle) * swirl;
+        }
+      } else {
+        for (let i = 0; i < CAMP_SPARK_COUNT; i++) {
+          arr[i * 3 + 1] = -999;
+        }
       }
+
+      if (nearForge) {
+        // Subtle rising amber/cyan forge embers drifting up from the heated Runic Anvil
+        const fx = this.forgePosition.x;
+        const fy = this.forgePosition.y + 1.46;
+        const fz = this.forgePosition.z;
+        for (let i = CAMP_SPARK_COUNT; i < TOTAL_SPARK_COUNT; i++) {
+          this.sparkPhase[i] = (this.sparkPhase[i] + dt * (0.34 + (i % 4) * 0.07)) % 1.0;
+          const life = this.sparkPhase[i];
+          const idx = i * 3;
+          const angle = i * 1.9 + elapsedTime * 1.1;
+          const spread = 0.14 + life * 0.42;
+          arr[idx] = fx + Math.cos(angle) * spread;
+          arr[idx + 1] = fy + life * 1.65;
+          arr[idx + 2] = fz + Math.sin(angle) * spread;
+        }
+      } else {
+        for (let i = CAMP_SPARK_COUNT; i < TOTAL_SPARK_COUNT; i++) {
+          arr[i * 3 + 1] = -999;
+        }
+      }
+
       attr.needsUpdate = true;
     }
   }

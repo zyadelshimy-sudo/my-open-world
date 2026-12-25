@@ -260,6 +260,7 @@ const worldMap = new WorldMap(
   windShards,
   campNpcs,
   treasureChests,
+  watchtower,
   audio,
   (b) => regionBanner.isDiscovered(b),
   (x, y, z) => {
@@ -270,6 +271,84 @@ const worldMap = new WorldMap(
     engine.followTarget(player.position);
   }
 );
+
+// Watchtower Interactive Elevator & Summit Beacon UI Controls
+const ascendTowerBtn = document.getElementById('btn-ascend-tower') as HTMLButtonElement | null;
+const activateBeaconBtn = document.getElementById('btn-activate-beacon') as HTMLButtonElement | null;
+const elevatorEntryScratch = new THREE.Vector3();
+const summitLandScratch = new THREE.Vector3();
+
+const triggerWatchtowerElevator = (): void => {
+  if (player.isOnElevator || orbitCamera.isBeaconSweepActive()) return;
+  audio.ensureUnlocked();
+  watchtower.getElevatorEntryPos(elevatorEntryScratch);
+  watchtower.getSummitLandingPos(summitLandScratch);
+  if (ascendTowerBtn) ascendTowerBtn.hidden = true;
+  player.startTowerElevator(elevatorEntryScratch, summitLandScratch, audio, () => {
+    const faceBeaconYaw = Math.atan2(
+      LANDMARK_X - summitLandScratch.x,
+      LANDMARK_Z - summitLandScratch.z
+    );
+    orbitCamera.alignBehindYaw(faceBeaconYaw, 0.22);
+    combatHud.showBannerToast(
+      'Watchtower Summit',
+      watchtower.isBeaconActivated()
+        ? 'Overlook Balcony · Ready to Plunge'
+        : 'Activate the Windcrest Beacon Pedestal',
+      false
+    );
+  });
+};
+
+const triggerWatchtowerBeacon = (): void => {
+  if (watchtower.isBeaconActivated() || orbitCamera.isBeaconSweepActive()) return;
+  audio.ensureUnlocked();
+  watchtower.activateBeacon();
+  if (activateBeaconBtn) activateBeaconBtn.hidden = true;
+  audio.playBeaconActivate();
+  nativeBridge.hapticSuccess();
+  enemyManager.spawnHealBurst(player.position);
+  enemyManager.spawnWindBurst(player.position, 22);
+  orbitCamera.startBeaconSweep(
+    LANDMARK_X,
+    watchtower.getSummitFloorY(),
+    LANDMARK_Z,
+    4.0
+  );
+  combatHud.showBannerToast(
+    'Windcrest Beacon Synchronized',
+    'Wind Shards, Treasure Chests & Summit Fast Travel Unlocked!',
+    false
+  );
+  saveManager.flushActiveSlot();
+};
+
+if (ascendTowerBtn) {
+  ascendTowerBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    triggerWatchtowerElevator();
+  });
+}
+
+if (activateBeaconBtn) {
+  activateBeaconBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    triggerWatchtowerBeacon();
+  });
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.code !== 'KeyF') return;
+  const target = e.target as HTMLElement | null;
+  if (target && (target.closest('dialog[open]') || target.tagName === 'INPUT' || target.tagName === 'BUTTON')) {
+    return;
+  }
+  if (ascendTowerBtn && !ascendTowerBtn.hidden) {
+    triggerWatchtowerElevator();
+  } else if (activateBeaconBtn && !activateBeaconBtn.hidden) {
+    triggerWatchtowerBeacon();
+  }
+});
 
 // Hit-stop micro-pause timer (35ms on melee impact for tactile action feel)
 let hitStopTimer = 0;
@@ -301,6 +380,7 @@ player.setCombatCallbacks({
   },
   onDiveLand: (origin) => {
     enemyManager.handleDiveLand(origin);
+    orbitCamera.addShake(0.3);
     if (stormBoss.isActive()) {
       stormBoss.handleDiveLand(
         origin,
@@ -312,6 +392,9 @@ player.setCombatCallbacks({
   onGustBlast: (origin, dirX, dirY, dirZ) =>
     enemyManager.spawnGustBlast(origin, dirX, dirY, dirZ),
   onDodgeDust: (origin) => enemyManager.spawnDodgeDust(origin),
+  onSlideSparks: (origin) => enemyManager.spawnSlideSparks(origin),
+  onWindBurst: (origin, count) => enemyManager.spawnWindBurst(origin, count),
+  onLandingDip: (strength) => orbitCamera.triggerLandingDip(strength),
   onPlayerDamaged: (health, maxHealth) => {
     combatHud.syncHearts(health, maxHealth, 'damage');
     orbitCamera.addShake(0.24);
@@ -927,6 +1010,7 @@ const getTrialGatePos = (
 engine.start((dt, elapsed) => {
   const onTitle = titleScreen.isActive();
   const inFlyIn = orbitCamera.isFlyInActive();
+  const inBeaconSweep = orbitCamera.isBeaconSweepActive();
   const inPhoto = photoModeActive;
 
   const modalPaused =
@@ -938,7 +1022,7 @@ engine.start((dt, elapsed) => {
     journalModal.isOpen() ||
     victoryModal.isOpen();
 
-  const simPaused = modalPaused || onTitle || inFlyIn || inPhoto;
+  const simPaused = modalPaused || onTitle || inFlyIn || inPhoto || inBeaconSweep;
 
   // Victory Sunrise Watchtower Orbit Cutscene timer
   const inVictoryCutscene = victoryCutsceneTimer > 0;
@@ -987,9 +1071,17 @@ engine.start((dt, elapsed) => {
     }
   }
 
-  // Always update camera when on Title Screen, Fly-In, Photo Mode, or active gameplay
+  // Always update camera when on Title Screen, Fly-In, Beacon Sweep, Photo Mode, or active gameplay
   if (!modalPaused || onTitle) {
-    orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
+    orbitCamera.update(
+      engine.camera,
+      player.position,
+      player.isGliding,
+      player.isDashing,
+      dt,
+      player.isSprinting || player.isSliding,
+      player.isDiveAttacking
+    );
   }
 
   // Feed Storm Guardian twilight storm tint & lightning sky flashes into DayNightCycle (zero PointLights)
@@ -1046,6 +1138,25 @@ engine.start((dt, elapsed) => {
     }
   }
 
+  const uiBusy =
+    simPaused ||
+    player.isRespawning ||
+    player.isOnElevator ||
+    inVictoryCutscene ||
+    stormBoss.isActive() ||
+    glideTrials.isActive();
+
+  const atTowerElevator = !uiBusy && watchtower.isPlayerAtElevator(player.position);
+  const nearTowerBeacon =
+    !uiBusy && !watchtower.isBeaconActivated() && watchtower.isPlayerNearBeacon(player.position);
+
+  if (ascendTowerBtn && ascendTowerBtn.hidden === atTowerElevator) {
+    ascendTowerBtn.hidden = !atTowerElevator;
+  }
+  if (activateBeaconBtn && activateBeaconBtn.hidden === nearTowerBeacon) {
+    activateBeaconBtn.hidden = !nearTowerBeacon;
+  }
+
   const focusPos = onTitle ? watchtower.worldPosition : player.position;
   chunkManager.syncGrassEnvironment(
     engine.fog.color,
@@ -1057,7 +1168,7 @@ engine.start((dt, elapsed) => {
   );
   engine.followTarget(focusPos);
   chunkManager.update(focusPos, elapsed);
-  watchtower.update(focusPos, elapsed, nf);
+  watchtower.update(focusPos, elapsed, nf, atTowerElevator);
   campNpcs.update(focusPos, engine.camera, dt, elapsed, nf);
   biomeLandmarks.update(focusPos, elapsed, nf);
   landmarkPuzzles.update(player.position, dt, elapsed, nf, simPaused);
@@ -1069,14 +1180,14 @@ engine.start((dt, elapsed) => {
     watchtower.worldPosition.y,
     storyManager.state.stormSealAwakened,
     storyManager.state.bossDefeated,
-    simPaused || player.isRespawning || inVictoryCutscene || glideTrials.isActive()
+    simPaused || player.isRespawning || player.isOnElevator || inVictoryCutscene || glideTrials.isActive()
   );
   glideTrials.update(
     player.position,
     player.isGrounded,
     simDt,
     elapsed,
-    simPaused || player.isRespawning || inVictoryCutscene || stormBoss.isActive()
+    simPaused || player.isRespawning || player.isOnElevator || inVictoryCutscene || stormBoss.isActive()
   );
 
   // Keep clouds, fireflies/pollen/snow, soaring birds, and water ripples alive on Title Screen & Photo Mode
@@ -1086,8 +1197,6 @@ engine.start((dt, elapsed) => {
   windShards.update(focusPos, orbitCamera.yaw, dt, elapsed, nf);
   waterEffects.update(dt);
 
-  const uiBusy =
-    simPaused || player.isRespawning || inVictoryCutscene || stormBoss.isActive() || glideTrials.isActive();
   const nearbyNpc = uiBusy ? null : campNpcs.getNearbyNpc(player.position, 4.5);
   questSystem.update(
     nearbyNpc,

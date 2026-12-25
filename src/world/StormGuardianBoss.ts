@@ -634,9 +634,15 @@ export class StormGuardianBoss {
       return;
     }
 
-    const dx = playerPos.x - LANDMARK_X;
-    const dz = playerPos.z - LANDMARK_Z;
-    const nearSeal = dx * dx + dz * dz <= 7.8 * 7.8 && playerPos.y >= watchtowerGroundY + 1.1;
+    const sealX = LANDMARK_X + 2.85;
+    const sealZ = LANDMARK_Z - 2.45;
+    const summitY = watchtowerGroundY + 17.20;
+    const dx = playerPos.x - sealX;
+    const dz = playerPos.z - sealZ;
+    const nearSeal =
+      dx * dx + dz * dz <= 3.6 * 3.6 &&
+      playerPos.y >= summitY - 1.5 &&
+      playerPos.y <= summitY + 4.5;
     this.canChallengeNow = nearSeal;
     if (this.challengeBtn.hidden === nearSeal) {
       this.challengeBtn.hidden = !nearSeal;

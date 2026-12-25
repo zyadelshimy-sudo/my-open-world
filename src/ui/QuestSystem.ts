@@ -1,5 +1,6 @@
 import { CampNPCs, type CampNpcInfo, type NpcId } from '../world/CampNPCs';
 import { AudioManager } from '../audio/AudioManager';
+import { nativeBridge } from '../native/NativeBridge';
 
 const STORAGE_KEY = 'windcrest_quests_v1';
 
@@ -271,6 +272,7 @@ export class QuestSystem {
       this.state.elowen = 'completed';
       this.state.goldenTrail = true;
       this.audio.playShardPickup(this.totalShards, this.totalShards);
+      nativeBridge.hapticSuccess();
       this.saveState();
       this.onRewardsChanged?.(this.state);
     } else if (this.pendingAction === 'accept_rowan') {
@@ -281,6 +283,7 @@ export class QuestSystem {
       this.state.rowan = 'completed';
       this.state.glideBoost = true;
       this.audio.playShardPickup(this.totalShards, this.totalShards);
+      nativeBridge.hapticSuccess();
       this.saveState();
       this.onRewardsChanged?.(this.state);
     } else if (this.pendingAction === 'accept_sol') {
@@ -290,6 +293,7 @@ export class QuestSystem {
     } else if (this.pendingAction === 'claim_sol') {
       this.state.sol = 'completed';
       this.audio.playSolarCrownChime();
+      nativeBridge.hapticSuccess();
       this.saveState();
       this.onRewardsChanged?.(this.state);
     }
@@ -297,7 +301,8 @@ export class QuestSystem {
     this.closeDialogue();
   }
 
-  private closeDialogue(): void {
+  public closeDialogue(): void {
+    if (this.dialogEl.hidden) return;
     this.dialogEl.hidden = true;
     this.activeNpcId = null;
     void this.activeNpcId;

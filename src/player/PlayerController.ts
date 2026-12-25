@@ -9,6 +9,7 @@ import { BiomeLandmarks } from '../world/BiomeLandmarks';
 import { LandmarkPuzzles } from '../world/LandmarkPuzzles';
 import { WaterEffects } from '../world/WaterEffects';
 import { AudioManager, type SurfaceType } from '../audio/AudioManager';
+import { nativeBridge } from '../native/NativeBridge';
 import { CharacterMesh } from './CharacterMesh';
 
 const WALK_SPEED = 5.4;
@@ -49,6 +50,7 @@ export class PlayerController {
   private airTime = 0;
   private wasGrounded = true;
   private wasGliding = false;
+  private wasInUpdraft = false;
   private stepTimer = 0;
   private rippleTimer = 0;
   private turnBank = 0;
@@ -70,6 +72,7 @@ export class PlayerController {
     this.isGrounded = true;
     this.isGliding = false;
     this.isDashing = false;
+    this.wasInUpdraft = false;
     this.currentGlideDuration = 0;
     this.stamina = 1.0;
     this.isExhausted = false;
@@ -115,6 +118,7 @@ export class PlayerController {
         this.isGliding = false;
         this.airTime = 0;
         audio.playJump();
+        nativeBridge.hapticLight();
       } else if (this.airTime > 0.16 && !this.isExhausted) {
         this.isGliding = !this.isGliding;
       }
@@ -134,6 +138,7 @@ export class PlayerController {
           this.velocity.x = dirX * DASH_SPEED;
           this.velocity.z = dirZ * DASH_SPEED;
           audio.playDash();
+          nativeBridge.hapticLight();
         }
       } else if (!this.isExhausted || this.isGliding) {
         this.isGliding = !this.isGliding;
@@ -195,7 +200,13 @@ export class PlayerController {
 
     // Thermal updraft lift ascending Frostpeak Summit
     const updraft = biomeLandmarks.getUpdraftLift(this.position);
-    if (updraft > 0) {
+    const inUpdraft = updraft > 0;
+    if (inUpdraft && !this.wasInUpdraft) {
+      nativeBridge.hapticMedium();
+    }
+    this.wasInUpdraft = inUpdraft;
+
+    if (inUpdraft) {
       this.velocity.y = damp(this.velocity.y, this.isGliding ? updraft : updraft * 0.55, 6.5, dt);
       this.isGrounded = false;
     } else if (this.isGliding) {
@@ -239,10 +250,13 @@ export class PlayerController {
       }
     }
 
-    if (this.isGrounded && !this.wasGrounded && inWater && prevFallSpeed > 2.2) {
-      const strength = clamp(prevFallSpeed / 9.5, 0.7, 1.35);
-      waterEffects.spawnSplash(this.position.x, this.position.z, strength);
-      audio.playWaterSplash(strength);
+    if (this.isGrounded && !this.wasGrounded && prevFallSpeed > 2.2) {
+      nativeBridge.hapticMedium();
+      if (inWater) {
+        const strength = clamp(prevFallSpeed / 9.5, 0.7, 1.35);
+        waterEffects.spawnSplash(this.position.x, this.position.z, strength);
+        audio.playWaterSplash(strength);
+      }
     }
 
     const heightAboveFloor = Math.max(0, this.position.y - floorY);

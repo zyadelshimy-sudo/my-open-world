@@ -15,6 +15,7 @@ export interface SettingsState {
   quality: GraphicsQuality;
   sensitivity: number;
   showFpsBadge: boolean;
+  haptics: boolean;
 }
 
 export interface CosmeticUnlocks {
@@ -34,13 +35,14 @@ export interface SettingsCallbacks {
 /**
  * Compact glassmorphic Settings modal built on native <dialog> with light-dismiss
  * (`closedby="any"` + Safari fallback), Graphics Quality presets, Camera Sensitivity,
- * Show FPS Badge toggle, unlocked glider cosmetics, and two-step Reset Progress confirmation.
+ * Show FPS Badge toggle, Haptics toggle, unlocked glider cosmetics, and two-step Reset Progress confirmation.
  */
 export class SettingsModal {
   public state: SettingsState = {
     quality: 'balanced',
     sensitivity: 1.0,
     showFpsBadge: true,
+    haptics: true,
   };
 
   private readonly dialog: HTMLDialogElement;
@@ -50,6 +52,7 @@ export class SettingsModal {
   private readonly sensSlider: HTMLInputElement;
   private readonly sensValueEl: HTMLElement;
   private readonly fpsCheckbox: HTMLInputElement;
+  private readonly hapticsCheckbox: HTMLInputElement;
 
   private readonly cosmeticsSection: HTMLElement;
   private readonly trailBtns: HTMLButtonElement[];
@@ -78,6 +81,7 @@ export class SettingsModal {
     this.sensSlider = document.getElementById('settings-sensitivity') as HTMLInputElement;
     this.sensValueEl = document.getElementById('settings-sensitivity-val')!;
     this.fpsCheckbox = document.getElementById('settings-fps-toggle') as HTMLInputElement;
+    this.hapticsCheckbox = document.getElementById('settings-haptics-toggle') as HTMLInputElement;
 
     this.cosmeticsSection = document.getElementById('settings-cosmetics')!;
     this.trailBtns = Array.from(
@@ -194,6 +198,13 @@ export class SettingsModal {
       this.callbacks.onSettingsChanged(this.state);
     });
 
+    this.hapticsCheckbox.addEventListener('change', () => {
+      this.state.haptics = this.hapticsCheckbox.checked;
+      this.audio.playDialogueBlip(false);
+      this.saveSettings();
+      this.callbacks.onSettingsChanged(this.state);
+    });
+
     for (const btn of this.trailBtns) {
       btn.addEventListener('click', () => {
         if (btn.disabled) return;
@@ -251,6 +262,7 @@ export class SettingsModal {
     this.sensSlider.value = this.state.sensitivity.toFixed(1);
     this.sensValueEl.textContent = `${this.state.sensitivity.toFixed(1)}x`;
     this.fpsCheckbox.checked = this.state.showFpsBadge;
+    this.hapticsCheckbox.checked = this.state.haptics;
   }
 
   private loadSettings(): void {
@@ -270,6 +282,9 @@ export class SettingsModal {
       }
       if (typeof parsed.showFpsBadge === 'boolean') {
         this.state.showFpsBadge = parsed.showFpsBadge;
+      }
+      if (typeof parsed.haptics === 'boolean') {
+        this.state.haptics = parsed.haptics;
       }
     } catch {
       // Ignore storage errors

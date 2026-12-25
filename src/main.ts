@@ -25,7 +25,11 @@ import { QuestSystem } from './ui/QuestSystem';
 import { WorldMap } from './ui/WorldMap';
 import { RegionBanner } from './ui/RegionBanner';
 import { SettingsModal } from './ui/SettingsModal';
+import { PauseMenu } from './ui/PauseMenu';
+import { nativeBridge } from './native/NativeBridge';
 import * as THREE from 'three';
+
+nativeBridge.init();
 
 const COSMETICS_STORAGE_KEY = 'windcrest_cosmetics_v1';
 
@@ -123,6 +127,7 @@ const settingsModal = new SettingsModal(audio, {
     watchtower.setCastShadow(s.quality === 'high');
     orbitCamera.sensitivity = s.sensitivity;
     statsBadge.setVisible(s.showFpsBadge);
+    nativeBridge.setHapticsEnabled(s.haptics);
   },
   onTrailSelected: (style) => {
     cosmeticPrefs.trailStyle = style;
@@ -134,6 +139,33 @@ const settingsModal = new SettingsModal(audio, {
     saveCosmeticPrefs(cosmeticPrefs);
     applyCosmetics();
   },
+});
+
+const pauseMenu = new PauseMenu(audio, {
+  onOpenSettings: () => {
+    settingsModal.open();
+  },
+  onExitApp: () => {
+    if (!nativeBridge.exitApp()) {
+      pauseMenu.close();
+    }
+  },
+});
+
+nativeBridge.registerBackButton(() => {
+  if (settingsModal.isOpen()) {
+    settingsModal.close();
+    return;
+  }
+  if (worldMap.isOpen()) {
+    worldMap.setOpen(false);
+    return;
+  }
+  if (questSystem.isDialogueOpen()) {
+    questSystem.closeDialogue();
+    return;
+  }
+  pauseMenu.toggle();
 });
 
 function applyCosmetics(): void {
@@ -200,6 +232,7 @@ windShards.setOnCollect((collected, total) => {
   shardCountTextEl.textContent = `${collected} / ${total}`;
   if (!initialSync && collected > 0) {
     audio.playShardPickup(collected, total);
+    nativeBridge.hapticSuccess();
     shardCounterEl.classList.add('is-pulse');
     window.clearTimeout(pulseTimeout);
     pulseTimeout = window.setTimeout(() => {
@@ -258,7 +291,11 @@ const frostFogTint = new THREE.Color(0xc8dce8);
 let lastNightIconState = false;
 
 engine.start((dt, elapsed) => {
-  const paused = worldMap.isOpen() || questSystem.isDialogueOpen() || settingsModal.isOpen();
+  const paused =
+    worldMap.isOpen() ||
+    questSystem.isDialogueOpen() ||
+    settingsModal.isOpen() ||
+    pauseMenu.isOpen();
 
   if (!paused) {
     input.update();

@@ -218,6 +218,11 @@
             <input id="settings-fps-toggle" type="checkbox" class="settings-switch" checked />
           </label>
 
+          <label class="settings-toggle-row" for="settings-haptics-toggle">
+            <span class="settings-label">Haptics</span>
+            <input id="settings-haptics-toggle" type="checkbox" class="settings-switch" checked />
+          </label>
+
           <div id="settings-cosmetics" class="settings-cosmetics" hidden>
             <span class="settings-label">Glider Cosmetics</span>
             <div class="settings-segmented" role="group" aria-label="Wingtip Trail Style">
@@ -246,6 +251,25 @@
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      </dialog>
+
+      <!-- Sleek Lightweight Pause Menu (Native <dialog> with light-dismiss) -->
+      <dialog id="pause-modal" closedby="any" aria-labelledby="pause-title">
+        <div class="pause-panel">
+          <h1 id="pause-title" class="pause-title">Windcrest</h1>
+          <p class="pause-subtitle">Paused</p>
+          <div class="pause-actions">
+            <button id="pause-resume" type="button" class="pause-btn pause-btn--primary" autofocus>
+              Resume
+            </button>
+            <button id="pause-settings" type="button" class="pause-btn">
+              Settings
+            </button>
+            <button id="pause-exit" type="button" class="pause-btn pause-btn--danger">
+              Exit App
+            </button>
           </div>
         </div>
       </dialog>

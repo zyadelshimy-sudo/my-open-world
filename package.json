@@ -9,9 +9,15 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/haptics": "^7.0.5",
+    "@capacitor/status-bar": "^7.0.6",
     "three": "^0.172.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^7.6.11",
     "@types/three": "^0.172.0",
     "typescript": "^5.7.3",
     "vite": "^6.0.7"

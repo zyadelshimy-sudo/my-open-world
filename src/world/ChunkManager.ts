@@ -6,13 +6,18 @@ import { createGrassMaterial } from '../shaders/grassShader';
 import { FOG_COLOR, FOG_DENSITY, FOG_DENSITY_PERFORMANCE, SUN_DIRECTION } from '../core/Engine';
 import { freezeStaticObject } from '../core/GeometryMerge';
 import {
+  getBiomeAt,
   getTerrainHeight,
   getTerrainSlope,
   getTrailFactor,
+  FROSTPEAK_X,
+  FROSTPEAK_Z,
   LANDMARK_X,
   LANDMARK_Z,
   SPAWN_X,
   SPAWN_Z,
+  SUNSTONE_X,
+  SUNSTONE_Z,
   WATER_LEVEL,
   sampleTerrainColor,
 } from './TerrainNoise';
@@ -32,12 +37,30 @@ const MAX_ACTIVE_CHUNKS = (CHUNK_GRID_RADIUS * 2 + 1) ** 2; // 25
 const TERRAIN_SEGMENTS = 24;
 
 // Per-chunk instance caps (global pool size = cap * 25 chunks)
-const MAX_TREES_PER_CHUNK = 6;
-const MAX_BOULDERS_PER_CHUNK = 6;
-const MAX_BUSHES_PER_CHUNK = 5;
-const MAX_RUINS_PER_CHUNK = 2;
+const MAX_PINE_PER_CHUNK = 4;
+const MAX_OAK_PER_CHUNK = 4;
+const MAX_SNOW_PINE_PER_CHUNK = 6;
+const MAX_BOULDER_PER_CHUNK = 5;
+const MAX_DESERT_ROCK_PER_CHUNK = 5;
+const MAX_ICE_ROCK_PER_CHUNK = 5;
+const MAX_BUSH_PER_CHUNK = 5;
+const MAX_CACTUS_PER_CHUNK = 5;
+const MAX_RUIN_PER_CHUNK = 2;
+const MAX_ARCH_PER_CHUNK = 1;
 const MAX_GRASS_PER_CHUNK = 140;
 const MAX_FLOWERS_PER_CHUNK = 24;
+
+export type SculptedPoolKind =
+  | 'tree'
+  | 'oak'
+  | 'snow_pine'
+  | 'boulder'
+  | 'desert_rock'
+  | 'ice_rock'
+  | 'bush'
+  | 'cactus'
+  | 'ruin'
+  | 'ruin_arch';
 
 export interface CircleCollider {
   x: number;
@@ -52,6 +75,7 @@ interface ActiveChunk {
   slot: number;
   mesh: THREE.Mesh;
   colliders: CircleCollider[];
+  counts: Record<SculptedPoolKind, number>;
 }
 
 interface PendingCoord {
@@ -61,13 +85,13 @@ interface PendingCoord {
   distSq: number;
 }
 
-/**
- * Streams 64×64-unit terrain chunks in a 5×5 grid around the player.
- * - Stores per-chunk `{ x, z, radius }` colliders for every tree trunk, boulder, and ruin
- *   and removes them cleanly when the chunk unloads.
- * - Supports hot-swapping procedural fallback pools for real sculpted CC0 `.glb` submeshes
- *   rendered via `THREE.InstancedMesh` so draw calls stay well under 100.
- */
+interface PoolBucket {
+  capPerChunk: number;
+  meshes: THREE.InstancedMesh[];
+  matrices: THREE.Matrix4[];
+  activeTotal: number;
+}
+
 function createLambertEquivalent(mat: THREE.Material): THREE.Material {
   if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
   return new THREE.MeshLambertMaterial({
@@ -85,6 +109,26 @@ function createLambertEquivalent(mat: THREE.Material): THREE.Material {
   });
 }
 
+const POOL_KINDS: readonly SculptedPoolKind[] = [
+  'tree',
+  'oak',
+  'snow_pine',
+  'boulder',
+  'desert_rock',
+  'ice_rock',
+  'bush',
+  'cactus',
+  'ruin',
+  'ruin_arch',
+];
+
+/**
+ * Streams 64×64-unit terrain chunks in a 5×5 grid around the player.
+ * - Renders distinct biome-specific foliage & rock props via `THREE.InstancedMesh`
+ *   with `matrixAutoUpdate = false`, solid circle colliders, and automatic visibility culling
+ *   for out-of-biome pools (0 draw calls when no chunks in that biome are loaded).
+ * - Hot-swaps procedural fallbacks for bundled CC0 `.glb` submeshes seamlessly.
+ */
 export class ChunkManager {
   private readonly scene: THREE.Scene;
   private readonly terrainMaterialStandard: THREE.MeshStandardMaterial;
@@ -100,22 +144,11 @@ export class ChunkManager {
   private readonly geometryPool: THREE.BufferGeometry[] = [];
   private readonly pendingQueue: PendingCoord[] = [];
   private readonly desiredKeys = new Set<string>();
+  private extraClearZones: CircleCollider[] = [];
 
-  // Saved transform matrices for each prop category so GLB swaps reuse exact placement
-  private readonly treeCountTotal = MAX_ACTIVE_CHUNKS * MAX_TREES_PER_CHUNK;
-  private readonly boulderCountTotal = MAX_ACTIVE_CHUNKS * MAX_BOULDERS_PER_CHUNK;
-  private readonly bushCountTotal = MAX_ACTIVE_CHUNKS * MAX_BUSHES_PER_CHUNK;
-
-  private treePools: THREE.InstancedMesh[] = [];
-  private boulderPools: THREE.InstancedMesh[] = [];
-  private bushPools: THREE.InstancedMesh[] = [];
-  private readonly ruins: THREE.InstancedMesh;
+  private readonly buckets: Record<SculptedPoolKind, PoolBucket>;
   private readonly grass: THREE.InstancedMesh;
   private readonly wildflowers: THREE.InstancedMesh;
-
-  private readonly treeMatrices: THREE.Matrix4[] = [];
-  private readonly boulderMatrices: THREE.Matrix4[] = [];
-  private readonly bushMatrices: THREE.Matrix4[] = [];
 
   private readonly grassUniforms: {
     uTime: { value: number };
@@ -130,28 +163,11 @@ export class ChunkManager {
   private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
   private readonly scratchColor = new THREE.Color();
   private readonly whiteColor = new THREE.Color(0xffffff);
-  private readonly canopyPalette = [
-    new THREE.Color(0x5da446),
-    new THREE.Color(0x74b247),
-    new THREE.Color(0x88b849),
-    new THREE.Color(0x4f9246),
-    new THREE.Color(0xcfa046),
-  ];
-  private readonly bushPalette = [
-    new THREE.Color(0x559642),
-    new THREE.Color(0x70a947),
-    new THREE.Color(0x8bb44e),
-  ];
   private readonly grassPalette = [
     new THREE.Color(0x69a44b),
     new THREE.Color(0x7fb04c),
     new THREE.Color(0x95bc50),
     new THREE.Color(0x5c9846),
-  ];
-  private readonly boulderPalette = [
-    new THREE.Color(0xb9a892),
-    new THREE.Color(0x9da085),
-    new THREE.Color(0xc8b9a2),
   ];
   private readonly flowerPalette = [
     new THREE.Color(0xfce36d),
@@ -171,7 +187,7 @@ export class ChunkManager {
       vertexColors: true,
       map: textures.terrainDetailMap,
       bumpMap: textures.terrainBump,
-      bumpScale: 0.08,
+      bumpScale: 0.09,
       roughness: 0.92,
       metalness: 0.0,
     });
@@ -184,13 +200,10 @@ export class ChunkManager {
       this.freeSlots.push(i);
     }
 
-    for (let i = 0; i < this.treeCountTotal; i++) this.treeMatrices.push(this.zeroMatrix.clone());
-    for (let i = 0; i < this.boulderCountTotal; i++) this.boulderMatrices.push(this.zeroMatrix.clone());
-    for (let i = 0; i < this.bushCountTotal; i++) this.bushMatrices.push(this.zeroMatrix.clone());
-
-    // Initial lightweight procedural pools (automatically replaced once .glb files finish loading)
+    // Lightweight procedural fallback pools (automatically replaced once bundled .glb files finish loading)
     const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
     const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, flatShading: true });
+    const snowCanopyMat = new THREE.MeshStandardMaterial({ color: 0xd2e4ec, roughness: 0.86, flatShading: true });
     const rockMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.stoneMap,
@@ -199,6 +212,18 @@ export class ChunkManager {
       roughness: 0.92,
       flatShading: true,
     });
+    const desertRockMat = new THREE.MeshStandardMaterial({
+      color: 0xc97448,
+      map: textures.stoneMap,
+      roughness: 0.92,
+      flatShading: true,
+    });
+    const iceRockMat = new THREE.MeshStandardMaterial({
+      color: 0xb6cad8,
+      roughness: 0.85,
+      flatShading: true,
+    });
+    const cactusMat = new THREE.MeshStandardMaterial({ color: 0x4b8d56, roughness: 0.86, flatShading: true });
     const ruinMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.stoneMap,
@@ -213,23 +238,64 @@ export class ChunkManager {
     const grassShader = createGrassMaterial(SUN_DIRECTION, FOG_COLOR, FOG_DENSITY);
     this.grassUniforms = grassShader.uniforms;
 
-    this.treePools = [
-      this.createInstancedPool(createTreeTrunkGeometry(), trunkMat, this.treeCountTotal, true, true),
-      this.createInstancedPool(createTreeCanopyGeometry(), canopyMat, this.treeCountTotal, true, true),
-    ];
-    this.boulderPools = [
-      this.createInstancedPool(createBoulderGeometry(), rockMat, this.boulderCountTotal, false, true),
-    ];
-    this.bushPools = [
-      this.createInstancedPool(createBushGeometry(), canopyMat.clone(), this.bushCountTotal, false, true),
-    ];
-    this.ruins = this.createInstancedPool(
-      createRuinGeometry(),
-      ruinMat,
-      MAX_ACTIVE_CHUNKS * MAX_RUINS_PER_CHUNK,
-      true,
-      true
-    );
+    const makeBucket = (cap: number, meshes: THREE.InstancedMesh[]): PoolBucket => {
+      const total = MAX_ACTIVE_CHUNKS * cap;
+      const matrices: THREE.Matrix4[] = [];
+      for (let i = 0; i < total; i++) matrices.push(this.zeroMatrix.clone());
+      for (const m of meshes) {
+        m.visible = false;
+        const stdMat = m.material as THREE.Material;
+        this.poolMaterialPairs.set(m, {
+          standard: stdMat,
+          lambert: createLambertEquivalent(stdMat),
+        });
+        this.scene.add(m);
+      }
+      return { capPerChunk: cap, meshes, matrices, activeTotal: 0 };
+    };
+
+    const cactusFallbackGeom = new THREE.CylinderGeometry(0.24, 0.28, 2.2, 6);
+    cactusFallbackGeom.translate(0, 1.1, 0);
+
+    const archFallbackGeom = new THREE.TorusGeometry(2.0, 0.42, 5, 10, Math.PI);
+    archFallbackGeom.translate(0, 2.0, 0);
+
+    this.buckets = {
+      tree: makeBucket(MAX_PINE_PER_CHUNK, [
+        this.createInstancedPool(createTreeTrunkGeometry(), trunkMat, MAX_ACTIVE_CHUNKS * MAX_PINE_PER_CHUNK, true, true),
+        this.createInstancedPool(createTreeCanopyGeometry(), canopyMat, MAX_ACTIVE_CHUNKS * MAX_PINE_PER_CHUNK, true, true),
+      ]),
+      oak: makeBucket(MAX_OAK_PER_CHUNK, [
+        this.createInstancedPool(createTreeTrunkGeometry(), trunkMat.clone(), MAX_ACTIVE_CHUNKS * MAX_OAK_PER_CHUNK, true, true),
+        this.createInstancedPool(createTreeCanopyGeometry(), canopyMat.clone(), MAX_ACTIVE_CHUNKS * MAX_OAK_PER_CHUNK, true, true),
+      ]),
+      snow_pine: makeBucket(MAX_SNOW_PINE_PER_CHUNK, [
+        this.createInstancedPool(createTreeTrunkGeometry(), trunkMat.clone(), MAX_ACTIVE_CHUNKS * MAX_SNOW_PINE_PER_CHUNK, true, true),
+        this.createInstancedPool(createTreeCanopyGeometry(), snowCanopyMat, MAX_ACTIVE_CHUNKS * MAX_SNOW_PINE_PER_CHUNK, true, true),
+      ]),
+      boulder: makeBucket(MAX_BOULDER_PER_CHUNK, [
+        this.createInstancedPool(createBoulderGeometry(), rockMat, MAX_ACTIVE_CHUNKS * MAX_BOULDER_PER_CHUNK, false, true),
+      ]),
+      desert_rock: makeBucket(MAX_DESERT_ROCK_PER_CHUNK, [
+        this.createInstancedPool(createBoulderGeometry(), desertRockMat, MAX_ACTIVE_CHUNKS * MAX_DESERT_ROCK_PER_CHUNK, false, true),
+      ]),
+      ice_rock: makeBucket(MAX_ICE_ROCK_PER_CHUNK, [
+        this.createInstancedPool(createBoulderGeometry(), iceRockMat, MAX_ACTIVE_CHUNKS * MAX_ICE_ROCK_PER_CHUNK, false, true),
+      ]),
+      bush: makeBucket(MAX_BUSH_PER_CHUNK, [
+        this.createInstancedPool(createBushGeometry(), canopyMat.clone(), MAX_ACTIVE_CHUNKS * MAX_BUSH_PER_CHUNK, false, true),
+      ]),
+      cactus: makeBucket(MAX_CACTUS_PER_CHUNK, [
+        this.createInstancedPool(cactusFallbackGeom, cactusMat, MAX_ACTIVE_CHUNKS * MAX_CACTUS_PER_CHUNK, false, true),
+      ]),
+      ruin: makeBucket(MAX_RUIN_PER_CHUNK, [
+        this.createInstancedPool(createRuinGeometry(), ruinMat, MAX_ACTIVE_CHUNKS * MAX_RUIN_PER_CHUNK, false, true),
+      ]),
+      ruin_arch: makeBucket(MAX_ARCH_PER_CHUNK, [
+        this.createInstancedPool(archFallbackGeom, ruinMat.clone(), MAX_ACTIVE_CHUNKS * MAX_ARCH_PER_CHUNK, false, true),
+      ]),
+    };
+
     this.grass = this.createInstancedPool(
       createGrassTuftGeometry(),
       grassShader.material,
@@ -244,29 +310,20 @@ export class ChunkManager {
       false,
       false
     );
+    this.poolMaterialPairs.set(this.wildflowers, {
+      standard: flowerMat,
+      lambert: createLambertEquivalent(flowerMat),
+    });
 
-    for (const pool of [
-      ...this.treePools,
-      ...this.boulderPools,
-      ...this.bushPools,
-      this.ruins,
-      this.wildflowers,
-    ]) {
-      const stdMat = pool.material as THREE.Material;
-      this.poolMaterialPairs.set(pool, {
-        standard: stdMat,
-        lambert: createLambertEquivalent(stdMat),
-      });
-    }
+    this.scene.add(this.grass, this.wildflowers);
+  }
 
-    this.scene.add(
-      ...this.treePools,
-      ...this.boulderPools,
-      ...this.bushPools,
-      this.ruins,
-      this.grass,
-      this.wildflowers
-    );
+  /**
+   * Registers world-space exclusion circles (chests, camps, forge) so random chunk props
+   * never spawn inside interactive points of interest.
+   */
+  public setExtraClearZones(zones: ReadonlyArray<CircleCollider>): void {
+    this.extraClearZones = zones.map((z) => ({ x: z.x, z: z.z, radius: z.radius }));
   }
 
   /**
@@ -274,18 +331,16 @@ export class ChunkManager {
    * while preserving every already-streamed chunk's exact transform matrices.
    */
   public applySculptedPool(
-    kind: 'tree' | 'boulder' | 'bush',
+    kind: SculptedPoolKind,
     parts: SubMeshPart[],
     castShadow: boolean,
     receiveShadow: boolean
   ): void {
     if (parts.length === 0) return;
 
-    const oldPools =
-      kind === 'tree' ? this.treePools : kind === 'boulder' ? this.boulderPools : this.bushPools;
-    const matrices =
-      kind === 'tree' ? this.treeMatrices : kind === 'boulder' ? this.boulderMatrices : this.bushMatrices;
-    const count = matrices.length;
+    const bucket = this.buckets[kind];
+    const count = bucket.matrices.length;
+    const isVisible = bucket.activeTotal > 0;
 
     const newPools: THREE.InstancedMesh[] = parts.map((part) => {
       const lambertMat = createLambertEquivalent(part.material);
@@ -294,8 +349,9 @@ export class ChunkManager {
       inst.castShadow = castShadow;
       inst.receiveShadow = receiveShadow;
       inst.frustumCulled = false;
+      inst.visible = isVisible;
       for (let i = 0; i < count; i++) {
-        inst.setMatrixAt(i, matrices[i]);
+        inst.setMatrixAt(i, bucket.matrices[i]);
       }
       inst.instanceMatrix.needsUpdate = true;
       freezeStaticObject(inst);
@@ -307,7 +363,7 @@ export class ChunkManager {
       return inst;
     });
 
-    for (const old of oldPools) {
+    for (const old of bucket.meshes) {
       this.scene.remove(old);
       old.geometry.dispose();
       const pair = this.poolMaterialPairs.get(old);
@@ -318,9 +374,7 @@ export class ChunkManager {
       }
     }
 
-    if (kind === 'tree') this.treePools = newPools;
-    else if (kind === 'boulder') this.boulderPools = newPools;
-    else this.bushPools = newPools;
+    bucket.meshes = newPools;
   }
 
   private createInstancedPool(
@@ -346,7 +400,7 @@ export class ChunkManager {
   }
 
   /**
-   * Resolves smooth circle-vs-circle pushback against every tree trunk, boulder, and ruin
+   * Resolves smooth circle-vs-circle pushback against every tree trunk, boulder, cactus, and ruin
    * in the player's current chunk and neighboring chunks (zero allocations).
    */
   public resolveCircleCollisions(position: THREE.Vector3, playerRadius = 0.45): void {
@@ -498,9 +552,35 @@ export class ChunkManager {
     this.scene.add(mesh);
 
     const colliders: CircleCollider[] = [];
-    this.populateChunkProps(cx, cz, originX, originZ, slot, colliders);
+    const counts = this.populateChunkProps(cx, cz, originX, originZ, slot, colliders);
 
-    this.activeChunks.set(key, { key, cx, cz, slot, mesh, colliders });
+    this.activeChunks.set(key, { key, cx, cz, slot, mesh, colliders, counts });
+  }
+
+  private writeBucketInstance(
+    kind: SculptedPoolKind,
+    slot: number,
+    localIdx: number,
+    matrix: THREE.Matrix4
+  ): void {
+    const b = this.buckets[kind];
+    const idx = slot * b.capPerChunk + localIdx;
+    b.matrices[idx].copy(matrix);
+    for (let i = 0; i < b.meshes.length; i++) {
+      b.meshes[i].setMatrixAt(idx, matrix);
+    }
+  }
+
+  private clearRemainingBucket(kind: SculptedPoolKind, slot: number, usedCount: number): void {
+    const b = this.buckets[kind];
+    const base = slot * b.capPerChunk;
+    for (let i = usedCount; i < b.capPerChunk; i++) {
+      const idx = base + i;
+      b.matrices[idx].copy(this.zeroMatrix);
+      for (let m = 0; m < b.meshes.length; m++) {
+        b.meshes[m].setMatrixAt(idx, this.zeroMatrix);
+      }
+    }
   }
 
   private populateChunkProps(
@@ -510,32 +590,58 @@ export class ChunkManager {
     originZ: number,
     slot: number,
     colliders: CircleCollider[]
-  ): void {
+  ): Record<SculptedPoolKind, number> {
     const seed = ((cx * 73856093) ^ (cz * 19349663) ^ 0x5f3759df) | 0;
     const rng = createSeededRng(seed);
+
+    const counts: Record<SculptedPoolKind, number> = {
+      tree: 0,
+      oak: 0,
+      snow_pine: 0,
+      boulder: 0,
+      desert_rock: 0,
+      ice_rock: 0,
+      bush: 0,
+      cactus: 0,
+      ruin: 0,
+      ruin_arch: 0,
+    };
 
     const isClearZone = (wx: number, wz: number, margin: number): boolean => {
       const dSpawn = (wx - SPAWN_X) * (wx - SPAWN_X) + (wz - SPAWN_Z) * (wz - SPAWN_Z);
       if (dSpawn < margin * margin) return true;
       const dTower = (wx - LANDMARK_X) * (wx - LANDMARK_X) + (wz - LANDMARK_Z) * (wz - LANDMARK_Z);
-      if (dTower < (margin + 7) * (margin + 7)) return true;
+      if (dTower < (margin + 7.5) * (margin + 7.5)) return true;
+      const dSun = (wx - SUNSTONE_X) * (wx - SUNSTONE_X) + (wz - SUNSTONE_Z) * (wz - SUNSTONE_Z);
+      if (dSun < (margin + 12) * (margin + 12)) return true;
+      const dFrost = (wx - FROSTPEAK_X) * (wx - FROSTPEAK_X) + (wz - FROSTPEAK_Z) * (wz - FROSTPEAK_Z);
+      if (dFrost < (margin + 10) * (margin + 10)) return true;
+      for (let i = 0; i < this.extraClearZones.length; i++) {
+        const z = this.extraClearZones[i];
+        const dx = wx - z.x;
+        const dz = wz - z.z;
+        const r = z.radius + margin * 0.25;
+        if (dx * dx + dz * dz < r * r) return true;
+      }
       return false;
     };
 
-    // 1. Stylized Trees + solid trunk colliders
-    const treeBase = slot * MAX_TREES_PER_CHUNK;
-    let treeCount = 0;
-    for (let attempt = 0; attempt < MAX_TREES_PER_CHUNK * 2.2 && treeCount < MAX_TREES_PER_CHUNK; attempt++) {
+    // 1. Biome-Aware Trees (Emerald Coast: Broadleaf Oaks + Pines; Frostpeak: Snow-Dusted Pines)
+    for (let attempt = 0; attempt < 22; attempt++) {
       const wx = originX + rng() * CHUNK_SIZE;
       const wz = originZ + rng() * CHUNK_SIZE;
       if (isClearZone(wx, wz, 8.5)) continue;
 
-      const h = getTerrainHeight(wx, wz);
-      if (h < WATER_LEVEL + 1.8 || h > 20) continue;
-      if (getTerrainSlope(wx, wz) > 0.34) continue;
-      if (getTrailFactor(wx, wz) > 0.28) continue;
+      const biome = getBiomeAt(wx, wz);
+      if (biome === 'sunstone') continue;
 
-      const scale = 0.8 + rng() * 0.55;
+      const h = getTerrainHeight(wx, wz);
+      const maxH = biome === 'frostpeak' ? 29.5 : 20.5;
+      if (h < WATER_LEVEL + 1.8 || h > maxH) continue;
+      if (getTerrainSlope(wx, wz) > 0.34) continue;
+      if (biome === 'emerald' && getTrailFactor(wx, wz) > 0.28) continue;
+
+      const scale = 0.82 + rng() * 0.52;
       const yaw = rng() * Math.PI * 2;
       const leanX = (rng() - 0.5) * 0.06;
       const leanZ = (rng() - 0.5) * 0.06;
@@ -545,140 +651,175 @@ export class ChunkManager {
       this.dummyObj.scale.set(scale, scale * (0.92 + rng() * 0.22), scale);
       this.dummyObj.updateMatrix();
 
-      const idx = treeBase + treeCount;
-      this.treeMatrices[idx].copy(this.dummyObj.matrix);
-      for (const pool of this.treePools) {
-        pool.setMatrixAt(idx, this.dummyObj.matrix);
-        if (pool.instanceColor) {
-          const paletteIdx = rng() > 0.88 ? 4 : Math.floor(rng() * 4);
-          this.scratchColor.copy(this.canopyPalette[paletteIdx]).multiplyScalar(0.92 + rng() * 0.16);
-          pool.setColorAt(idx, this.scratchColor);
+      if (biome === 'frostpeak') {
+        if (counts.snow_pine >= MAX_SNOW_PINE_PER_CHUNK) continue;
+        this.writeBucketInstance('snow_pine', slot, counts.snow_pine++, this.dummyObj.matrix);
+        colliders.push({ x: wx, z: wz, radius: 0.48 * scale });
+      } else {
+        // Emerald Coast: rich blend of broadleaf oaks and evergreen pines
+        const pickOak = rng() < 0.55;
+        if (pickOak && counts.oak < MAX_OAK_PER_CHUNK) {
+          this.writeBucketInstance('oak', slot, counts.oak++, this.dummyObj.matrix);
+          colliders.push({ x: wx, z: wz, radius: 0.52 * scale });
+        } else if (counts.tree < MAX_PINE_PER_CHUNK) {
+          this.writeBucketInstance('tree', slot, counts.tree++, this.dummyObj.matrix);
+          colliders.push({ x: wx, z: wz, radius: 0.48 * scale });
         }
       }
-
-      // Register solid trunk circle collider
-      colliders.push({ x: wx, z: wz, radius: 0.48 * scale });
-      treeCount++;
-    }
-    for (let i = treeCount; i < MAX_TREES_PER_CHUNK; i++) {
-      const idx = treeBase + i;
-      this.treeMatrices[idx].copy(this.zeroMatrix);
-      for (const pool of this.treePools) pool.setMatrixAt(idx, this.zeroMatrix);
     }
 
-    // 2. Boulders + solid rock colliders
-    const boulderBase = slot * MAX_BOULDERS_PER_CHUNK;
-    let boulderCount = 0;
-    for (let attempt = 0; attempt < MAX_BOULDERS_PER_CHUNK * 2 && boulderCount < MAX_BOULDERS_PER_CHUNK; attempt++) {
+    // 2. Biome-Aware Rocks (Emerald: Mossy Boulders; Sunstone: Tall Desert Spires; Frostpeak: Glacial Boulders)
+    for (let attempt = 0; attempt < 18; attempt++) {
       const wx = originX + rng() * CHUNK_SIZE;
       const wz = originZ + rng() * CHUNK_SIZE;
       if (isClearZone(wx, wz, 6.5)) continue;
 
       const h = getTerrainHeight(wx, wz);
-      if (h < WATER_LEVEL - 0.3) continue;
-      if (getTrailFactor(wx, wz) > 0.35) continue;
+      if (h < WATER_LEVEL - 0.2) continue;
+      const biome = getBiomeAt(wx, wz);
+      if (biome === 'emerald' && getTrailFactor(wx, wz) > 0.35) continue;
 
-      const sx = 0.72 + rng() * 1.15;
-      const sy = 0.65 + rng() * 0.95;
-      const sz = 0.72 + rng() * 1.15;
-
-      this.dummyObj.position.set(wx, h - 0.22, wz);
-      this.dummyObj.rotation.set(rng() * 0.18, rng() * Math.PI * 2, rng() * 0.18);
-      this.dummyObj.scale.set(sx, sy, sz);
-      this.dummyObj.updateMatrix();
-
-      const idx = boulderBase + boulderCount;
-      this.boulderMatrices[idx].copy(this.dummyObj.matrix);
-      for (const pool of this.boulderPools) {
-        pool.setMatrixAt(idx, this.dummyObj.matrix);
-        if (pool.instanceColor) {
-          pool.setColorAt(idx, this.boulderPalette[Math.floor(rng() * this.boulderPalette.length)]);
+      if (biome === 'sunstone') {
+        if (counts.desert_rock >= MAX_DESERT_ROCK_PER_CHUNK) continue;
+        const sx = 0.85 + rng() * 0.95;
+        const sy = 1.05 + rng() * 1.45; // Tall sculpted canyon spires
+        const sz = 0.85 + rng() * 0.95;
+        this.dummyObj.position.set(wx, h - 0.26, wz);
+        this.dummyObj.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
+        this.dummyObj.scale.set(sx, sy, sz);
+        this.dummyObj.updateMatrix();
+        this.writeBucketInstance('desert_rock', slot, counts.desert_rock++, this.dummyObj.matrix);
+        colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85 });
+      } else if (biome === 'frostpeak') {
+        if (counts.ice_rock >= MAX_ICE_ROCK_PER_CHUNK) continue;
+        const sx = 0.8 + rng() * 1.1;
+        const sy = 0.72 + rng() * 0.95;
+        const sz = 0.8 + rng() * 1.1;
+        this.dummyObj.position.set(wx, h - 0.24, wz);
+        this.dummyObj.rotation.set(rng() * 0.14, rng() * Math.PI * 2, rng() * 0.14);
+        this.dummyObj.scale.set(sx, sy, sz);
+        this.dummyObj.updateMatrix();
+        this.writeBucketInstance('ice_rock', slot, counts.ice_rock++, this.dummyObj.matrix);
+        colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85 });
+      } else {
+        if (counts.boulder >= MAX_BOULDER_PER_CHUNK) continue;
+        const sx = 0.72 + rng() * 1.15;
+        const sy = 0.65 + rng() * 0.95;
+        const sz = 0.72 + rng() * 1.15;
+        this.dummyObj.position.set(wx, h - 0.22, wz);
+        this.dummyObj.rotation.set(rng() * 0.18, rng() * Math.PI * 2, rng() * 0.18);
+        this.dummyObj.scale.set(sx, sy, sz);
+        this.dummyObj.updateMatrix();
+        this.writeBucketInstance('boulder', slot, counts.boulder++, this.dummyObj.matrix);
+        if (h > WATER_LEVEL + 0.4) {
+          colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85 });
         }
       }
-
-      // Register solid boulder collider matching visual horizontal footprint
-      if (h > WATER_LEVEL + 0.4) {
-        colliders.push({ x: wx, z: wz, radius: Math.max(sx, sz) * 0.85 });
-      }
-      boulderCount++;
-    }
-    for (let i = boulderCount; i < MAX_BOULDERS_PER_CHUNK; i++) {
-      const idx = boulderBase + i;
-      this.boulderMatrices[idx].copy(this.zeroMatrix);
-      for (const pool of this.boulderPools) pool.setMatrixAt(idx, this.zeroMatrix);
     }
 
-    // 3. Bushes (soft foliage, no blocking collider so walking through feels natural)
-    const bushBase = slot * MAX_BUSHES_PER_CHUNK;
-    let bushCount = 0;
-    for (let attempt = 0; attempt < MAX_BUSHES_PER_CHUNK * 2 && bushCount < MAX_BUSHES_PER_CHUNK; attempt++) {
+    // 3. Biome Ground Foliage (Emerald Coast: Bushes; Sunstone Canyon: Cacti with solid colliders)
+    for (let attempt = 0; attempt < 16; attempt++) {
       const wx = originX + rng() * CHUNK_SIZE;
       const wz = originZ + rng() * CHUNK_SIZE;
-      if (isClearZone(wx, wz, 5)) continue;
+      if (isClearZone(wx, wz, 5.2)) continue;
+
+      const biome = getBiomeAt(wx, wz);
+      if (biome === 'frostpeak') continue;
 
       const h = getTerrainHeight(wx, wz);
-      if (h < WATER_LEVEL + 1.4 || h > 19) continue;
-      if (getTerrainSlope(wx, wz) > 0.35) continue;
-      if (getTrailFactor(wx, wz) > 0.25) continue;
+      if (h < WATER_LEVEL + 1.4 || h > 21) continue;
+      if (getTerrainSlope(wx, wz) > 0.34) continue;
+      if (biome === 'emerald' && getTrailFactor(wx, wz) > 0.25) continue;
 
-      const scale = 0.78 + rng() * 0.65;
-      this.dummyObj.position.set(wx, h - 0.1, wz);
-      this.dummyObj.rotation.set(0, rng() * Math.PI * 2, 0);
-      this.dummyObj.scale.set(scale, scale * (0.85 + rng() * 0.28), scale);
-      this.dummyObj.updateMatrix();
-
-      const idx = bushBase + bushCount;
-      this.bushMatrices[idx].copy(this.dummyObj.matrix);
-      for (const pool of this.bushPools) {
-        pool.setMatrixAt(idx, this.dummyObj.matrix);
-        if (pool.instanceColor) {
-          pool.setColorAt(idx, this.bushPalette[Math.floor(rng() * this.bushPalette.length)]);
-        }
+      if (biome === 'sunstone') {
+        if (counts.cactus >= MAX_CACTUS_PER_CHUNK) continue;
+        const scale = 0.8 + rng() * 0.65;
+        this.dummyObj.position.set(wx, h - 0.12, wz);
+        this.dummyObj.rotation.set(0, rng() * Math.PI * 2, 0);
+        this.dummyObj.scale.set(scale, scale * (0.9 + rng() * 0.32), scale);
+        this.dummyObj.updateMatrix();
+        this.writeBucketInstance('cactus', slot, counts.cactus++, this.dummyObj.matrix);
+        colliders.push({ x: wx, z: wz, radius: 0.42 * scale });
+      } else {
+        if (counts.bush >= MAX_BUSH_PER_CHUNK) continue;
+        const scale = 0.78 + rng() * 0.65;
+        this.dummyObj.position.set(wx, h - 0.1, wz);
+        this.dummyObj.rotation.set(0, rng() * Math.PI * 2, 0);
+        this.dummyObj.scale.set(scale, scale * (0.85 + rng() * 0.28), scale);
+        this.dummyObj.updateMatrix();
+        this.writeBucketInstance('bush', slot, counts.bush++, this.dummyObj.matrix);
       }
-      bushCount++;
-    }
-    for (let i = bushCount; i < MAX_BUSHES_PER_CHUNK; i++) {
-      const idx = bushBase + i;
-      this.bushMatrices[idx].copy(this.zeroMatrix);
-      for (const pool of this.bushPools) pool.setMatrixAt(idx, this.zeroMatrix);
     }
 
-    // 4. Ancient Weathered Ruins / Monoliths + solid colliders
-    const ruinBase = slot * MAX_RUINS_PER_CHUNK;
-    let ruinCount = 0;
-    if (rng() < 0.55) {
-      for (let attempt = 0; attempt < 4 && ruinCount < MAX_RUINS_PER_CHUNK; attempt++) {
+    // 4. Sculpted Ancient Stone Ruin Pillars & Arches + solid colliders
+    if (rng() < 0.65) {
+      for (let attempt = 0; attempt < 5 && counts.ruin < MAX_RUIN_PER_CHUNK; attempt++) {
         const wx = originX + rng() * CHUNK_SIZE;
         const wz = originZ + rng() * CHUNK_SIZE;
         if (isClearZone(wx, wz, 11)) continue;
 
         const h = getTerrainHeight(wx, wz);
         if (h < WATER_LEVEL + 2.2) continue;
-        if (getTerrainSlope(wx, wz) > 0.25) continue;
+        if (getTerrainSlope(wx, wz) > 0.24) continue;
         if (getTrailFactor(wx, wz) > 0.3) continue;
 
-        const scale = 0.8 + rng() * 0.55;
-        this.dummyObj.position.set(wx, h - 0.15, wz);
-        this.dummyObj.rotation.set((rng() - 0.5) * 0.16, rng() * Math.PI * 2, (rng() - 0.5) * 0.16);
-        this.dummyObj.scale.set(scale, scale * (0.75 + rng() * 0.5), scale);
+        const scale = 0.85 + rng() * 0.5;
+        this.dummyObj.position.set(wx, h - 0.16, wz);
+        this.dummyObj.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
+        this.dummyObj.scale.set(scale, scale * (0.8 + rng() * 0.45), scale);
         this.dummyObj.updateMatrix();
 
-        const idx = ruinBase + ruinCount;
-        this.ruins.setMatrixAt(idx, this.dummyObj.matrix);
-        colliders.push({ x: wx, z: wz, radius: 0.78 * scale });
-        ruinCount++;
+        this.writeBucketInstance('ruin', slot, counts.ruin++, this.dummyObj.matrix);
+        colliders.push({ x: wx, z: wz, radius: 0.76 * scale });
       }
     }
-    for (let i = ruinCount; i < MAX_RUINS_PER_CHUNK; i++) {
-      this.ruins.setMatrixAt(ruinBase + i, this.zeroMatrix);
+
+    if (rng() < 0.38) {
+      for (let attempt = 0; attempt < 4 && counts.ruin_arch < MAX_ARCH_PER_CHUNK; attempt++) {
+        const wx = originX + rng() * CHUNK_SIZE;
+        const wz = originZ + rng() * CHUNK_SIZE;
+        if (isClearZone(wx, wz, 13)) continue;
+
+        const h = getTerrainHeight(wx, wz);
+        if (h < WATER_LEVEL + 2.5) continue;
+        if (getTerrainSlope(wx, wz) > 0.18) continue;
+        if (getTrailFactor(wx, wz) > 0.3) continue;
+
+        const scale = 0.92 + rng() * 0.32;
+        const yaw = rng() * Math.PI * 2;
+        this.dummyObj.position.set(wx, h - 0.2, wz);
+        this.dummyObj.rotation.set(0, yaw, 0);
+        this.dummyObj.scale.set(scale, scale, scale);
+        this.dummyObj.updateMatrix();
+        this.writeBucketInstance('ruin_arch', slot, counts.ruin_arch++, this.dummyObj.matrix);
+        // Side pillar colliders so player can walk cleanly THROUGH the stone arch opening
+        const offset = 1.85 * scale;
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        colliders.push({ x: wx + cosY * offset, z: wz - sinY * offset, radius: 0.65 * scale });
+        colliders.push({ x: wx - cosY * offset, z: wz + sinY * offset, radius: 0.65 * scale });
+      }
     }
 
-    // 5. Wind-Swaying Grass Tufts
+    // Clear unused slots in all sculpted buckets & update visibility counts
+    for (let k = 0; k < POOL_KINDS.length; k++) {
+      const kind = POOL_KINDS[k];
+      this.clearRemainingBucket(kind, slot, counts[kind]);
+      this.buckets[kind].activeTotal += counts[kind];
+      const vis = this.buckets[kind].activeTotal > 0;
+      const meshes = this.buckets[kind].meshes;
+      for (let m = 0; m < meshes.length; m++) {
+        meshes[m].visible = vis;
+      }
+    }
+
+    // 5. Wind-Swaying Grass Tufts (primarily Emerald Coast & lower meadows)
     const grassBase = slot * MAX_GRASS_PER_CHUNK;
     let grassCount = 0;
     for (let attempt = 0; attempt < MAX_GRASS_PER_CHUNK * 1.6 && grassCount < MAX_GRASS_PER_CHUNK; attempt++) {
       const wx = originX + rng() * CHUNK_SIZE;
       const wz = originZ + rng() * CHUNK_SIZE;
+      if (getBiomeAt(wx, wz) !== 'emerald') continue;
 
       const h = getTerrainHeight(wx, wz);
       if (h < WATER_LEVEL + 1.5 || h > 19.5) continue;
@@ -700,12 +841,13 @@ export class ChunkManager {
       this.grass.setMatrixAt(grassBase + i, this.zeroMatrix);
     }
 
-    // 6. Colorful Wildflower Patches
+    // 6. Colorful Wildflower Patches (Emerald Coast)
     const flowerBase = slot * MAX_FLOWERS_PER_CHUNK;
     let flowerCount = 0;
     for (let attempt = 0; attempt < MAX_FLOWERS_PER_CHUNK * 2 && flowerCount < MAX_FLOWERS_PER_CHUNK; attempt++) {
       const wx = originX + rng() * CHUNK_SIZE;
       const wz = originZ + rng() * CHUNK_SIZE;
+      if (getBiomeAt(wx, wz) !== 'emerald') continue;
       if (isClearZone(wx, wz, 3.2)) continue;
 
       const h = getTerrainHeight(wx, wz);
@@ -729,6 +871,7 @@ export class ChunkManager {
     }
 
     this.flagAllPoolsDirty();
+    return counts;
   }
 
   private unloadChunk(chunk: ActiveChunk): void {
@@ -737,22 +880,17 @@ export class ChunkManager {
     chunk.colliders.length = 0;
 
     const slot = chunk.slot;
-    const tBase = slot * MAX_TREES_PER_CHUNK;
-    for (let i = 0; i < MAX_TREES_PER_CHUNK; i++) {
-      this.treeMatrices[tBase + i].copy(this.zeroMatrix);
-      for (const pool of this.treePools) pool.setMatrixAt(tBase + i, this.zeroMatrix);
+    for (let k = 0; k < POOL_KINDS.length; k++) {
+      const kind = POOL_KINDS[k];
+      this.clearRemainingBucket(kind, slot, 0);
+      const b = this.buckets[kind];
+      b.activeTotal = Math.max(0, b.activeTotal - chunk.counts[kind]);
+      const vis = b.activeTotal > 0;
+      for (let m = 0; m < b.meshes.length; m++) {
+        b.meshes[m].visible = vis;
+      }
     }
-    const bBase = slot * MAX_BOULDERS_PER_CHUNK;
-    for (let i = 0; i < MAX_BOULDERS_PER_CHUNK; i++) {
-      this.boulderMatrices[bBase + i].copy(this.zeroMatrix);
-      for (const pool of this.boulderPools) pool.setMatrixAt(bBase + i, this.zeroMatrix);
-    }
-    const uBase = slot * MAX_BUSHES_PER_CHUNK;
-    for (let i = 0; i < MAX_BUSHES_PER_CHUNK; i++) {
-      this.bushMatrices[uBase + i].copy(this.zeroMatrix);
-      for (const pool of this.bushPools) pool.setMatrixAt(uBase + i, this.zeroMatrix);
-    }
-    this.clearSlot(this.ruins, slot, MAX_RUINS_PER_CHUNK);
+
     this.clearSlot(this.grass, slot, MAX_GRASS_PER_CHUNK);
     this.clearSlot(this.wildflowers, slot, MAX_FLOWERS_PER_CHUNK);
     this.flagAllPoolsDirty();
@@ -768,19 +906,13 @@ export class ChunkManager {
   }
 
   private flagAllPoolsDirty(): void {
-    for (const pool of this.treePools) {
-      pool.instanceMatrix.needsUpdate = true;
-      if (pool.instanceColor) pool.instanceColor.needsUpdate = true;
+    for (let k = 0; k < POOL_KINDS.length; k++) {
+      const meshes = this.buckets[POOL_KINDS[k]].meshes;
+      for (let m = 0; m < meshes.length; m++) {
+        meshes[m].instanceMatrix.needsUpdate = true;
+        if (meshes[m].instanceColor) meshes[m].instanceColor!.needsUpdate = true;
+      }
     }
-    for (const pool of this.boulderPools) {
-      pool.instanceMatrix.needsUpdate = true;
-      if (pool.instanceColor) pool.instanceColor.needsUpdate = true;
-    }
-    for (const pool of this.bushPools) {
-      pool.instanceMatrix.needsUpdate = true;
-      if (pool.instanceColor) pool.instanceColor.needsUpdate = true;
-    }
-    this.ruins.instanceMatrix.needsUpdate = true;
     this.grass.instanceMatrix.needsUpdate = true;
     if (this.grass.instanceColor) this.grass.instanceColor.needsUpdate = true;
     this.wildflowers.instanceMatrix.needsUpdate = true;
@@ -789,7 +921,6 @@ export class ChunkManager {
 
   public setGraphicsQuality(quality: 'performance' | 'balanced' | 'high'): void {
     const isPerformance = quality === 'performance';
-    // Keep terrain & solid props intact; trim decorative wildflowers & drop to 3x3 chunks on Performance
     this.wildflowers.visible = !isPerformance;
     this.grassUniforms.uFogDensity.value =
       isPerformance ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
@@ -835,14 +966,11 @@ export class ChunkManager {
     this.terrainMaterialStandard.dispose();
     this.terrainMaterialLambert.dispose();
 
-    const allPools = [
-      ...this.treePools,
-      ...this.boulderPools,
-      ...this.bushPools,
-      this.ruins,
-      this.grass,
-      this.wildflowers,
-    ];
+    const allPools: THREE.InstancedMesh[] = [this.grass, this.wildflowers];
+    for (let k = 0; k < POOL_KINDS.length; k++) {
+      allPools.push(...this.buckets[POOL_KINDS[k]].meshes);
+    }
+
     for (const pool of allPools) {
       this.scene.remove(pool);
       pool.geometry.dispose();

@@ -77,9 +77,15 @@ export class PlayerController {
   public currentGlideDuration = 0;
 
   // Health & Combat State
-  public readonly maxHealth = 5;
+  public maxHealth = 5;
   public health = 5;
   public gustCooldown = 0;
+  public gustCooldownDuration = GUST_BLAST_COOLDOWN;
+  public staminaDrainMultiplier = 1.0;
+  public staminaRegenRate = 0.42;
+  public staminaRegenDelayBase = 0.35;
+  public glideMaxFall = GLIDE_MAX_FALL;
+  public upgradeGlideSpeedMultiplier = 1.0;
   public isRespawning = false;
 
   private readonly velocity = new THREE.Vector3();
@@ -123,6 +129,38 @@ export class PlayerController {
 
   public setCombatCallbacks(cbs: PlayerCombatCallbacks): void {
     this.combatCallbacks = cbs;
+  }
+
+  public applyForgeStats(opts: {
+    maxHearts: number;
+    gustCooldown: number;
+    staminaDrainMultiplier: number;
+    staminaRegenRate: number;
+    staminaRegenDelay: number;
+    glideSpeedMultiplier: number;
+    glideMaxFall: number;
+    bladeTier: number;
+    wingTier: number;
+    healDelta?: boolean;
+  }): void {
+    const prevMax = this.maxHealth;
+    this.maxHealth = opts.maxHearts;
+    if (opts.healDelta && opts.maxHearts > prevMax) {
+      this.health = Math.min(this.maxHealth, this.health + (opts.maxHearts - prevMax));
+    } else if (this.health > this.maxHealth) {
+      this.health = this.maxHealth;
+    }
+    this.gustCooldownDuration = opts.gustCooldown;
+    if (this.gustCooldown > this.gustCooldownDuration) {
+      this.gustCooldown = this.gustCooldownDuration;
+    }
+    this.staminaDrainMultiplier = opts.staminaDrainMultiplier;
+    this.staminaRegenRate = opts.staminaRegenRate;
+    this.staminaRegenDelayBase = opts.staminaRegenDelay;
+    this.upgradeGlideSpeedMultiplier = opts.glideSpeedMultiplier;
+    this.glideMaxFall = opts.glideMaxFall;
+    this.mesh.setBladeUpgradeTier(opts.bladeTier);
+    this.mesh.setGliderWingTier(opts.wingTier);
   }
 
   public getFacingYaw(): number {
@@ -309,8 +347,8 @@ export class PlayerController {
           this.isDodgeRolling = true;
           this.attackTimer = 0;
           this.attackBuffered = false;
-          this.stamina = Math.max(0, this.stamina - 0.22);
-          this.staminaRegenDelay = 0.36;
+          this.stamina = Math.max(0, this.stamina - 0.22 * this.staminaDrainMultiplier);
+          this.staminaRegenDelay = this.staminaRegenDelayBase;
           if (this.stamina <= 0.001) this.isExhausted = true;
           const dirX = moveMag > 0.08 ? wishX / moveMag : Math.sin(this.facingYaw);
           const dirZ = moveMag > 0.08 ? wishZ / moveMag : Math.cos(this.facingYaw);
@@ -390,9 +428,9 @@ export class PlayerController {
       this.combatCallbacks?.onMeleeSwing(this.position, this.facingYaw, 2, true);
     }
 
-    // Gust Blast (4s Cooldown Ranged Wind Projectile)
+    // Gust Blast (Ranged Wind Projectile with Gale Mastery cooldown scaling)
     if (gustPressed && this.gustCooldown <= 0) {
-      this.gustCooldown = GUST_BLAST_COOLDOWN;
+      this.gustCooldown = this.gustCooldownDuration;
       this.tmpOrigin.set(this.position.x, this.position.y + 1.25, this.position.z);
 
       // Prefer soft-locked target in 3D (hits hovering Frost Wisps reliably!)
@@ -443,22 +481,22 @@ export class PlayerController {
       input.sprinting && moveMag > 0.05 && this.isGrounded && !this.isExhausted && !isAttacking;
 
     if (this.isGliding) {
-      this.stamina = Math.max(0, this.stamina - 0.18 * dt);
-      this.staminaRegenDelay = 0.35;
+      this.stamina = Math.max(0, this.stamina - 0.18 * this.staminaDrainMultiplier * dt);
+      this.staminaRegenDelay = this.staminaRegenDelayBase;
       if (this.stamina <= 0.001) {
         this.isExhausted = true;
         this.isGliding = false;
       }
     } else if (wantsSprint) {
-      this.stamina = Math.max(0, this.stamina - 0.24 * dt);
-      this.staminaRegenDelay = 0.35;
+      this.stamina = Math.max(0, this.stamina - 0.24 * this.staminaDrainMultiplier * dt);
+      this.staminaRegenDelay = this.staminaRegenDelayBase;
       if (this.stamina <= 0.001) {
         this.isExhausted = true;
       }
     } else if (this.staminaRegenDelay > 0) {
       this.staminaRegenDelay = Math.max(0, this.staminaRegenDelay - dt);
     } else if (this.isGrounded) {
-      this.stamina = Math.min(1, this.stamina + 0.42 * dt);
+      this.stamina = Math.min(1, this.stamina + this.staminaRegenRate * dt);
       if (this.isExhausted && this.stamina >= 0.32) {
         this.isExhausted = false;
       }
@@ -471,7 +509,7 @@ export class PlayerController {
       // Gentle forward carry during sword swing without overriding lunge burst
       targetSpeed = moveMag > 0.15 ? 2.2 : 0;
     } else if (this.isGliding) {
-      const baseGlide = GLIDE_SPEED * this.glideSpeedMultiplier;
+      const baseGlide = GLIDE_SPEED * this.glideSpeedMultiplier * this.upgradeGlideSpeedMultiplier;
       targetSpeed = moveMag > 0.08 ? baseGlide * (0.65 + 0.35 * moveMag) : baseGlide * 0.6;
     } else if (moveMag > 0.05) {
       targetSpeed = wantsSprint ? SPRINT_SPEED : WALK_SPEED * (0.4 + 0.6 * moveMag);
@@ -501,7 +539,7 @@ export class PlayerController {
       this.velocity.y = damp(this.velocity.y, this.isGliding ? updraft : updraft * 0.55, 6.5, dt);
       this.isGrounded = false;
     } else if (this.isGliding) {
-      this.velocity.y = Math.max(GLIDE_MAX_FALL, this.velocity.y + GLIDE_GRAVITY * dt);
+      this.velocity.y = Math.max(this.glideMaxFall, this.velocity.y + GLIDE_GRAVITY * dt);
     } else {
       this.velocity.y += GRAVITY * dt;
     }

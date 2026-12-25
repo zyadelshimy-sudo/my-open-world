@@ -1516,3 +1516,566 @@ body,
   color: #ffb8a3;
 }
 
+/* === Pillar 2: Compass Quest Marker, Journal/Bag Button, Chest/Forge Prompts & Modals (ZERO backdrop-filter) === */
+#compass-quest {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 4;
+  transition: opacity 0.16s ease;
+}
+
+#compass-quest.is-behind {
+  opacity: 0.45;
+}
+
+.quest-compass-diamond {
+  display: block;
+  width: 9px;
+  height: 9px;
+  transform: rotate(45deg);
+  background: #f2c464;
+  border: 1.5px solid #fffdf4;
+  box-shadow: 0 0 8px rgba(242, 196, 100, 0.9);
+}
+
+#quest-pill {
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+#journal-toggle {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--hud-bg);
+  border: 1px solid rgba(242, 196, 100, 0.55);
+  color: var(--hud-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(15, 23, 30, 0.18);
+}
+
+.journal-emoji {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.leg-chest {
+  background: #ffdf5c;
+  border-radius: 2px;
+}
+
+.campfire-btn--forge {
+  background: rgba(56, 224, 212, 0.92);
+  border: 1.5px solid #ebfffd;
+  color: #0b2226;
+  box-shadow: 0 6px 16px rgba(56, 224, 212, 0.34);
+}
+
+#btn-forge {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(56, 224, 212, 0.94);
+  border: 1.5px solid #ecfffe;
+  color: #0a2024;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 18px rgba(56, 224, 212, 0.38);
+}
+
+#btn-forge[hidden],
+#btn-open-chest[hidden] {
+  display: none;
+}
+
+#btn-open-chest {
+  pointer-events: auto;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  background: rgba(255, 210, 74, 0.96);
+  border: 1.5px solid #fffbe6;
+  color: #241806;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 6px 20px rgba(255, 198, 52, 0.44);
+}
+
+/* Native <dialog> Modals: Journal & Runic Forge (zero backdrop-filter over WebGL) */
+#journal-modal,
+#forge-modal {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--hud-text);
+  max-width: min(410px, calc(100vw - 24px));
+  width: 100%;
+  margin: auto;
+  overflow: visible;
+}
+
+#journal-modal:modal,
+#forge-modal:modal {
+  overscroll-behavior: contain;
+}
+
+#journal-modal::backdrop,
+#forge-modal::backdrop {
+  background: rgba(10, 16, 24, 0.72);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.journal-panel,
+.forge-panel {
+  padding: 16px;
+  border-radius: 20px;
+  background: rgba(14, 21, 33, 0.95);
+  border: 1px solid rgba(255, 248, 232, 0.28);
+  box-shadow: 0 20px 46px rgba(0, 0, 0, 0.54);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(82vh, 620px);
+}
+
+.journal-header,
+.forge-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.journal-title,
+.forge-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: #fffaf0;
+}
+
+.forge-subtitle {
+  font-size: 11px;
+  color: var(--accent-teal);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.forge-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.forge-essence-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(155, 118, 255, 0.22);
+  border: 1px solid rgba(196, 158, 255, 0.55);
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #efe2ff;
+}
+
+.modal-close-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 248, 232, 0.26);
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--hud-text);
+  font-size: 14px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* Accessible Tablist with border underline indicator (WCAG 1.4.1 compliant) */
+.journal-tablist {
+  display: flex;
+  border-bottom: 1px solid rgba(255, 248, 232, 0.16);
+  gap: 4px;
+}
+
+.journal-tablist [role="tab"] {
+  position: relative;
+  flex: 1;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--hud-muted);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.journal-tablist [role="tab"][aria-selected="true"] {
+  color: #fffaf0;
+}
+
+.journal-tablist [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px 0;
+  border-block-end: 3px solid var(--accent-teal);
+}
+
+.journal-panel-inner,
+.forge-upgrade-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  max-height: 56vh;
+  padding-right: 2px;
+  overscroll-behavior: contain;
+}
+
+.journal-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+  margin-top: 2px;
+}
+
+.journal-card {
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 248, 232, 0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.journal-card--story {
+  background: rgba(34, 48, 68, 0.56);
+  border-color: rgba(242, 196, 100, 0.42);
+}
+
+.journal-card.is-complete {
+  border-color: rgba(93, 240, 180, 0.42);
+}
+
+.journal-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.journal-badge {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-bottom: 3px;
+}
+
+.journal-badge--main {
+  background: rgba(242, 196, 100, 0.22);
+  color: #ffe294;
+}
+
+.journal-badge--active {
+  background: rgba(78, 242, 224, 0.2);
+  color: #82faf0;
+}
+
+.journal-badge--available {
+  background: rgba(255, 255, 255, 0.12);
+  color: #e4ded0;
+}
+
+.journal-badge--completed {
+  background: rgba(93, 240, 180, 0.2);
+  color: #7effca;
+}
+
+.journal-card-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #fffaf0;
+}
+
+.journal-card-title--sm {
+  font-size: 13px;
+}
+
+.journal-objectives {
+  list-style: none;
+  margin: 2px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #e9e4d8;
+}
+
+.journal-objectives li.is-done {
+  color: #7ef7c2;
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+
+.journal-reward {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-gold);
+}
+
+.journal-card-desc {
+  font-size: 12px;
+  color: #dbd6c8;
+}
+
+.track-btn {
+  min-height: 32px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 248, 232, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--hud-text);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.track-btn.is-tracked {
+  background: rgba(242, 196, 100, 0.26);
+  border-color: var(--accent-gold);
+  color: #fff2c4;
+}
+
+/* Inventory Tab Styles */
+.inv-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.inv-stat-box {
+  padding: 10px 8px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 248, 232, 0.14);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.inv-stat-icon {
+  font-size: 16px;
+}
+
+.inv-stat-icon--essence { color: #c49eff; }
+.inv-stat-icon--shard { color: #6efcf0; }
+.inv-stat-icon--chest { color: #ffdf5c; }
+
+.inv-stat-val {
+  font-size: 14px;
+  font-weight: 800;
+  color: #fffaf0;
+}
+
+.inv-stat-label {
+  font-size: 10px;
+  color: var(--hud-muted);
+}
+
+.inv-relics-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.inv-relic-card {
+  padding: 10px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px dashed rgba(255, 248, 232, 0.22);
+  text-align: center;
+  opacity: 0.65;
+}
+
+.inv-relic-card.is-claimed {
+  opacity: 1;
+  border-style: solid;
+  border-color: rgba(242, 196, 100, 0.62);
+  background: rgba(242, 196, 100, 0.12);
+}
+
+.inv-relic-icon {
+  font-size: 20px;
+}
+
+.inv-relic-name {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fffaf0;
+  margin-top: 2px;
+}
+
+.inv-relic-status {
+  font-size: 10.5px;
+  color: var(--hud-muted);
+}
+
+.inv-gear-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inv-gear-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 12px;
+}
+
+.inv-gear-key {
+  font-weight: 700;
+  color: #fffaf0;
+}
+
+.inv-gear-val {
+  color: #a6f2ea;
+  font-weight: 600;
+  text-align: right;
+}
+
+/* Runic Upgrade Forge Cards */
+.forge-card {
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 248, 232, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.forge-card.is-max {
+  border-color: rgba(93, 240, 180, 0.45);
+  background: rgba(34, 72, 62, 0.28);
+}
+
+.forge-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.forge-card-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #fffaf0;
+}
+
+.forge-pips {
+  display: flex;
+  gap: 4px;
+}
+
+.forge-pip {
+  width: 14px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.forge-pip.is-filled {
+  background: var(--accent-teal);
+  box-shadow: 0 0 6px rgba(78, 242, 224, 0.65);
+}
+
+.forge-card-current {
+  font-size: 12px;
+  font-weight: 600;
+  color: #bceee8;
+}
+
+.forge-card-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.forge-card-next {
+  font-size: 11px;
+  color: var(--hud-muted);
+}
+
+.forge-buy-btn {
+  min-height: 36px;
+  min-width: 72px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 248, 232, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 248, 232, 0.55);
+  font-size: 12px;
+  font-weight: 800;
+  cursor: not-allowed;
+  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.forge-buy-btn.is-ready {
+  background: rgba(78, 242, 224, 0.9);
+  border-color: #ffffff;
+  color: #0b2226;
+  cursor: pointer;
+}
+
+.forge-buy-btn.is-maxed {
+  background: rgba(93, 240, 180, 0.22);
+  border-color: rgba(93, 240, 180, 0.55);
+  color: #82ffca;
+}
+
+

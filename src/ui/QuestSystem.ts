@@ -1,6 +1,7 @@
 import { CampNPCs, type CampNpcInfo, type NpcId } from '../world/CampNPCs';
 import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
+import { StoryManager } from '../world/StoryManager';
 
 const STORAGE_KEY = 'windcrest_quests_v1';
 
@@ -19,9 +20,9 @@ interface DialoguePage {
 }
 
 /**
- * Manages the 3 friendly camp NPC quests (Elowen, Rowan, Archivist Sol),
- * mobile glassmorphic dialogue UI, active objective pill, localStorage persistence,
- * and reward unlocks.
+ * Manages the 3 friendly camp NPC side quests + Main Story dialogue progression
+ * for Warden Elowen, Scout Rowan, and Archivist Sol, plus active objective pill
+ * and localStorage persistence.
  */
 export class QuestSystem {
   public state: QuestSaveState = {
@@ -34,6 +35,7 @@ export class QuestSystem {
 
   private readonly npcs: CampNPCs;
   private readonly audio: AudioManager;
+  private readonly story: StoryManager;
 
   private readonly talkBtn: HTMLButtonElement;
   private readonly dialogEl: HTMLElement;
@@ -62,11 +64,13 @@ export class QuestSystem {
   private totalShards = 24;
   private bestGlideSeconds = 0;
   private litBraziers = 0;
+  private lastPillText = '';
   private onRewardsChanged?: (state: QuestSaveState) => void;
 
-  constructor(npcs: CampNPCs, audio: AudioManager) {
+  constructor(npcs: CampNPCs, audio: AudioManager, story: StoryManager) {
     this.npcs = npcs;
     this.audio = audio;
+    this.story = story;
     this.loadState();
 
     this.talkBtn = document.getElementById('btn-talk') as HTMLButtonElement;
@@ -94,6 +98,10 @@ export class QuestSystem {
     });
 
     this.syncMarkersAndPill();
+  }
+
+  public getBestGlideSeconds(): number {
+    return this.bestGlideSeconds;
   }
 
   public setOnRewardsChanged(cb: (state: QuestSaveState) => void): void {
@@ -143,7 +151,27 @@ export class QuestSystem {
     this.pendingAction = 'none';
 
     if (npc.id === 'elowen') {
-      if (this.state.elowen === 'available') {
+      const firstStoryTalk = !this.story.state.spokeElowen;
+      if (firstStoryTalk) {
+        this.story.markSpokeElowen();
+      }
+
+      if (firstStoryTalk && this.story.state.currentAct === 1) {
+        this.pages = [
+          {
+            text: 'Traveler, thank the winds you are here! The Shattered Gale has stirred Moss Stalkers around the Watchtower ruins.',
+          },
+          {
+            text: 'Clear 3 Moss Stalkers and ascend to the Watchtower Summit plinth to stabilize the beacon. Use my Runic Forge beside me whenever you gather Aether Essence!',
+          },
+        ];
+        if (this.state.elowen === 'available') {
+          this.pages.push({
+            text: 'Also—if you collect 6 Wind Shards across the island, I will weave a Golden Wing-Trail onto your glider.',
+          });
+          this.pendingAction = 'accept_elowen';
+        }
+      } else if (this.state.elowen === 'available') {
         this.pages = [
           { text: 'Welcome to the Watchtower base, traveler. The old winds have scattered glowing shards across all three regions.' },
           { text: 'Bring back the light of at least 6 Wind Shards, and I will weave a Golden Wing-Trail onto your glider!' },
@@ -159,9 +187,27 @@ export class QuestSystem {
           { text: 'Take this Golden Wing-Trail blessing for your backpack glider. Safe skies!' },
         ];
         this.pendingAction = 'claim_elowen';
+      } else if (this.story.state.stormSealAwakened) {
+        this.pages = [
+          {
+            text: 'Look atop the Watchtower! Both the Sun and Frost Relics have awakened the Storm Citadel Seal. Temper your Wind Blade at the Runic Forge—a great trial awaits!',
+          },
+        ];
+      } else if (this.story.state.currentAct === 2) {
+        this.pages = [
+          {
+            text: 'The Watchtower gale is calm once more! Journey southeast to Sunstone Canyon and seek Archivist Sol beneath the Ancient Sun Arch to claim the Sun Relic.',
+          },
+        ];
+      } else if (this.story.state.currentAct === 3) {
+        this.pages = [
+          {
+            text: 'You carry the Sun Relic! Ride the northwest thermal updrafts up Frostpeak Summit, defeat the Frost Wisps, and harmonize the 3 Resonance Stones for the Frost Relic.',
+          },
+        ];
       } else if (this.state.elowen === 'active') {
         this.pages = [
-          { text: `You have ${this.currentShards} / 6 Wind Shards so far. Follow the soft cyan beacons on your compass!` },
+          { text: `You have ${this.currentShards} / 6 Wind Shards so far. Follow the soft cyan beacons on your compass, or temper your gear at the Runic Forge beside me!` },
         ];
       } else {
         this.pages = [
@@ -169,7 +215,7 @@ export class QuestSystem {
             text:
               this.currentShards >= this.totalShards
                 ? `All ${this.totalShards} shards restored! Windcrest owes its skies to you.`
-                : 'Your golden wing-trail gleams nicely! Keep exploring Sunstone Canyon and Frostpeak Summit.',
+                : 'Your golden wing-trail gleams nicely! Visit the Runic Forge anytime to strengthen your Wind Blade and Glider Wings.',
           },
         ];
       }
@@ -192,12 +238,29 @@ export class QuestSystem {
         ];
       } else {
         this.pages = [
-          { text: 'Enjoy that +15% glide speed boost—it’ll carry you right up Frostpeak’s thermal updrafts!' },
+          { text: 'Enjoy that +15% glide speed boost—it stacks right on top of Elowen’s Glider Wing upgrades!' },
         ];
       }
     } else {
       // Archivist Sol (Sunstone Ruins Camp)
-      if (this.state.sol === 'available') {
+      const firstSolStory = !this.story.state.spokeSol && this.story.state.currentAct >= 2;
+      if (firstSolStory) {
+        this.story.markSpokeSol();
+      }
+
+      if (firstSolStory && this.story.state.currentAct === 2) {
+        this.pages = [
+          {
+            text: 'Warden Elowen sent you! Welcome to Sunstone Canyon. Heavy Sandstone Golems guard the Ancient Sun Arch, and the 3 Sunstone Braziers lie cold.',
+          },
+          {
+            text: 'Defeat 3 Sandstone Golems and ignite all 3 Sunstone Braziers around the plaza to awaken the Solar Crown and claim the Sun Relic!',
+          },
+        ];
+        if (this.state.sol === 'available') {
+          this.pendingAction = this.litBraziers >= 3 ? 'claim_sol' : 'accept_sol';
+        }
+      } else if (this.state.sol === 'available') {
         if (this.litBraziers >= 3) {
           this.pages = [
             { text: 'By the dunes—you already awakened all three Sunstone Braziers and raised the Solar Crown Shard!' },
@@ -214,12 +277,16 @@ export class QuestSystem {
       } else if (this.state.sol === 'active' && this.litBraziers >= 3) {
         this.pages = [
           { text: 'Magnificent! Look at the Solar Crown Shard gleaming atop the obelisk—the ruins haven’t shone like this in centuries.' },
-          { text: 'Your Solar Flare trail is unlocked! Rumor says 3 crystalline Resonance Stones await up Frostpeak’s thermal updrafts too.' },
+          { text: 'Your Solar Flare trail is unlocked! Now ride the northwest updrafts to Frostpeak Summit to claim the Frost Relic.' },
         ];
         this.pendingAction = 'claim_sol';
       } else if (this.state.sol === 'active') {
         this.pages = [
           { text: `You’ve lit ${this.litBraziers} / 3 Sunstone Braziers around the ruins. Approach each carved stone bowl to ignite its flame!` },
+        ];
+      } else if (this.story.state.currentAct === 3) {
+        this.pages = [
+          { text: 'The Sun Relic resonates strongly! Ascend Frostpeak’s thermal updrafts to the northwest, clear the Frost Wisps, and harmonize all 3 Resonance Stones.' },
         ];
       } else {
         this.pages = [
@@ -310,17 +377,20 @@ export class QuestSystem {
   }
 
   private syncMarkersAndPill(): void {
-    // Update floating ! / ? / ✓ markers above all 3 NPCs
+    // Update floating ! / ? / ✓ markers above all 3 NPCs (accounting for Story Act I & II talks!)
+    const elowenStoryNeedsTalk = this.story.state.currentAct === 1 && !this.story.state.spokeElowen;
     const elowenReady = this.state.elowen === 'active' && this.currentShards >= 6;
     this.npcs.setMarkerState(
       'elowen',
-      this.state.elowen === 'completed'
-        ? 'done'
-        : elowenReady
-          ? 'ready'
-          : this.state.elowen === 'active'
-            ? 'active'
-            : 'available'
+      elowenStoryNeedsTalk
+        ? 'available'
+        : this.state.elowen === 'completed'
+          ? 'done'
+          : elowenReady
+            ? 'ready'
+            : this.state.elowen === 'active'
+              ? 'active'
+              : 'available'
     );
 
     const rowanReady = this.state.rowan === 'active' && this.bestGlideSeconds >= 5.0;
@@ -335,36 +405,41 @@ export class QuestSystem {
             : 'available'
     );
 
+    const solStoryNeedsTalk = this.story.state.currentAct === 2 && !this.story.state.spokeSol;
     const solReady = this.state.sol === 'active' && this.litBraziers >= 3;
     this.npcs.setMarkerState(
       'sol',
-      this.state.sol === 'completed'
-        ? 'done'
-        : solReady
-          ? 'ready'
-          : this.state.sol === 'active'
-            ? 'active'
-            : 'available'
+      solStoryNeedsTalk
+        ? 'available'
+        : this.state.sol === 'completed'
+          ? 'done'
+          : solReady
+            ? 'ready'
+            : this.state.sol === 'active'
+              ? 'active'
+              : 'available'
     );
 
-    // Compact active quest pill beneath the top-left shard counter
-    if (this.state.sol === 'active') {
-      this.pillEl.hidden = false;
-      this.pillTextEl.textContent = solReady
-        ? 'Return to Sol ✓'
-        : `Braziers: ${this.litBraziers} / 3`;
-    } else if (this.state.elowen === 'active') {
-      this.pillEl.hidden = false;
-      this.pillTextEl.textContent = elowenReady
-        ? 'Return to Elowen ✓'
-        : `Shards: ${Math.min(this.currentShards, 6)} / 6`;
-    } else if (this.state.rowan === 'active') {
-      this.pillEl.hidden = false;
-      this.pillTextEl.textContent = rowanReady
-        ? 'Return to Rowan ✓'
-        : `Glide: ${Math.min(this.bestGlideSeconds, 5).toFixed(1)} / 5s`;
-    } else {
-      this.pillEl.hidden = true;
+    // Compact active quest/story pill beneath the top-left counters (zero DOM thrash)
+    const tracked = this.story.state.trackedTarget;
+    let nextText = '';
+    if (tracked === 'side_sol' && this.state.sol !== 'completed') {
+      nextText = solReady ? 'Return to Sol ✓' : `Braziers: ${this.litBraziers} / 3`;
+    } else if (tracked === 'side_elowen' && this.state.elowen !== 'completed') {
+      nextText = elowenReady ? 'Return to Elowen ✓' : `Shards: ${Math.min(this.currentShards, 6)} / 6`;
+    } else if (tracked === 'side_rowan' && this.state.rowan !== 'completed') {
+      nextText = rowanReady ? 'Return to Rowan ✓' : `Glide: ${Math.min(this.bestGlideSeconds, 5).toFixed(1)} / 5s`;
+    } else if (tracked !== 'none') {
+      nextText = this.story.getCurrentActMeta().shortObjective;
+    }
+
+    const show = nextText.length > 0;
+    if (this.pillEl.hidden === show) {
+      this.pillEl.hidden = !show;
+    }
+    if (show && nextText !== this.lastPillText) {
+      this.lastPillText = nextText;
+      this.pillTextEl.textContent = nextText;
     }
   }
 

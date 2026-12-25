@@ -30,6 +30,7 @@ export class CombatHUD {
 
   private essence = 0;
   private lastHealth = 5;
+  private maxHearts = 5;
   private nearbyCampfire: CampfireInfo | null = null;
   private vignetteTimeout = 0;
   private heartAnimTimeout = 0;
@@ -100,15 +101,34 @@ export class CombatHUD {
     }, 300);
   }
 
+  public spendEssence(amount: number): boolean {
+    if (amount <= 0 || this.essence < amount) return false;
+    this.essence -= amount;
+    this.essenceCountTextEl.textContent = String(this.essence);
+    this.saveEssence();
+    return true;
+  }
+
   public syncHearts(current: number, max: number, mode: 'none' | 'damage' | 'heal' = 'none'): void {
-    const clamped = Math.max(0, Math.min(max, current));
+    this.maxHearts = Math.max(5, Math.min(8, max));
+    while (this.heartEls.length < this.maxHearts) {
+      const span = document.createElement('span');
+      span.className = 'heart-icon';
+      span.setAttribute('aria-hidden', 'true');
+      span.textContent = '♥';
+      this.heartsContainer.appendChild(span);
+      this.heartEls.push(span);
+    }
+
+    const clamped = Math.max(0, Math.min(this.maxHearts, current));
     this.lastHealth = clamped;
 
     for (let i = 0; i < this.heartEls.length; i++) {
-      const filled = i < clamped;
-      this.heartEls[i].classList.toggle('is-empty', !filled);
+      const el = this.heartEls[i];
+      el.hidden = i >= this.maxHearts;
+      el.classList.toggle('is-empty', i >= clamped);
     }
-    this.heartsContainer.setAttribute('aria-label', `Health: ${clamped} of ${max} hearts`);
+    this.heartsContainer.setAttribute('aria-label', `Health: ${clamped} of ${this.maxHearts} hearts`);
 
     if (mode === 'damage') {
       this.flashDamageVignette();
@@ -152,14 +172,14 @@ export class CombatHUD {
     window.clearTimeout(this.toastTimeout);
     this.toastTimeout = window.setTimeout(() => {
       this.toastEl.classList.remove('is-visible');
-    }, 3000);
+    }, 3200);
   }
 
   public triggerRespawnSequence(campName: string, onRespawn: () => void): void {
     this.fadeEl.classList.add('is-active');
     window.setTimeout(() => {
       onRespawn();
-      this.syncHearts(5, 5, 'heal');
+      this.syncHearts(this.maxHearts, this.maxHearts, 'heal');
       this.showBannerToast('Restored at Campfire', campName, false);
       window.setTimeout(() => {
         this.fadeEl.classList.remove('is-active');

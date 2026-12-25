@@ -38,14 +38,15 @@ function configureTiling(tex: THREE.CanvasTexture, repeatX: number, repeatY: num
 }
 
 /**
- * Weathered limestone/sandstone masonry bricks with subtle moss accents near seams.
+ * Crisp 512×512 weathered limestone/sandstone masonry bricks with chiseled bevels,
+ * hairline stone cracks, and moss accents tucked along mortar seams.
  */
 function buildStoneTextures(): {
   map: THREE.CanvasTexture;
   bump: THREE.CanvasTexture;
   roughness: THREE.CanvasTexture;
 } {
-  const size = 256;
+  const size = 512;
   const rng = createRng(90210);
 
   const colorCanvas = document.createElement('canvas');
@@ -63,12 +64,12 @@ function buildStoneTextures(): {
   roughCanvas.height = size;
   const rCtx = roughCanvas.getContext('2d')!;
 
-  // Mortar base
-  cCtx.fillStyle = '#736556';
+  // Deep recessed mortar base
+  cCtx.fillStyle = '#6c5f50';
   cCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#2a2a2a';
+  bCtx.fillStyle = '#242424';
   bCtx.fillRect(0, 0, size, size);
-  rCtx.fillStyle = '#ededed';
+  rCtx.fillStyle = '#f0f0f0';
   rCtx.fillRect(0, 0, size, size);
 
   const rows = 8;
@@ -82,64 +83,92 @@ function buildStoneTextures(): {
     for (let c = -1; c <= cols; c++) {
       const bx = c * colW + offset;
       const by = r * rowH;
-      const gap = 3;
+      const gap = 5;
       const bw = colW - gap;
       const bh = rowH - gap;
 
       // Warm weathered sandstone variation
-      const baseR = 202 + Math.floor((rng() - 0.5) * 34);
-      const baseG = 186 + Math.floor((rng() - 0.5) * 30);
-      const baseB = 158 + Math.floor((rng() - 0.5) * 28);
+      const baseR = 204 + Math.floor((rng() - 0.5) * 34);
+      const baseG = 188 + Math.floor((rng() - 0.5) * 30);
+      const baseB = 160 + Math.floor((rng() - 0.5) * 28);
 
       cCtx.fillStyle = `rgb(${baseR},${baseG},${baseB})`;
       cCtx.beginPath();
-      cCtx.roundRect(bx + gap * 0.5, by + gap * 0.5, bw, bh, 4);
+      cCtx.roundRect(bx + gap * 0.5, by + gap * 0.5, bw, bh, 7);
       cCtx.fill();
 
-      // Subtle top sunlit bevel on each stone
-      cCtx.fillStyle = 'rgba(255, 246, 224, 0.2)';
-      cCtx.fillRect(bx + gap, by + gap * 0.6, bw - gap, 4);
+      // Crisp top sunlit bevel on each stone block
+      cCtx.fillStyle = 'rgba(255, 248, 228, 0.24)';
+      cCtx.fillRect(bx + gap, by + gap * 0.7, bw - gap, 6);
+
+      // Subtle left edge highlight
+      cCtx.fillStyle = 'rgba(255, 244, 220, 0.12)';
+      cCtx.fillRect(bx + gap * 0.8, by + gap, 4, bh - gap * 1.5);
 
       // Subtle lower ambient shade
-      cCtx.fillStyle = 'rgba(68, 56, 48, 0.16)';
-      cCtx.fillRect(bx + gap, by + bh - 4, bw - gap, 4);
+      cCtx.fillStyle = 'rgba(62, 50, 42, 0.2)';
+      cCtx.fillRect(bx + gap, by + bh - 6, bw - gap, 6);
 
-      // Bump height
-      const bv = 175 + Math.floor((rng() - 0.5) * 55);
+      // Bump height with beveled rim
+      const bv = 178 + Math.floor((rng() - 0.5) * 52);
       bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
       bCtx.beginPath();
-      bCtx.roundRect(bx + gap * 0.5, by + gap * 0.5, bw, bh, 4);
+      bCtx.roundRect(bx + gap * 0.5, by + gap * 0.5, bw, bh, 7);
       bCtx.fill();
+      bCtx.fillStyle = 'rgba(255,255,255,0.16)';
+      bCtx.fillRect(bx + gap, by + gap * 0.8, bw - gap, 5);
 
       // Roughness variation
-      const rv = 205 + Math.floor((rng() - 0.5) * 35);
+      const rv = 202 + Math.floor((rng() - 0.5) * 38);
       rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
       rCtx.beginPath();
-      rCtx.roundRect(bx + gap * 0.5, by + gap * 0.5, bw, bh, 4);
+      rCtx.roundRect(bx + gap * 0.5, by + gap * 0.5, bw, bh, 7);
       rCtx.fill();
 
-      // Subtle weathered speckles
-      for (let s = 0; s < 5; s++) {
+      // Weathered stone speckles & pitting
+      for (let s = 0; s < 10; s++) {
         const sx = bx + gap + rng() * (bw - gap);
         const sy = by + gap + rng() * (bh - gap);
-        const sr = 1.5 + rng() * 3.5;
-        cCtx.fillStyle = rng() > 0.5 ? 'rgba(92,82,70,0.16)' : 'rgba(246,236,214,0.14)';
+        const sr = 2 + rng() * 5.5;
+        cCtx.fillStyle = rng() > 0.5 ? 'rgba(86,76,64,0.16)' : 'rgba(248,238,218,0.14)';
         cCtx.beginPath();
         cCtx.arc(sx, sy, sr, 0, Math.PI * 2);
         cCtx.fill();
       }
 
-      // Moss accents tucked along mortar seams
-      if (rng() > 0.58) {
-        const mx = bx + rng() * bw;
-        const my = by + bh - 1 + (rng() - 0.5) * 4;
-        cCtx.fillStyle = 'rgba(96, 128, 62, 0.48)';
+      // Occasional crisp hairline weathering crack
+      if (rng() > 0.66) {
+        const cx1 = bx + gap + rng() * (bw * 0.6);
+        const cy1 = by + gap + rng() * (bh * 0.4);
+        const cx2 = cx1 + (rng() - 0.3) * 28;
+        const cy2 = cy1 + 10 + rng() * 20;
+        cCtx.strokeStyle = 'rgba(72, 60, 48, 0.26)';
+        cCtx.lineWidth = 1.4;
         cCtx.beginPath();
-        cCtx.ellipse(mx, my, 5 + rng() * 10, 2.5 + rng() * 4, 0, 0, Math.PI * 2);
+        cCtx.moveTo(cx1, cy1);
+        cCtx.lineTo((cx1 + cx2) * 0.5 + (rng() - 0.5) * 6, (cy1 + cy2) * 0.5);
+        cCtx.lineTo(cx2, cy2);
+        cCtx.stroke();
+
+        bCtx.strokeStyle = 'rgba(55, 55, 55, 0.45)';
+        bCtx.lineWidth = 1.6;
+        bCtx.beginPath();
+        bCtx.moveTo(cx1, cy1);
+        bCtx.lineTo(cx2, cy2);
+        bCtx.stroke();
+      }
+
+      // Moss accents tucked along mortar seams
+      if (rng() > 0.56) {
+        const mx = bx + rng() * bw;
+        const my = by + bh - 2 + (rng() - 0.5) * 6;
+        cCtx.fillStyle = 'rgba(92, 126, 58, 0.5)';
+        cCtx.beginPath();
+        cCtx.ellipse(mx, my, 9 + rng() * 18, 4 + rng() * 7, 0, 0, Math.PI * 2);
         cCtx.fill();
-        rCtx.fillStyle = 'rgba(245,245,245,0.6)';
+        rCtx.fillStyle = 'rgba(248,248,248,0.65)';
         rCtx.beginPath();
-        rCtx.ellipse(mx, my, 6 + rng() * 8, 3, 0, 0, Math.PI * 2);
+        rCtx.ellipse(mx, my, 10 + rng() * 16, 5, 0, 0, Math.PI * 2);
         rCtx.fill();
       }
     }
@@ -153,10 +182,10 @@ function buildStoneTextures(): {
 }
 
 /**
- * Terracotta / slate scalloped roof tiles for the watchtower crown.
+ * Crisp 512×512 terracotta / slate scalloped roof tiles for the watchtower crown.
  */
 function buildRoofTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
-  const size = 256;
+  const size = 512;
   const rng = createRng(44117);
 
   const cCanvas = document.createElement('canvas');
@@ -169,9 +198,9 @@ function buildRoofTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasText
   bCanvas.height = size;
   const bCtx = bCanvas.getContext('2d')!;
 
-  cCtx.fillStyle = '#6f3224';
+  cCtx.fillStyle = '#6b2f22';
   cCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#303030';
+  bCtx.fillStyle = '#2c2c2c';
   bCtx.fillRect(0, 0, size, size);
 
   const rows = 10;
@@ -185,22 +214,22 @@ function buildRoofTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasText
       const x = c * cw + off;
       const y = r * rh;
 
-      const rr = 178 + Math.floor((rng() - 0.5) * 34);
+      const rr = 180 + Math.floor((rng() - 0.5) * 34);
       const gg = 78 + Math.floor((rng() - 0.5) * 24);
       const bb = 54 + Math.floor((rng() - 0.5) * 18);
 
       cCtx.fillStyle = `rgb(${rr},${gg},${bb})`;
       cCtx.beginPath();
-      cCtx.roundRect(x + 1, y + 1, cw - 2, rh + 3, [2, 2, 10, 10]);
+      cCtx.roundRect(x + 2, y + 2, cw - 4, rh + 6, [4, 4, 18, 18]);
       cCtx.fill();
 
-      cCtx.fillStyle = 'rgba(255, 224, 196, 0.16)';
-      cCtx.fillRect(x + 3, y + 2, cw - 6, 3);
+      cCtx.fillStyle = 'rgba(255, 228, 198, 0.18)';
+      cCtx.fillRect(x + 5, y + 4, cw - 10, 5);
 
-      const bv = 170 + Math.floor((rng() - 0.5) * 45);
+      const bv = 172 + Math.floor((rng() - 0.5) * 44);
       bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
       bCtx.beginPath();
-      bCtx.roundRect(x + 1, y + 1, cw - 2, rh + 3, [2, 2, 10, 10]);
+      bCtx.roundRect(x + 2, y + 2, cw - 4, rh + 6, [4, 4, 18, 18]);
       bCtx.fill();
     }
   }
@@ -212,10 +241,10 @@ function buildRoofTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasText
 }
 
 /**
- * Warm weathered timber planks for the watchtower balcony & railings.
+ * Crisp 256×256 warm weathered timber planks for the watchtower balcony & railings.
  */
 function buildWoodTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
-  const size = 128;
+  const size = 256;
   const rng = createRng(77312);
 
   const cCanvas = document.createElement('canvas');
@@ -228,9 +257,9 @@ function buildWoodTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasText
   bCanvas.height = size;
   const bCtx = bCanvas.getContext('2d')!;
 
-  cCtx.fillStyle = '#6f4c34';
+  cCtx.fillStyle = '#64442e';
   cCtx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#707070';
+  bCtx.fillStyle = '#686868';
   bCtx.fillRect(0, 0, size, size);
 
   const planks = 6;
@@ -238,17 +267,17 @@ function buildWoodTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasText
   for (let p = 0; p < planks; p++) {
     const y = p * ph;
     const tone = Math.floor((rng() - 0.5) * 24);
-    cCtx.fillStyle = `rgb(${124 + tone},${86 + Math.floor(tone * 0.7)},${58 + Math.floor(tone * 0.5)})`;
-    cCtx.fillRect(0, y + 1, size, ph - 2);
+    cCtx.fillStyle = `rgb(${126 + tone},${88 + Math.floor(tone * 0.7)},${58 + Math.floor(tone * 0.5)})`;
+    cCtx.fillRect(0, y + 2, size, ph - 4);
 
-    // Grain streaks
-    for (let g = 0; g < 6; g++) {
-      cCtx.fillStyle = rng() > 0.5 ? 'rgba(65,42,26,0.18)' : 'rgba(195,152,110,0.12)';
-      cCtx.fillRect(0, y + 2 + rng() * (ph - 4), size, 1.5);
+    // Rich wood grain streaks
+    for (let g = 0; g < 12; g++) {
+      cCtx.fillStyle = rng() > 0.5 ? 'rgba(62,40,24,0.2)' : 'rgba(202,158,116,0.14)';
+      cCtx.fillRect(0, y + 3 + rng() * (ph - 6), size, 2.2);
     }
 
-    bCtx.fillStyle = `rgb(${165 + tone},${165 + tone},${165 + tone})`;
-    bCtx.fillRect(0, y + 1, size, ph - 2);
+    bCtx.fillStyle = `rgb(${168 + tone},${168 + tone},${168 + tone})`;
+    bCtx.fillRect(0, y + 2, size, ph - 4);
   }
 
   return {
@@ -258,11 +287,11 @@ function buildWoodTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasText
 }
 
 /**
- * Neutral painterly surface detail map multiplied over terrain vertex colors
- * so grass, dirt, and cliffs gain organic brushstroke grain without flat untextured shading.
+ * Crisp 512×512 seamless painterly terrain surface detail map multiplied over vertex colors
+ * so meadows, terracotta cliffs, and alpine snowfields gain organic brushstroke grain.
  */
 function buildTerrainDetailTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
-  const size = 256;
+  const size = 512;
   const rng = createRng(15937);
 
   const cCanvas = document.createElement('canvas');
@@ -281,43 +310,79 @@ function buildTerrainDetailTextures(): { map: THREE.CanvasTexture; bump: THREE.C
   bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, size, size);
 
-  // Soft painterly patches
-  for (let i = 0; i < 420; i++) {
+  // Seamless wrapping helper so 512x512 tiles have zero visible grid seams
+  const drawWrappedEllipse = (
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    rot: number
+  ): void => {
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        const px = x + ox * size;
+        const py = y + oy * size;
+        if (px + rx < 0 || px - rx > size || py + ry < 0 || py - ry > size) continue;
+        ctx.beginPath();
+        ctx.ellipse(px, py, rx, ry, rot, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+
+  // Soft painterly organic patches
+  for (let i = 0; i < 620; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const rx = 6 + rng() * 20;
-    const ry = 4 + rng() * 14;
+    const rx = 10 + rng() * 32;
+    const ry = 7 + rng() * 22;
+    const rot = rng() * Math.PI;
     const bright = rng() > 0.48;
-    cCtx.fillStyle = bright ? 'rgba(255,253,242,0.16)' : 'rgba(130,126,118,0.12)';
-    cCtx.beginPath();
-    cCtx.ellipse(x, y, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
-    cCtx.fill();
+    cCtx.fillStyle = bright ? 'rgba(255,253,242,0.16)' : 'rgba(126,122,114,0.12)';
+    drawWrappedEllipse(cCtx, x, y, rx, ry, rot);
 
-    bCtx.fillStyle = bright ? 'rgba(210,210,210,0.18)' : 'rgba(65,65,65,0.18)';
-    bCtx.beginPath();
-    bCtx.ellipse(x, y, rx * 0.85, ry * 0.85, rng() * Math.PI, 0, Math.PI * 2);
-    bCtx.fill();
+    bCtx.fillStyle = bright ? 'rgba(214,214,214,0.18)' : 'rgba(62,62,62,0.18)';
+    drawWrappedEllipse(bCtx, x, y, rx * 0.85, ry * 0.85, rot);
   }
 
-  // Subtle diagonal grass/rock striation strokes
-  for (let i = 0; i < 520; i++) {
+  // Crisp diagonal grass/rock striation brushstrokes
+  for (let i = 0; i < 950; i++) {
     const x = rng() * size;
     const y = rng() * size;
-    const len = 5 + rng() * 11;
+    const len = 8 + rng() * 18;
+    const dx = (rng() - 0.5) * 6;
     const bright = rng() > 0.5;
-    cCtx.strokeStyle = bright ? 'rgba(255,255,244,0.15)' : 'rgba(108,104,96,0.13)';
-    cCtx.lineWidth = 1.2 + rng() * 1.4;
+    cCtx.strokeStyle = bright ? 'rgba(255,255,244,0.16)' : 'rgba(104,100,92,0.14)';
+    cCtx.lineWidth = 1.4 + rng() * 1.8;
     cCtx.beginPath();
     cCtx.moveTo(x, y);
-    cCtx.lineTo(x + (rng() - 0.5) * 4, y - len);
+    cCtx.lineTo(x + dx, y - len);
     cCtx.stroke();
 
-    bCtx.strokeStyle = bright ? 'rgba(220,220,220,0.22)' : 'rgba(55,55,55,0.22)';
-    bCtx.lineWidth = 1.2;
+    bCtx.strokeStyle = bright ? 'rgba(224,224,224,0.22)' : 'rgba(52,52,52,0.22)';
+    bCtx.lineWidth = 1.4;
     bCtx.beginPath();
     bCtx.moveTo(x, y);
-    bCtx.lineTo(x + (rng() - 0.5) * 4, y - len);
+    bCtx.lineTo(x + dx, y - len);
     bCtx.stroke();
+  }
+
+  // Fine mineral/pebble micro-grain for crisp close-up ground readability
+  for (let i = 0; i < 540; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const r = 1.1 + rng() * 2.4;
+    const bright = rng() > 0.5;
+    cCtx.fillStyle = bright ? 'rgba(255,252,240,0.18)' : 'rgba(92,86,78,0.16)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, r, 0, Math.PI * 2);
+    cCtx.fill();
+
+    bCtx.fillStyle = bright ? 'rgba(230,230,230,0.24)' : 'rgba(46,46,46,0.24)';
+    bCtx.beginPath();
+    bCtx.arc(x, y, r, 0, Math.PI * 2);
+    bCtx.fill();
   }
 
   return {

@@ -91,6 +91,13 @@ export class Watchtower {
   private readonly shadowCastMeshes: THREE.Mesh[] = [];
   private readonly beaconBaseY = 23.6;
 
+  // Act III Reward: Storm Citadel Seal at Watchtower Summit (zero extra PointLights)
+  private readonly stormSealGroup = new THREE.Group();
+  private readonly stormSealOuterRing: THREE.Mesh;
+  private readonly stormSealInnerRing: THREE.Mesh;
+  private readonly stormSealPillar: THREE.Mesh;
+  private stormSealAwakened = false;
+
   // Precomputed stair basis (facing direction pointing outward toward spawn)
   private readonly stairFwdX = Math.sin(STAIR_DIR_ANGLE);
   private readonly stairFwdZ = Math.cos(STAIR_DIR_ANGLE);
@@ -403,9 +410,62 @@ export class Watchtower {
     this.pennant.position.set(3.2, balconyY + 4.3, -1.9);
     this.group.add(this.pennant);
 
+    // 10. Storm Citadel Seal atop Watchtower Summit (awakens upon Act III completion, zero PointLights)
+    const sealOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xb978ff,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const sealInnerMat = new THREE.MeshBasicMaterial({
+      color: 0x64f4ff,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const sealPillarMat = new THREE.MeshBasicMaterial({
+      color: 0xa26eff,
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const outerRingG = new THREE.RingGeometry(4.1, 4.65, 24);
+    outerRingG.rotateX(-Math.PI / 2);
+    this.stormSealOuterRing = new THREE.Mesh(outerRingG, sealOuterMat);
+    this.stormSealOuterRing.position.y = PLINTH_TOP_OFFSET + 0.14;
+    this.stormSealOuterRing.renderOrder = 4;
+
+    const innerRingG = new THREE.TorusGeometry(3.6, 0.08, 5, 16);
+    innerRingG.rotateX(Math.PI / 2);
+    this.stormSealInnerRing = new THREE.Mesh(innerRingG, sealInnerMat);
+    this.stormSealInnerRing.position.y = PLINTH_TOP_OFFSET + 0.55;
+    this.stormSealInnerRing.renderOrder = 4;
+
+    const pillarG = new THREE.CylinderGeometry(1.1, 3.8, 34, 12, 1, true);
+    pillarG.translate(0, 17, 0);
+    this.stormSealPillar = new THREE.Mesh(pillarG, sealPillarMat);
+    this.stormSealPillar.position.y = PLINTH_TOP_OFFSET + 0.1;
+    this.stormSealPillar.renderOrder = 3;
+
+    this.stormSealGroup.add(this.stormSealOuterRing, this.stormSealInnerRing, this.stormSealPillar);
+    this.stormSealGroup.visible = false;
+    this.group.add(this.stormSealGroup);
+
     freezeStaticObject(this.group);
     this.group.updateMatrixWorld(true);
     scene.add(this.group);
+  }
+
+  public setStormSealAwakened(awakened: boolean): void {
+    this.stormSealAwakened = awakened;
+    this.stormSealGroup.visible = awakened;
   }
 
   public setCastShadow(enabled: boolean): void {
@@ -480,7 +540,9 @@ export class Watchtower {
   public update(playerPos: THREE.Vector3, elapsedTime: number, nightFactor = 0): void {
     const dx = playerPos.x - LANDMARK_X;
     const dz = playerPos.z - LANDMARK_Z;
-    if (dx * dx + dz * dz > TOWER_ANIM_CULL_DIST_SQ) return;
+    const inRange = dx * dx + dz * dz <= TOWER_ANIM_CULL_DIST_SQ;
+    this.stormSealGroup.visible = this.stormSealAwakened && inRange;
+    if (!inRange) return;
 
     this.crystal.rotation.y = elapsedTime * 0.9;
     this.crystal.position.y = this.beaconBaseY + 2.8 + Math.sin(elapsedTime * 1.8) * 0.35;
@@ -489,5 +551,14 @@ export class Watchtower {
       1.75 + nightFactor * 1.85 + Math.sin(elapsedTime * 4.2) * 0.22;
     const cMat = this.crystal.material as THREE.MeshStandardMaterial;
     cMat.emissiveIntensity = 1.4 + nightFactor * 1.75;
+
+    if (this.stormSealAwakened) {
+      this.stormSealOuterRing.rotation.z = elapsedTime * 0.55;
+      this.stormSealInnerRing.rotation.y = -elapsedTime * 1.15;
+      this.stormSealInnerRing.position.y = PLINTH_TOP_OFFSET + 0.58 + Math.sin(elapsedTime * 2.4) * 0.14;
+      this.stormSealPillar.rotation.y = elapsedTime * 0.42;
+      (this.stormSealPillar.material as THREE.MeshBasicMaterial).opacity =
+        0.16 + nightFactor * 0.1 + Math.sin(elapsedTime * 3.1) * 0.04;
+    }
   }
 }

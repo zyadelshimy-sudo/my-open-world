@@ -13,6 +13,7 @@ import {
 } from '../world/TerrainNoise';
 import { WindShards } from '../world/WindShards';
 import { CampNPCs } from '../world/CampNPCs';
+import { TreasureChests } from '../world/TreasureChests';
 import { AudioManager } from '../audio/AudioManager';
 
 interface MapLandmark {
@@ -33,7 +34,8 @@ const MAP_SIZE = 280;
 
 /**
  * Toggleable stylized World Map modal showing all 3 biomes color-coded
- * (Emerald Coast, Sunstone Canyon, Frostpeak Summit) with discoverable Fast Travel pins.
+ * (Emerald Coast, Sunstone Canyon, Frostpeak Summit) with discoverable Fast Travel pins,
+ * Wind Shards, and 15 Treasure Chest pins.
  * Renders terrain onto an offscreen 2D canvas **once** at startup (0 FPS impact in gameplay).
  */
 export class WorldMap {
@@ -48,6 +50,7 @@ export class WorldMap {
   private readonly fadeEl: HTMLElement;
 
   private readonly windShards: WindShards;
+  private readonly treasureChests: TreasureChests;
   private readonly audio: AudioManager;
   private readonly isDiscovered: (b: BiomeId) => boolean;
   private readonly onTeleport: (x: number, y: number, z: number) => void;
@@ -59,11 +62,13 @@ export class WorldMap {
   constructor(
     windShards: WindShards,
     campNpcs: CampNPCs,
+    treasureChests: TreasureChests,
     audio: AudioManager,
     isDiscovered: (b: BiomeId) => boolean,
     onTeleport: (x: number, y: number, z: number) => void
   ) {
     this.windShards = windShards;
+    this.treasureChests = treasureChests;
     this.audio = audio;
     this.isDiscovered = isDiscovered;
     this.onTeleport = onTeleport;
@@ -293,6 +298,23 @@ export class WorldMap {
       ctx.arc(sx, sy, done ? 2.2 : 3.6, 0, Math.PI * 2);
       ctx.fillStyle = done ? 'rgba(200,220,220,0.42)' : '#6efcf0';
       ctx.fill();
+    }
+
+    // Draw 15 Treasure Chest pins (bright gold when unopened, muted outline when opened)
+    const chests = this.treasureChests.getChestSummaries();
+    for (let i = 0; i < chests.length; i++) {
+      const c = chests[i];
+      const [cx, cy] = this.worldToMap(c.spot.x, c.spot.z);
+      if (c.opened) {
+        ctx.fillStyle = 'rgba(210, 200, 175, 0.35)';
+        ctx.fillRect(cx - 2.2, cy - 2.2, 4.4, 4.4);
+      } else {
+        ctx.fillStyle = '#ffdf5c';
+        ctx.strokeStyle = '#3b2408';
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(cx - 3.2, cy - 2.8, 6.4, 5.6);
+        ctx.strokeRect(cx - 3.2, cy - 2.8, 6.4, 5.6);
+      }
     }
 
     // Draw landmark pins (biome pins appear once discovered)

@@ -746,4 +746,87 @@ export class AudioManager {
       osc.stop(start + 1.0);
     }
   }
+
+  /**
+   * Triumphant golden treasure chest opening fanfare.
+   */
+  public playChestOpen(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51]; // Radiant C major sparkle arpeggio
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.075;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i >= 3 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.15, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, start + (i === notes.length - 1 ? 1.15 : 0.65));
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 1.2);
+    }
+  }
+
+  /**
+   * Crisp anvil ring + runic harmonic shimmer when upgrading at Warden Elowen's Forge.
+   */
+  public playForgeUpgrade(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    // Bright metallic anvil strike
+    const strikeFreqs = [880, 1320, 2112];
+    for (let i = 0; i < strikeFreqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(strikeFreqs[i], now);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.13 / (i + 1), now + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.48);
+    }
+
+    // Rising runic blessing chord
+    const notes = [440, 554.37, 659.25, 880, 1108.73];
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + 0.09 + i * 0.055;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.11, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.85);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.9);
+    }
+  }
+
+  /**
+   * Heroic brass/chime chord when completing a Main Story Act or awakening the Storm Citadel Seal.
+   */
+  public playStoryFanfare(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = [392.0, 493.88, 587.33, 783.99, 987.77, 1174.66, 1567.98];
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.085;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.15, start + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 1.45);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 1.5);
+    }
+  }
 }

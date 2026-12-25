@@ -10,17 +10,22 @@ const CARDINALS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 export class Compass {
   private readonly landmarkEl: HTMLElement;
   private readonly shardMarkerEl: HTMLElement;
+  private readonly questMarkerEl: HTMLElement;
+  private readonly questDotEl: HTMLElement;
   private readonly headingEl: HTMLElement;
   private readonly distanceEl: HTMLElement;
   private readonly ticksEl: HTMLElement;
 
   private textTimer = 0;
-  private lastDistInt = -1;
+  private lastReadout = '';
   private lastCardinal = '';
+  private lastQuestColor = '';
 
   constructor() {
     this.landmarkEl = document.getElementById('compass-landmark')!;
     this.shardMarkerEl = document.getElementById('compass-shard')!;
+    this.questMarkerEl = document.getElementById('compass-quest')!;
+    this.questDotEl = this.questMarkerEl.querySelector('.quest-compass-diamond') as HTMLElement;
     this.headingEl = document.getElementById('compass-heading')!;
     this.distanceEl = document.getElementById('landmark-distance')!;
     this.ticksEl = document.getElementById('compass-ticks')!;
@@ -31,7 +36,10 @@ export class Compass {
     landmarkPos: THREE.Vector3,
     nearestShardPos: THREE.Vector3 | null,
     cameraYaw: number,
-    dt: number
+    dt: number,
+    questWaypointPos: THREE.Vector3 | null = null,
+    questLabel = '',
+    questColor = '#f2c464'
   ): void {
     // Camera forward = (-sin(yaw), -cos(yaw)); clockwise heading from North (-Z) is -yaw
     const camHeading = -cameraYaw;
@@ -64,6 +72,30 @@ export class Compass {
       this.shardMarkerEl.style.display = 'none';
     }
 
+    // Active Tracked Story / Side Quest waypoint marker
+    let readoutDist = Math.hypot(dx, dz);
+    let readoutPrefix = 'Tower';
+    if (questWaypointPos) {
+      const qdx = questWaypointPos.x - playerPos.x;
+      const qdz = questWaypointPos.z - playerPos.z;
+      const qHeading = Math.atan2(qdx, -qdz);
+      let qRel = ((qHeading - camHeading + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (qRel < -Math.PI) qRel += Math.PI * 2;
+      const qPct = 50 + clamp(qRel / (Math.PI * 0.55), -1, 1) * 44;
+      this.questMarkerEl.style.left = `${qPct.toFixed(2)}%`;
+      this.questMarkerEl.style.display = '';
+      this.questMarkerEl.classList.toggle('is-behind', Math.abs(qRel) > Math.PI * 0.6);
+      if (questColor !== this.lastQuestColor) {
+        this.lastQuestColor = questColor;
+        this.questDotEl.style.background = questColor;
+        this.questDotEl.style.boxShadow = `0 0 8px ${questColor}`;
+      }
+      readoutDist = Math.hypot(qdx, qdz);
+      readoutPrefix = questLabel || 'Objective';
+    } else {
+      this.questMarkerEl.style.display = 'none';
+    }
+
     // Subtle parallax tick scroll
     const tickShift = (((camHeading / (Math.PI * 2)) * 240) % 24 + 24) % 24;
     this.ticksEl.style.backgroundPositionX = `${(-tickShift).toFixed(1)}px`;
@@ -73,10 +105,16 @@ export class Compass {
     if (this.textTimer < 0.16) return;
     this.textTimer = 0;
 
-    const distInt = Math.round(Math.hypot(dx, dz));
-    if (distInt !== this.lastDistInt) {
-      this.lastDistInt = distInt;
-      this.distanceEl.textContent = distInt < 12 ? 'At Tower' : `Tower ${distInt}m`;
+    const distInt = Math.round(readoutDist);
+    const nextReadout =
+      !questWaypointPos && distInt < 12
+        ? 'At Tower'
+        : distInt < 6
+          ? `At ${readoutPrefix}`
+          : `${readoutPrefix} ${distInt}m`;
+    if (nextReadout !== this.lastReadout) {
+      this.lastReadout = nextReadout;
+      this.distanceEl.textContent = nextReadout;
     }
 
     const normHeading = ((camHeading % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);

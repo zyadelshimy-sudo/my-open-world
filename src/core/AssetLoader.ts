@@ -49,7 +49,7 @@ export const assetLoader = new AssetLoader();
 export function extractInstancedParts(
   gltf: GLTF,
   targetHeight: number,
-  options?: { isFoliage?: boolean }
+  options?: { isFoliage?: boolean; tintHex?: number; emissiveFire?: boolean }
 ): SubMeshPart[] {
   gltf.scene.updateMatrixWorld(true);
 
@@ -95,6 +95,18 @@ export function extractInstancedParts(
       } else {
         mat.roughness = Math.max(mat.roughness, 0.85);
       }
+
+      if (options?.tintHex !== undefined) {
+        mat.color.setHex(options.tintHex);
+      }
+
+      if (options?.emissiveFire && (matName.includes('fire') || matName.includes('flame') || matName.includes('ember'))) {
+        mat.color.setHex(0xff9b38);
+        mat.emissive.setHex(0xff6a1a);
+        mat.emissiveIntensity = 2.1;
+        mat.roughness = 0.35;
+      }
+
       mat.metalness = 0.0;
       mat.needsUpdate = true;
     }

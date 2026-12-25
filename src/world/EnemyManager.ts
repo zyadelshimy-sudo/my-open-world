@@ -101,6 +101,7 @@ export interface EnemyCombatHooks {
   onPlayerHit: (damage: number, sourceX: number, sourceZ: number) => void;
   onHitStop: (seconds: number, shake: number) => void;
   onEssenceCollected: (amount: number) => void;
+  onEnemyDefeated?: (type: EnemyType, x: number, z: number) => void;
 }
 
 const ENEMY_CULL_DIST_SQ = 75 * 75;
@@ -569,6 +570,42 @@ export class EnemyManager {
     this.hooks = hooks;
   }
 
+  private meleeDamageMultiplier = 1.0;
+  private meleeReachBonus = 0.0;
+  private gustDamageMultiplier = 1.0;
+
+  public setDamageMultipliers(meleeMult: number, gustMult: number, bladeTier = 0): void {
+    this.meleeDamageMultiplier = meleeMult;
+    this.gustDamageMultiplier = gustMult;
+    this.meleeReachBonus = bladeTier * 0.28;
+  }
+
+  /**
+   * Finds the nearest alive enemy of a given species for Storyline compass waypoints (zero allocations).
+   */
+  public getNearestAliveOfType(
+    type: EnemyType,
+    playerPos: THREE.Vector3,
+    outPos: THREE.Vector3
+  ): boolean {
+    let best: EnemyEntity | null = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.alive || e.type !== type) continue;
+      const dx = e.x - playerPos.x;
+      const dz = e.z - playerPos.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = e;
+      }
+    }
+    if (!best) return false;
+    outPos.set(best.x, best.y, best.z);
+    return true;
+  }
+
   private createEnemyInstancedMesh(
     geom: THREE.BufferGeometry,
     mat: THREE.Material,
@@ -786,8 +823,9 @@ export class EnemyManager {
     comboStep: number,
     isDive: boolean
   ): void {
-    const reach = isDive ? 3.3 : comboStep === 2 ? 3.45 : 2.95;
-    const baseDmg = isDive ? 26 : comboStep === 2 ? 32 : comboStep === 1 ? 23 : 20;
+    const reach = (isDive ? 3.3 : comboStep === 2 ? 3.45 : 2.95) + this.meleeReachBonus;
+    const rawDmg = isDive ? 26 : comboStep === 2 ? 32 : comboStep === 1 ? 23 : 20;
+    const baseDmg = Math.round(rawDmg * this.meleeDamageMultiplier);
     const knockForce = isDive ? 10.5 : comboStep === 2 ? 12.5 : 8.0;
     const fwdX = Math.sin(facingYaw);
     const fwdZ = Math.cos(facingYaw);
@@ -837,11 +875,11 @@ export class EnemyManager {
       if (!e.alive) continue;
       const dx = e.x - origin.x;
       const dz = e.z - origin.z;
-      const maxR = 4.2 + e.radius;
+      const maxR = 4.2 + this.meleeReachBonus + e.radius;
       const distSq = dx * dx + dz * dz;
       if (distSq > maxR * maxR) continue;
       const dist = Math.max(0.1, Math.sqrt(distSq));
-      const dmg = e.type === 'wisp' ? 46 : 34;
+      const dmg = Math.round((e.type === 'wisp' ? 46 : 34) * this.meleeDamageMultiplier);
       this.damageEnemy(e, dmg, dx / dist, dz / dist, 13.0, e.type === 'wisp');
       anyHit = true;
     }
@@ -944,6 +982,7 @@ export class EnemyManager {
 
       // Drop glowing magnetic Aether Essence orbs
       this.spawnEssenceOrbs(e.x, sparkY, e.z, e.essenceDrops);
+      this.hooks?.onEnemyDefeated?.(e.type, e.x, e.z);
     }
   }
 
@@ -1560,7 +1599,8 @@ export class EnemyManager {
         if (dx * dx + dy * dy + dz * dz <= hitR * hitR) {
           const spd = Math.max(0.1, Math.hypot(p.vx, p.vz));
           const isWisp = e.type === 'wisp';
-          this.damageEnemy(e, isWisp ? 42 : 28, p.vx / spd, p.vz / spd, 11.5, isWisp);
+          const gustDmg = Math.round((isWisp ? 42 : 28) * this.gustDamageMultiplier);
+          this.damageEnemy(e, gustDmg, p.vx / spd, p.vz / spd, 11.5, isWisp);
           this.audio.playHitImpact(isWisp);
           this.spawnParticles(p.x, p.y, p.z, 14, 0.48, 1.0, 0.95, 5.8);
           this.hooks?.onHitStop(0.025, 0.12);

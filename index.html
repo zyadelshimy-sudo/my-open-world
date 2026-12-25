@@ -52,6 +52,9 @@
           <div class="compass-shard" id="compass-shard" title="Nearest Wind Shard">
             <span class="shard-compass-dot"></span>
           </div>
+          <div class="compass-quest" id="compass-quest" title="Tracked Objective">
+            <span class="quest-compass-diamond"></span>
+          </div>
           <div class="compass-landmark" id="compass-landmark" title="Watchtower Landmark">
             <span class="landmark-diamond"></span>
           </div>
@@ -84,7 +87,7 @@
         </svg>
       </div>
 
-      <!-- Top-Right Stack: FPS Badge + Audio Mute + Sun/Moon + Map + Settings -->
+      <!-- Top-Right Stack: FPS Badge + Audio Mute + Sun/Moon + Journal + Map + Settings -->
       <div id="top-right-hud">
         <button
           id="stats-badge"
@@ -133,6 +136,15 @@
         </button>
 
         <button
+          id="journal-toggle"
+          type="button"
+          aria-label="Open Journal and Inventory"
+          title="Journal & Inventory (I)"
+        >
+          <span aria-hidden="true" class="journal-emoji">🎒</span>
+        </button>
+
+        <button
           id="map-toggle"
           type="button"
           aria-label="Open world map"
@@ -155,16 +167,21 @@
         </button>
       </div>
 
-      <!-- Floating Contextual Action Stack (Campfire Rest & Heal, Talk, Puzzle Interact) -->
+      <!-- Floating Contextual Action Stack (Campfire Rest/Forge, Talk, Forge, Open Chest, Puzzle Interact) -->
       <div id="contextual-prompts">
         <div id="campfire-actions" hidden>
           <button id="btn-rest-heal" type="button" class="campfire-btn campfire-btn--heal">
             🔥 Rest &amp; Heal
           </button>
+          <button id="btn-rest-forge" type="button" class="campfire-btn campfire-btn--forge" title="Open Upgrade Forge">
+            ⚒ Forge
+          </button>
           <button id="btn-rest-time" type="button" class="campfire-btn campfire-btn--time" title="Heal and advance time of day">
-            ☀ Pass Time
+            ☀ Time
           </button>
         </div>
+        <button id="btn-forge" type="button" hidden>⚒ Runic Forge</button>
+        <button id="btn-open-chest" type="button" hidden>🧰 Open Chest</button>
         <button id="btn-talk" type="button" hidden>Talk</button>
         <button id="btn-interact" type="button" hidden>Ignite</button>
       </div>
@@ -192,6 +209,7 @@
           <div class="map-legend">
             <span><i class="leg-dot leg-player"></i>You</span>
             <span><i class="leg-dot leg-shard"></i>Shard</span>
+            <span><i class="leg-dot leg-chest"></i>Chest</span>
             <span><i class="leg-dot leg-tower"></i>Tower</span>
             <span><i class="leg-dot leg-camp"></i>Camp</span>
           </div>
@@ -201,6 +219,50 @@
           </div>
         </div>
       </div>
+
+      <!-- Tabbed Journal & Inventory Modal (Native <dialog>, zero CSS blur) -->
+      <dialog id="journal-modal" closedby="any" aria-labelledby="journal-title">
+        <div class="journal-panel">
+          <div class="journal-header">
+            <h1 id="journal-title" class="journal-title">Explorer's Journal</h1>
+            <button id="journal-close" type="button" class="modal-close-btn" aria-label="Close journal">✕</button>
+          </div>
+          <div class="journal-tablist" role="tablist" focusgroup="tablist nomemory" aria-label="Journal Sections">
+            <button type="button" role="tab" id="tab-quests" data-tab="quests" aria-selected="true" focusgroupstart autofocus>
+              Quests
+            </button>
+            <button type="button" role="tab" id="tab-inventory" data-tab="inventory" aria-selected="false" tabindex="-1">
+              Inventory
+            </button>
+          </div>
+          <div role="tabpanel" data-panel="quests" aria-labelledby="tab-quests" tabindex="0">
+            <div id="journal-quests-content" class="journal-panel-inner"></div>
+          </div>
+          <div role="tabpanel" data-panel="inventory" aria-labelledby="tab-inventory" hidden>
+            <div id="journal-inventory-content" class="journal-panel-inner"></div>
+          </div>
+        </div>
+      </dialog>
+
+      <!-- Warden Elowen's Runic Upgrade Forge Modal (Native <dialog>, zero CSS blur) -->
+      <dialog id="forge-modal" closedby="any" aria-labelledby="forge-title">
+        <div class="forge-panel">
+          <div class="forge-header">
+            <div>
+              <h1 id="forge-title" class="forge-title">⚒ Runic Upgrade Forge</h1>
+              <div class="forge-subtitle">Warden Elowen's Aether Anvil</div>
+            </div>
+            <div class="forge-header-right">
+              <span class="forge-essence-pill" aria-label="Available Aether Essence">
+                <span class="essence-gem" aria-hidden="true">◆</span>
+                <span id="forge-essence-val">0</span>
+              </span>
+              <button id="forge-close" type="button" class="modal-close-btn" aria-label="Close forge" autofocus>✕</button>
+            </div>
+          </div>
+          <div id="forge-upgrade-list" class="forge-upgrade-list"></div>
+        </div>
+      </dialog>
 
       <!-- Glassmorphic Settings Modal (Native <dialog> with light-dismiss) -->
       <dialog id="settings-modal" closedby="any" aria-labelledby="settings-title">
@@ -387,7 +449,7 @@
 
       <!-- Subtle Desktop Hint (hidden on coarse touch devices) -->
       <div id="desktop-hint" aria-hidden="true">
-        WASD Move · Click/J Attack · Right-Click/Q Gust · E Roll · Space Jump/Glide · R Rest · Drag Look
+        WASD Move · Click/J Attack · Right-Click/Q Gust · E Roll · Space Jump/Glide · F Chest · I Journal · R Rest · Drag Look
       </div>
     </div>
 

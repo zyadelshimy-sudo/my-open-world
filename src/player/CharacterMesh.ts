@@ -88,8 +88,9 @@ export class CharacterMesh {
   private readonly leftTrail: THREE.Mesh;
   private readonly rightTrail: THREE.Mesh;
 
-  // Combat VFX: glowing Wind Blade & pooled cyan arc slash mesh (zero per-frame allocations)
+  // Combat VFX: glowing Wind Blade & pooled cyan-gold arc slash mesh (zero per-frame allocations)
   private readonly windBladeMesh: THREE.Mesh;
+  private readonly windBladeMat: THREE.MeshStandardMaterial;
   private readonly slashPivot = new THREE.Group();
   private readonly slashMesh: THREE.Mesh;
   private readonly slashMat: THREE.MeshBasicMaterial;
@@ -98,8 +99,13 @@ export class CharacterMesh {
   private slashComboStep = 0;
   private slashIsDive = false;
   private bladeVisibleTimer = 0;
+  private bladeUpgradeTier = 0;
+  private wingUpgradeTier = 0;
   private readonly slashColorCyan = new THREE.Color(0x5ef8ff);
   private readonly slashColorFinisher = new THREE.Color(0xa6ffea);
+  private readonly slashColorTier1 = new THREE.Color(0x78ffe8);
+  private readonly slashColorTier2 = new THREE.Color(0xc8ff8c);
+  private readonly slashColorTier3 = new THREE.Color(0xffe074);
 
   private trailStyle: GliderTrailStyle = 'wind';
   private frostWingEnabled = false;
@@ -291,7 +297,7 @@ export class CharacterMesh {
     guardGeom.dispose();
     hiltGeom.dispose();
 
-    const windBladeMat = new THREE.MeshStandardMaterial({
+    this.windBladeMat = new THREE.MeshStandardMaterial({
       color: 0x9cfcff,
       emissive: 0x38e8df,
       emissiveIntensity: 1.55,
@@ -299,7 +305,7 @@ export class CharacterMesh {
       metalness: 0.35,
       flatShading: true,
     });
-    this.windBladeMesh = new THREE.Mesh(mergedBlade, windBladeMat);
+    this.windBladeMesh = new THREE.Mesh(mergedBlade, this.windBladeMat);
     this.windBladeMesh.castShadow = false;
     this.windBladeMesh.receiveShadow = false;
     this.windBladeMesh.visible = false;
@@ -308,7 +314,7 @@ export class CharacterMesh {
     this.windBladeMesh.rotation.set(Math.PI * 0.42, 0, 0);
     this.fbRightArm.add(this.windBladeMesh);
 
-    // Pooled glowing cyan arc slash mesh (1 draw call, hidden when not slashing)
+    // Pooled glowing cyan-gold arc slash mesh (1 draw call, hidden when not slashing)
     const slashGeom = createSlashArcGeometry();
     this.slashMat = new THREE.MeshBasicMaterial({
       color: 0x5ef8ff,
@@ -457,7 +463,31 @@ export class CharacterMesh {
   }
 
   /**
-   * Fires the pooled Wind Blade cyan arc slash VFX and triggers the corresponding sword animation.
+   * Upgrades Wind Blade glow & slash arc breadth/color toward radiant cyan-gold per Forge tier.
+   */
+  public setBladeUpgradeTier(tier: number): void {
+    this.bladeUpgradeTier = Math.max(0, Math.min(3, tier));
+    if (this.bladeUpgradeTier === 0) {
+      this.windBladeMat.color.setHex(0x9cfcff);
+      this.windBladeMat.emissive.setHex(0x38e8df);
+      this.windBladeMat.emissiveIntensity = 1.55;
+    } else if (this.bladeUpgradeTier === 1) {
+      this.windBladeMat.color.setHex(0xa8ffea);
+      this.windBladeMat.emissive.setHex(0x4cf8c8);
+      this.windBladeMat.emissiveIntensity = 1.85;
+    } else if (this.bladeUpgradeTier === 2) {
+      this.windBladeMat.color.setHex(0xdcff94);
+      this.windBladeMat.emissive.setHex(0xa6f25c);
+      this.windBladeMat.emissiveIntensity = 2.15;
+    } else {
+      this.windBladeMat.color.setHex(0xfff099);
+      this.windBladeMat.emissive.setHex(0xffc940);
+      this.windBladeMat.emissiveIntensity = 2.55;
+    }
+  }
+
+  /**
+   * Fires the pooled Wind Blade cyan-gold arc slash VFX and triggers the corresponding sword animation.
    */
   public triggerSlashEffect(comboStep: number, isDive = false): void {
     this.slashComboStep = comboStep;
@@ -467,7 +497,16 @@ export class CharacterMesh {
     this.bladeVisibleTimer = 3.2;
     this.windBladeMesh.visible = true;
     this.slashPivot.visible = true;
-    this.slashMat.color.copy(comboStep === 2 || isDive ? this.slashColorFinisher : this.slashColorCyan);
+
+    if (this.bladeUpgradeTier === 3) {
+      this.slashMat.color.copy(this.slashColorTier3);
+    } else if (this.bladeUpgradeTier === 2) {
+      this.slashMat.color.copy(this.slashColorTier2);
+    } else if (this.bladeUpgradeTier === 1) {
+      this.slashMat.color.copy(this.slashColorTier1);
+    } else {
+      this.slashMat.color.copy(comboStep === 2 || isDive ? this.slashColorFinisher : this.slashColorCyan);
+    }
 
     // Kick skeletal Sword_Slash clip immediately for responsive combat feedback
     if (this.isLoaded && this.mixer) {
@@ -549,11 +588,24 @@ export class CharacterMesh {
   }
 
   /**
+   * Applies visible upgraded Glider Wing colors from the Forge:
+   * Tier 0 Classic -> Tier 1 Emerald -> Tier 2 Solar Gold -> Tier 3 Storm Violet.
+   */
+  public setGliderWingTier(tier: number): void {
+    this.wingUpgradeTier = Math.max(0, Math.min(3, tier));
+    this.applyWingAppearance();
+  }
+
+  /**
    * Unlocks Frostpeak Summit's crystalline Frost-Wing Glider visual accent.
    */
   public setFrostWingAccent(enabled: boolean): void {
     this.frostWingEnabled = enabled;
-    if (enabled) {
+    this.applyWingAppearance();
+  }
+
+  private applyWingAppearance(): void {
+    if (this.frostWingEnabled && this.wingUpgradeTier === 0) {
       this.wingFabricMat.color.setHex(0xdaf4ff);
       this.wingFabricMat.emissive.setHex(0x2898c8);
       this.wingFabricMat.emissiveIntensity = 0.22;
@@ -561,7 +613,38 @@ export class CharacterMesh {
       this.trimMat.emissive.setHex(0x2ec8f0);
       this.trimMat.emissiveIntensity = 0.72;
       this.sparMat.color.setHex(0x9fc2d9);
+      return;
+    }
+
+    if (this.wingUpgradeTier === 1) {
+      // Emerald Gale Wings
+      this.wingFabricMat.color.setHex(0x3dc488);
+      this.wingFabricMat.emissive.setHex(0x166e48);
+      this.wingFabricMat.emissiveIntensity = 0.22;
+      this.trimMat.color.setHex(this.frostWingEnabled ? 0x7ef2ff : 0x8effd0);
+      this.trimMat.emissive.setHex(this.frostWingEnabled ? 0x3ec8f0 : 0x26d99a);
+      this.trimMat.emissiveIntensity = 0.65;
+      this.sparMat.color.setHex(0x6e8c68);
+    } else if (this.wingUpgradeTier === 2) {
+      // Solar Gold Wings
+      this.wingFabricMat.color.setHex(0xf4c24f);
+      this.wingFabricMat.emissive.setHex(0xc96e14);
+      this.wingFabricMat.emissiveIntensity = 0.28;
+      this.trimMat.color.setHex(this.frostWingEnabled ? 0x9cf6ff : 0xfff09a);
+      this.trimMat.emissive.setHex(this.frostWingEnabled ? 0x38d2f4 : 0xffaa2b);
+      this.trimMat.emissiveIntensity = 0.78;
+      this.sparMat.color.setHex(0xa86f32);
+    } else if (this.wingUpgradeTier === 3) {
+      // Storm Violet Wings
+      this.wingFabricMat.color.setHex(0x7c54e8);
+      this.wingFabricMat.emissive.setHex(0x4620a8);
+      this.wingFabricMat.emissiveIntensity = 0.36;
+      this.trimMat.color.setHex(this.frostWingEnabled ? 0x9ef8ff : 0xd9a8ff);
+      this.trimMat.emissive.setHex(this.frostWingEnabled ? 0x52e0ff : 0xb05cff);
+      this.trimMat.emissiveIntensity = 0.92;
+      this.sparMat.color.setHex(0x524578);
     } else {
+      // Base Classic Parchment Wings
       this.wingFabricMat.color.setHex(0xf7ecd4);
       this.wingFabricMat.emissive.setHex(0x000000);
       this.wingFabricMat.emissiveIntensity = 0;
@@ -596,30 +679,32 @@ export class CharacterMesh {
       this.slashTimer = Math.max(0, this.slashTimer - dt);
       const p = 1 - this.slashTimer / Math.max(0.001, this.slashDuration);
       const alpha = p < 0.25 ? p / 0.25 : 1 - (p - 0.25) / 0.75;
-      this.slashMat.opacity = Math.max(0, Math.min(1, alpha)) * (this.slashComboStep === 2 || this.slashIsDive ? 0.92 : 0.78);
+      const tierBoost = 1 + this.bladeUpgradeTier * 0.16;
+      const alphaBoost = Math.min(1, (this.slashComboStep === 2 || this.slashIsDive ? 0.92 : 0.78) + this.bladeUpgradeTier * 0.06);
+      this.slashMat.opacity = Math.max(0, Math.min(1, alpha)) * alphaBoost;
 
       if (this.slashIsDive) {
         this.slashPivot.position.set(0, 0.85, 0.15);
         this.slashPivot.rotation.set(0.55, p * Math.PI * 2.2, 0.35);
-        const s = 0.85 + p * 0.55;
+        const s = (0.85 + p * 0.55) * tierBoost;
         this.slashPivot.scale.set(s, s, s);
       } else if (this.slashComboStep === 0) {
         // Right-to-left horizontal sweep
         this.slashPivot.position.set(0, 1.12, 0.22);
         this.slashPivot.rotation.set(0.08, 0.95 - p * 2.1, -0.2);
-        const s = 0.92 + p * 0.25;
+        const s = (0.92 + p * 0.25) * tierBoost;
         this.slashPivot.scale.set(s, 1, s);
       } else if (this.slashComboStep === 1) {
         // Reverse diagonal sweep
         this.slashPivot.position.set(0, 1.16, 0.26);
         this.slashPivot.rotation.set(-0.08, -0.95 + p * 2.1, 0.34);
-        const s = 0.98 + p * 0.28;
+        const s = (0.98 + p * 0.28) * tierBoost;
         this.slashPivot.scale.set(-s, 1, s);
       } else {
         // Finisher wide heavy cleave
         this.slashPivot.position.set(0, 1.08, 0.32);
         this.slashPivot.rotation.set(0.12, 1.25 - p * 2.7, 0.06);
-        const s = 1.15 + p * 0.38;
+        const s = (1.15 + p * 0.38) * tierBoost;
         this.slashPivot.scale.set(s, 1.1, s);
       }
       this.slashPivot.visible = this.slashTimer > 0;

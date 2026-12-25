@@ -12,9 +12,12 @@ import { CampNPCs } from './world/CampNPCs';
 import { BiomeLandmarks } from './world/BiomeLandmarks';
 import { LandmarkPuzzles } from './world/LandmarkPuzzles';
 import { EnemyManager } from './world/EnemyManager';
+import { TreasureChests } from './world/TreasureChests';
+import { StoryManager } from './world/StoryManager';
+import { UpgradeManager } from './world/UpgradeManager';
 import { getBiomeAt } from './world/TerrainNoise';
 import { AudioManager } from './audio/AudioManager';
-import { GUST_BLAST_COOLDOWN, PlayerController } from './player/PlayerController';
+import { PlayerController } from './player/PlayerController';
 import { type GliderTrailStyle } from './player/CharacterMesh';
 import { InputManager } from './controls/InputManager';
 import { TouchControls } from './controls/TouchControls';
@@ -28,6 +31,8 @@ import { RegionBanner } from './ui/RegionBanner';
 import { SettingsModal } from './ui/SettingsModal';
 import { PauseMenu } from './ui/PauseMenu';
 import { CombatHUD } from './ui/CombatHUD';
+import { ForgeModal } from './ui/ForgeModal';
+import { JournalModal } from './ui/JournalModal';
 import { nativeBridge } from './native/NativeBridge';
 import * as THREE from 'three';
 
@@ -72,6 +77,7 @@ const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const shardCounterEl = document.getElementById('shard-counter')!;
 const shardCountTextEl = document.getElementById('shard-count-text')!;
 const timeToggleBtn = document.getElementById('time-toggle') as HTMLButtonElement | null;
+const questPillEl = document.getElementById('quest-pill');
 
 // Prevent iOS Safari pinch/gesture zoom on the game surface
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
@@ -94,7 +100,13 @@ const landmarkPuzzles = new LandmarkPuzzles(
   audio
 );
 const enemyManager = new EnemyManager(engine.scene, textures.pollenMap, audio);
+const treasureChests = new TreasureChests(engine.scene, textures.pollenMap, audio);
+const storyManager = new StoryManager();
+const upgradeManager = new UpgradeManager();
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
+
+// Keep trees/boulders clear of all camps, Runic Forge, and all 15 Treasure Chests
+chunkManager.setExtraClearZones([...campNpcs.getClearZones(), ...treasureChests.getClearZones()]);
 
 const input = new InputManager(canvas);
 const touchControls = new TouchControls(input);
@@ -104,7 +116,7 @@ const compass = new Compass();
 const statsBadge = new StatsBadge();
 const staminaRing = new StaminaRing();
 const regionBanner = new RegionBanner();
-const questSystem = new QuestSystem(campNpcs, audio);
+const questSystem = new QuestSystem(campNpcs, audio, storyManager);
 const combatHud = new CombatHUD({
   onRestAndHeal: (fire, advanceTime) => {
     audio.ensureUnlocked();
@@ -123,9 +135,104 @@ const combatHud = new CombatHUD({
   },
 });
 
+// Apply persisted RPG Forge upgrades immediately on boot & on every purchase
+const applyForgeUpgrades = (healDelta = false): void => {
+  player.applyForgeStats({
+    maxHearts: upgradeManager.getMaxHearts(),
+    gustCooldown: upgradeManager.getGustCooldown(),
+    staminaDrainMultiplier: upgradeManager.getStaminaDrainMultiplier(),
+    staminaRegenRate: upgradeManager.getStaminaRegenRate(),
+    staminaRegenDelay: upgradeManager.getStaminaRegenDelay(),
+    glideSpeedMultiplier: upgradeManager.getGliderSpeedMultiplier(),
+    glideMaxFall: upgradeManager.getGlideMaxFall(),
+    bladeTier: upgradeManager.getTier('windBlade'),
+    wingTier: upgradeManager.getTier('gliderWings'),
+    healDelta,
+  });
+  enemyManager.setDamageMultipliers(
+    upgradeManager.getMeleeDamageMultiplier(),
+    upgradeManager.getGustDamageMultiplier(),
+    upgradeManager.getTier('windBlade')
+  );
+  combatHud.syncHearts(player.health, player.maxHealth, healDelta ? 'heal' : 'none');
+};
+
+applyForgeUpgrades(false);
+if (player.health < player.maxHealth) {
+  player.health = player.maxHealth;
+  combatHud.syncHearts(player.health, player.maxHealth, 'none');
+}
+
+const forgeModal = new ForgeModal(upgradeManager, audio, {
+  getEssence: () => combatHud.getEssence(),
+  spendEssence: (cost) => combatHud.spendEssence(cost),
+  onUpgraded: (statId, newTier) => {
+    applyForgeUpgrades(statId === 'vitality');
+    enemyManager.spawnHealBurst(player.position);
+    const labelMap = {
+      vitality: `Vitality Tier ${newTier} · ${upgradeManager.getMaxHearts()} Hearts`,
+      windBlade: `${upgradeManager.getBladeTierName()} Forged`,
+      galeMastery: `Gale Mastery Tier ${newTier} · ${upgradeManager.getGustCooldown().toFixed(1)}s CD`,
+      endurance: `Endurance Tier ${newTier} · +${newTier * 25}% Stamina`,
+      gliderWings: `${upgradeManager.getWingTierName()} Wings Forged`,
+    };
+    combatHud.showBannerToast('Forge Upgrade Complete', labelMap[statId], false);
+  },
+});
+
+const journalModal = new JournalModal(storyManager, upgradeManager, audio, () => ({
+  essence: combatHud.getEssence(),
+  shardsCollected: windShards.getCollectedCount(),
+  shardsTotal: windShards.total,
+  chestsOpened: treasureChests.getOpenedCount(),
+  chestsTotal: treasureChests.total,
+  sideQuests: {
+    elowen: questSystem.state.elowen,
+    rowan: questSystem.state.rowan,
+    sol: questSystem.state.sol,
+    bestGlideSeconds: questSystem.getBestGlideSeconds(),
+    litBraziers: landmarkPuzzles.getLitBrazierCount(),
+  },
+}));
+
+if (questPillEl) {
+  questPillEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    journalModal.open('quests');
+  });
+}
+
+// Wire 3-Act Storyline completion rewards & Watchtower Storm Citadel Seal
+storyManager.setCallbacks({
+  onActCompleted: (evt) => {
+    combatHud.addEssence(evt.essenceReward);
+    audio.playStoryFanfare();
+    nativeBridge.hapticSuccess();
+    combatHud.showBannerToast(evt.title, evt.subtitle, evt.isFrost);
+    watchtower.setStormSealAwakened(storyManager.state.stormSealAwakened);
+    if (journalModal.isOpen()) journalModal.render();
+  },
+  onStateChanged: (st) => {
+    watchtower.setStormSealAwakened(st.stormSealAwakened);
+    if (journalModal.isOpen()) journalModal.render();
+  },
+});
+
+// Wire 15 Hidden Treasure Chests rewards
+treasureChests.setOnChestOpened((chest, openedCount, total) => {
+  combatHud.addEssence(chest.reward);
+  combatHud.showBannerToast(
+    `${chest.name}`,
+    `+${chest.reward} Aether Essence · Chests ${openedCount} / ${total}`,
+    chest.biome === 'frostpeak'
+  );
+  if (journalModal.isOpen()) journalModal.render();
+});
+
 const worldMap = new WorldMap(
   windShards,
   campNpcs,
+  treasureChests,
   audio,
   (b) => regionBanner.isDiscovered(b),
   (x, y, z) => {
@@ -138,8 +245,9 @@ const worldMap = new WorldMap(
 // Hit-stop micro-pause timer (35ms on melee impact for tactile action feel)
 let hitStopTimer = 0;
 
-const resolveEnemyCollisions = (pos: THREE.Vector3, radius: number): void => {
+const resolveDynamicCollisions = (pos: THREE.Vector3, radius: number): void => {
   enemyManager.resolveCollisions(pos, radius);
+  treasureChests.resolveCollisions(pos, radius);
 };
 
 player.setCombatCallbacks({
@@ -179,6 +287,9 @@ enemyManager.setCombatHooks({
   },
   onEssenceCollected: (amount) => {
     combatHud.addEssence(amount);
+  },
+  onEnemyDefeated: (type) => {
+    storyManager.recordEnemyDefeat(type);
   },
 });
 
@@ -221,6 +332,14 @@ const pauseMenu = new PauseMenu(audio, {
 });
 
 nativeBridge.registerBackButton(() => {
+  if (forgeModal.isOpen()) {
+    forgeModal.close();
+    return;
+  }
+  if (journalModal.isOpen()) {
+    journalModal.close();
+    return;
+  }
   if (settingsModal.isOpen()) {
     settingsModal.close();
     return;
@@ -241,7 +360,6 @@ function applyCosmetics(): void {
   const solarUnlocked = landmarkPuzzles.state.solarCrownRaised;
   const frostUnlocked = landmarkPuzzles.state.frostWingUnlocked;
 
-  // Guard saved preference against locked cosmetics (e.g. fresh/partial save)
   if (cosmeticPrefs.trailStyle === 'solar' && !solarUnlocked) {
     cosmeticPrefs.trailStyle = goldenUnlocked ? 'golden' : 'wind';
   } else if (cosmeticPrefs.trailStyle === 'golden' && !goldenUnlocked) {
@@ -284,6 +402,10 @@ landmarkPuzzles.setOnStateChanged((pState) => {
     cosmeticPrefs.frostWingEnabled = true;
     saveCosmeticPrefs(cosmeticPrefs);
   }
+  storyManager.syncPuzzleCounts(
+    landmarkPuzzles.getLitBrazierCount(),
+    landmarkPuzzles.getResonatedCount()
+  );
   applyCosmetics();
 });
 
@@ -313,11 +435,38 @@ windShards.setOnCollect((collected, total) => {
 chunkManager.prewarmAround(player.position.x, player.position.z);
 
 async function loadSculptedAssets(): Promise<void> {
-  const [adventurerRes, pineRes, rockRes, bushRes] = await Promise.allSettled([
+  const [
+    adventurerRes,
+    pineRes,
+    oakRes,
+    snowPineRes,
+    rockRes,
+    desertRockRes,
+    iceRockRes,
+    bushRes,
+    cactusRes,
+    ruinPillarRes,
+    ruinArchRes,
+    tentRes,
+    campfireRes,
+    crateRes,
+    chestRes,
+  ] = await Promise.allSettled([
     assetLoader.loadGLB('adventurer.glb'),
     assetLoader.loadGLB('pine.glb'),
+    assetLoader.loadGLB('oak.glb'),
+    assetLoader.loadGLB('snow_pine.glb'),
     assetLoader.loadGLB('rock.glb'),
+    assetLoader.loadGLB('desert_rock.glb'),
+    assetLoader.loadGLB('ice_rock.glb'),
     assetLoader.loadGLB('bush.glb'),
+    assetLoader.loadGLB('cactus.glb'),
+    assetLoader.loadGLB('ruin_pillar.glb'),
+    assetLoader.loadGLB('ruin_arch.glb'),
+    assetLoader.loadGLB('tent.glb'),
+    assetLoader.loadGLB('campfire.glb'),
+    assetLoader.loadGLB('crate.glb'),
+    assetLoader.loadGLB('chest.glb'),
   ]);
 
   if (adventurerRes.status === 'fulfilled') {
@@ -328,24 +477,52 @@ async function loadSculptedAssets(): Promise<void> {
   }
 
   if (pineRes.status === 'fulfilled') {
-    const parts = extractInstancedParts(pineRes.value, 6.2, { isFoliage: false });
-    chunkManager.applySculptedPool('tree', parts, true, true);
-  } else {
-    console.warn('Using fallback tree mesh:', pineRes.reason);
+    chunkManager.applySculptedPool('tree', extractInstancedParts(pineRes.value, 6.2), true, true);
   }
-
+  if (oakRes.status === 'fulfilled') {
+    chunkManager.applySculptedPool('oak', extractInstancedParts(oakRes.value, 6.6), true, true);
+  }
+  if (snowPineRes.status === 'fulfilled') {
+    chunkManager.applySculptedPool('snow_pine', extractInstancedParts(snowPineRes.value, 6.8), true, true);
+  }
   if (rockRes.status === 'fulfilled') {
-    const parts = extractInstancedParts(rockRes.value, 1.45, { isFoliage: false });
-    chunkManager.applySculptedPool('boulder', parts, false, true);
-  } else {
-    console.warn('Using fallback boulder mesh:', rockRes.reason);
+    chunkManager.applySculptedPool('boulder', extractInstancedParts(rockRes.value, 1.45), false, true);
+  }
+  if (desertRockRes.status === 'fulfilled') {
+    chunkManager.applySculptedPool(
+      'desert_rock',
+      extractInstancedParts(desertRockRes.value, 3.2, { tintHex: 0xc97448 }),
+      false,
+      true
+    );
+  }
+  if (iceRockRes.status === 'fulfilled') {
+    chunkManager.applySculptedPool('ice_rock', extractInstancedParts(iceRockRes.value, 1.85), false, true);
+  }
+  if (bushRes.status === 'fulfilled') {
+    chunkManager.applySculptedPool('bush', extractInstancedParts(bushRes.value, 1.25, { isFoliage: true }), false, true);
+  }
+  if (cactusRes.status === 'fulfilled') {
+    chunkManager.applySculptedPool('cactus', extractInstancedParts(cactusRes.value, 2.35), false, true);
+  }
+  if (ruinPillarRes.status === 'fulfilled') {
+    chunkManager.applySculptedPool('ruin', extractInstancedParts(ruinPillarRes.value, 3.6), false, true);
+  }
+  if (ruinArchRes.status === 'fulfilled') {
+    chunkManager.applySculptedPool('ruin_arch', extractInstancedParts(ruinArchRes.value, 4.4), false, true);
   }
 
-  if (bushRes.status === 'fulfilled') {
-    const parts = extractInstancedParts(bushRes.value, 1.25, { isFoliage: true });
-    chunkManager.applySculptedPool('bush', parts, false, true);
-  } else {
-    console.warn('Using fallback bush mesh:', bushRes.reason);
+  campNpcs.applyCampPropModels({
+    tent: tentRes.status === 'fulfilled' ? extractInstancedParts(tentRes.value, 2.45) : undefined,
+    campfire:
+      campfireRes.status === 'fulfilled'
+        ? extractInstancedParts(campfireRes.value, 1.15, { emissiveFire: true })
+        : undefined,
+    crate: crateRes.status === 'fulfilled' ? extractInstancedParts(crateRes.value, 0.88) : undefined,
+  });
+
+  if (chestRes.status === 'fulfilled') {
+    treasureChests.applyLoadedModel(chestRes.value);
   }
 }
 
@@ -354,6 +531,14 @@ void loadSculptedAssets();
 // Pre-allocated scratch objects (zero allocations in animation loop)
 const lookDelta = { x: 0, y: 0 };
 const nearestShardPos = new THREE.Vector3();
+const trackedWaypointPos = new THREE.Vector3();
+const sideQuestScratch = {
+  elowen: 'available',
+  rowan: 'available',
+  sol: 'available',
+  shards: 0,
+  bestGlide: 0,
+};
 const sunFogTint = new THREE.Color(0xe6b482);
 const frostFogTint = new THREE.Color(0xc8dce8);
 let lastNightIconState = false;
@@ -363,7 +548,9 @@ engine.start((dt, elapsed) => {
     worldMap.isOpen() ||
     questSystem.isDialogueOpen() ||
     settingsModal.isOpen() ||
-    pauseMenu.isOpen();
+    pauseMenu.isOpen() ||
+    forgeModal.isOpen() ||
+    journalModal.isOpen();
 
   // Tactile 35ms hit-stop micro-pause on melee impacts without dropping frame renders
   let simDt = dt;
@@ -391,9 +578,10 @@ engine.start((dt, elapsed) => {
       audio,
       simDt,
       elapsed,
-      resolveEnemyCollisions
+      resolveDynamicCollisions
     );
     orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
+    storyManager.update(player.position, watchtower.worldPosition.y);
   }
 
   dayNight.update(
@@ -442,6 +630,7 @@ engine.start((dt, elapsed) => {
   campNpcs.update(player.position, engine.camera, dt, elapsed, nf);
   biomeLandmarks.update(player.position, elapsed, nf);
   landmarkPuzzles.update(player.position, dt, elapsed, nf, paused);
+  treasureChests.update(player.position, dt, elapsed, paused || player.isRespawning);
   enemyManager.update(player.position, player.getFacingYaw(), engine.camera, simDt, elapsed, paused);
   atmosphere.setEnvironment(nf, biome);
   atmosphere.update(player.position, dt, elapsed);
@@ -460,6 +649,10 @@ engine.start((dt, elapsed) => {
   const nearbyCampfire = campNpcs.getNearbyCampfire(player.position, 4.2);
   combatHud.updateCampfirePrompt(nearbyCampfire, paused || player.isRespawning);
 
+  const nearRunicForge =
+    campNpcs.isNearForge(player.position, 4.8) || (nearbyNpc !== null && nearbyNpc.id === 'elowen');
+  forgeModal.updateForgePrompt(nearRunicForge && nearbyCampfire === null, paused || player.isRespawning);
+
   worldMap.renderIfOpen(player.position, orbitCamera.yaw);
 
   // Subtle swirling wind shimmer near Watchtower + biome ambient wind pitch
@@ -472,15 +665,34 @@ engine.start((dt, elapsed) => {
 
   const hasShard = windShards.getNearestUncollected(player.position, nearestShardPos);
 
+  sideQuestScratch.elowen = questSystem.state.elowen;
+  sideQuestScratch.rowan = questSystem.state.rowan;
+  sideQuestScratch.sol = questSystem.state.sol;
+  sideQuestScratch.shards = windShards.getCollectedCount();
+  sideQuestScratch.bestGlide = questSystem.getBestGlideSeconds();
+
+  const trackedInfo = storyManager.resolveTrackedWaypoint(
+    player.position,
+    campNpcs,
+    enemyManager,
+    windShards,
+    watchtower.worldPosition,
+    sideQuestScratch,
+    trackedWaypointPos
+  );
+
   touchControls.syncActionState(!player.isGrounded, player.isGliding);
-  touchControls.syncGustCooldown(player.gustCooldown, GUST_BLAST_COOLDOWN);
+  touchControls.syncGustCooldown(player.gustCooldown, player.gustCooldownDuration);
   staminaRing.update(player.stamina, player.isExhausted);
   compass.update(
     player.position,
     watchtower.worldPosition,
     hasShard ? nearestShardPos : null,
     orbitCamera.yaw,
-    dt
+    dt,
+    trackedInfo ? trackedWaypointPos : null,
+    trackedInfo ? trackedInfo.label : '',
+    trackedInfo ? trackedInfo.color : '#f2c464'
   );
   statsBadge.update(engine.renderer, chunkManager.getActiveChunkCount(), dt);
 });

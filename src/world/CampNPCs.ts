@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { type SubMeshPart } from '../core/AssetLoader';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import {
   FROSTPEAK_X,
@@ -159,6 +160,8 @@ const FIRE_CULL_DIST_SQ = 70 * 70;
 export class CampNPCs {
   public readonly npcs: CampNpcInfo[] = [];
   public readonly campfires: CampfireInfo[] = [];
+  public readonly forgePosition = new THREE.Vector3();
+  private readonly scene: THREE.Scene;
   private readonly discoveredCampfires = new Set<CampfireId>(['watchtower']);
   private readonly propColliders: CampPropCollider[] = [];
   private readonly roots: Record<NpcId, THREE.Group>;
@@ -172,6 +175,17 @@ export class CampNPCs {
   private modelsLoaded = false;
   private frameCounter = 0;
 
+  // Sculpted GLB prop placement matrices & fallback references
+  private readonly tentMatrices: THREE.Matrix4[] = [];
+  private readonly campfireMatrices: THREE.Matrix4[] = [];
+  private readonly crateMatrices: THREE.Matrix4[] = [];
+  private readonly fallbackTentMeshes: THREE.Object3D[] = [];
+  private readonly fallbackCampfireMeshes: THREE.Object3D[] = [];
+  private readonly fallbackCrateMeshes: THREE.Object3D[] = [];
+  private readonly forgeRuneRing: THREE.Mesh;
+  private readonly forgeGlowMat: THREE.MeshStandardMaterial;
+  private readonly clearZones: Array<{ x: number; z: number; radius: number }> = [];
+
   // Pre-allocated frustum culling helpers (zero per-frame allocations)
   private readonly frustum = new THREE.Frustum();
   private readonly projScreenMatrix = new THREE.Matrix4();
@@ -184,6 +198,7 @@ export class CampNPCs {
   private readonly embersMat: THREE.MeshStandardMaterial;
 
   constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
+    this.scene = scene;
     this.loadDiscoveredCampfires();
 
     this.markerTextures = {
@@ -263,6 +278,13 @@ export class CampNPCs {
         respawnPosition: new THREE.Vector3(cfg.rx, rySafe, cfg.rz),
       });
       this.propColliders.push({ x: cfg.fx, z: cfg.fz, radius: 0.72 });
+      this.clearZones.push({ x: cfg.fx, z: cfg.fz, radius: 6.5 });
+
+      dummy.position.set(cfg.fx, fy - 0.08, cfg.fz);
+      dummy.rotation.set(0, c * 1.15, 0);
+      dummy.scale.set(1.15, 1.15, 1.15);
+      dummy.updateMatrix();
+      this.campfireMatrices.push(dummy.matrix.clone());
 
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2;
@@ -288,6 +310,7 @@ export class CampNPCs {
     ringMesh.receiveShadow = true;
     freezeStaticObject(ringMesh);
     scene.add(ringMesh);
+    this.fallbackCampfireMeshes.push(ringMesh);
     ringRockGeom.dispose();
 
     this.embersMat = new THREE.MeshStandardMaterial({
@@ -299,7 +322,105 @@ export class CampNPCs {
     const embers = new THREE.Mesh(mergeStaticGeometries(emberParts), this.embersMat);
     freezeStaticObject(embers);
     scene.add(embers);
+    this.fallbackCampfireMeshes.push(embers);
     emberGeom.dispose();
+
+    // --- Warden Elowen's Glowing Runic Forge / Anvil (beside Watchtower Base Camp) ---
+    const forgeX = elowenSite.x - 2.35;
+    const forgeZ = elowenSite.z - 0.85;
+    const forgeY = getTerrainHeight(forgeX, forgeZ);
+    this.forgePosition.set(forgeX, forgeY, forgeZ);
+    this.propColliders.push({ x: forgeX, z: forgeZ, radius: 1.05 });
+    this.clearZones.push({ x: forgeX, z: forgeZ, radius: 5.5 });
+
+    const forgeStoneMat = new THREE.MeshStandardMaterial({
+      color: 0x5c6674,
+      roughness: 0.88,
+      flatShading: true,
+    });
+    const forgeIronMat = new THREE.MeshStandardMaterial({
+      color: 0x2d3544,
+      roughness: 0.48,
+      metalness: 0.55,
+      flatShading: true,
+    });
+    this.forgeGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x8efcf2,
+      emissive: 0x38e2d8,
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+      flatShading: true,
+    });
+
+    const forgeBaseG = new THREE.CylinderGeometry(1.05, 1.28, 0.58, 6);
+    const forgeStepG = new THREE.CylinderGeometry(0.76, 0.92, 0.36, 6);
+    dummy.position.set(forgeX, forgeY + 0.16, forgeZ);
+    dummy.rotation.set(0, 0.4, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const fBaseM = dummy.matrix.clone();
+    dummy.position.set(forgeX, forgeY + 0.56, forgeZ);
+    dummy.updateMatrix();
+    const fStepM = dummy.matrix.clone();
+    const forgePlinth = new THREE.Mesh(
+      mergeStaticGeometries([
+        { geometry: forgeBaseG, matrix: fBaseM },
+        { geometry: forgeStepG, matrix: fStepM },
+      ]),
+      forgeStoneMat
+    );
+    forgePlinth.castShadow = false;
+    forgePlinth.receiveShadow = true;
+    freezeStaticObject(forgePlinth);
+    forgeBaseG.dispose();
+    forgeStepG.dispose();
+
+    // Sculpted Anvil silhouette (base + waist + wide striking horn + heel)
+    const anvilFootG = new THREE.BoxGeometry(0.72, 0.24, 0.52);
+    const anvilWaistG = new THREE.BoxGeometry(0.46, 0.36, 0.38);
+    const anvilTopG = new THREE.BoxGeometry(1.18, 0.26, 0.56);
+    const anvilHornG = new THREE.ConeGeometry(0.24, 0.62, 5);
+    anvilHornG.rotateZ(-Math.PI / 2);
+    const anvilYaw = 0.58;
+    const anvilParts: StaticGeomPart[] = [];
+    const addAnvilPart = (g: THREE.BufferGeometry, lx: number, ly: number, lz: number): void => {
+      const cosY = Math.cos(anvilYaw);
+      const sinY = Math.sin(anvilYaw);
+      dummy.position.set(forgeX + lx * cosY - lz * sinY, forgeY + ly, forgeZ + lx * sinY + lz * cosY);
+      dummy.rotation.set(0, -anvilYaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      anvilParts.push({ geometry: g, matrix: dummy.matrix.clone() });
+    };
+    addAnvilPart(anvilFootG, 0, 0.82, 0);
+    addAnvilPart(anvilWaistG, 0, 1.06, 0);
+    addAnvilPart(anvilTopG, 0.04, 1.32, 0);
+    addAnvilPart(anvilHornG, 0.84, 1.33, 0);
+    const anvilMesh = new THREE.Mesh(mergeStaticGeometries(anvilParts), forgeIronMat);
+    anvilMesh.castShadow = false;
+    anvilMesh.receiveShadow = true;
+    freezeStaticObject(anvilMesh);
+    anvilFootG.dispose();
+    anvilWaistG.dispose();
+    anvilTopG.dispose();
+    anvilHornG.dispose();
+
+    // Glowing Runic Slab inlaid atop the anvil + orbiting cyan-gold rune halo
+    const runeSlabG = new THREE.BoxGeometry(0.66, 0.06, 0.32);
+    dummy.position.set(forgeX, forgeY + 1.47, forgeZ);
+    dummy.rotation.set(0, -anvilYaw, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const runeSlab = new THREE.Mesh(runeSlabG, this.forgeGlowMat);
+    runeSlab.position.set(forgeX, forgeY + 1.47, forgeZ);
+    runeSlab.rotation.y = -anvilYaw;
+    freezeStaticObject(runeSlab);
+
+    const forgeRingG = new THREE.TorusGeometry(0.74, 0.045, 5, 18);
+    forgeRingG.rotateX(Math.PI / 2);
+    this.forgeRuneRing = new THREE.Mesh(forgeRingG, this.forgeGlowMat);
+    this.forgeRuneRing.position.set(forgeX, forgeY + 1.62, forgeZ);
+    scene.add(forgePlinth, anvilMesh, runeSlab, this.forgeRuneRing);
 
     // Wooden signpost grounded cleanly into slope (merged into 1 draw call)
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5536, roughness: 0.88, flatShading: true });
@@ -363,7 +484,24 @@ export class CampNPCs {
     rowanRoot.add(rowanFallback);
     scene.add(rowanRoot);
 
-    // Small stylized A-frame canvas tent sunk slightly (-0.08m) so corners never float on slopes
+    // Record sculpted Canvas Tent placements across Watchtower, Coastal, and Frostpeak camps
+    const tentPlacements: Array<[number, number, number, number]> = [
+      [rowanSite.x - 2.35, rowanSite.z + 1.45, 0.45, 1.0],
+      [elowenSite.x + 1.2, elowenSite.z - 2.9, -0.55, 1.05],
+      [frostCampX - 2.4, frostCampZ + 1.1, 0.8, 0.95],
+    ];
+    for (const [tx, tz, tyaw, tscale] of tentPlacements) {
+      const ty = getTerrainHeight(tx, tz);
+      dummy.position.set(tx, ty - 0.14, tz);
+      dummy.rotation.set(0, tyaw, 0);
+      dummy.scale.setScalar(tscale);
+      dummy.updateMatrix();
+      this.tentMatrices.push(dummy.matrix.clone());
+      this.propColliders.push({ x: tx, z: tz, radius: 1.35 * tscale });
+      this.clearZones.push({ x: tx, z: tz, radius: 4.0 });
+    }
+
+    // Fallback A-frame canvas tent (hidden once tent.glb loads)
     const tentX = rowanSite.x - 2.35;
     const tentZ = rowanSite.z + 1.45;
     const tentY = getTerrainHeight(tentX, tentZ);
@@ -376,8 +514,28 @@ export class CampNPCs {
     tent.receiveShadow = true;
     freezeStaticObject(tent);
     scene.add(tent);
+    this.fallbackTentMeshes.push(tent);
 
-    // Wooden supply crates grounded individually (sunk by 0.08m into the slope), merged into 1 draw call
+    // Sculpted Wooden Supply Crates across all 4 camps (instanced once crate.glb loads)
+    const cratePlacements: Array<[number, number, number, number]> = [
+      [rowanSite.x - 1.35, rowanSite.z - 1.15, 0.25, 1.0],
+      [rowanSite.x - 1.95, rowanSite.z - 0.45, -0.3, 0.78],
+      [elowenSite.x + 2.8, elowenSite.z - 1.1, 0.6, 0.95],
+      [elowenSite.x - 1.35, elowenSite.z - 2.2, -0.2, 0.82],
+      [solSite.x + 2.6, solSite.z - 0.8, 0.4, 0.9],
+      [frostCampX + 2.0, frostCampZ - 1.2, -0.45, 0.92],
+    ];
+    for (const [cx, cz, cyaw, cscale] of cratePlacements) {
+      const cy = getTerrainHeight(cx, cz);
+      dummy.position.set(cx, cy - 0.08, cz);
+      dummy.rotation.set(0, cyaw, 0);
+      dummy.scale.setScalar(cscale);
+      dummy.updateMatrix();
+      this.crateMatrices.push(dummy.matrix.clone());
+      this.propColliders.push({ x: cx, z: cz, radius: 0.52 * cscale });
+    }
+
+    // Fallback wooden supply crates (hidden once crate.glb loads)
     const crateGeom = new THREE.BoxGeometry(0.75, 0.82, 0.75);
     const c1x = rowanSite.x - 1.35;
     const c1z = rowanSite.z - 1.15;
@@ -408,6 +566,7 @@ export class CampNPCs {
     cratesMesh.receiveShadow = true;
     freezeStaticObject(cratesMesh);
     scene.add(cratesMesh);
+    this.fallbackCrateMeshes.push(cratesMesh);
     crateGeom.dispose();
 
     // --- 3. Archivist Sol (Sunstone Ruins Camp on verified flat dry ground near Ancient Sun Arch) ---
@@ -643,6 +802,54 @@ export class CampNPCs {
     }
   }
 
+  /**
+   * Swaps primitive camp tents, stone campfires, and wooden crates for instanced CC0 `.glb` props
+   * with `matrixAutoUpdate = false`.
+   */
+  public applyCampPropModels(props: {
+    tent?: SubMeshPart[];
+    campfire?: SubMeshPart[];
+    crate?: SubMeshPart[];
+  }): void {
+    const mountInstanced = (
+      parts: SubMeshPart[] | undefined,
+      matrices: THREE.Matrix4[],
+      fallbacks: THREE.Object3D[]
+    ): void => {
+      if (!parts || parts.length === 0 || matrices.length === 0) return;
+      for (let p = 0; p < parts.length; p++) {
+        const part = parts[p];
+        const inst = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
+        inst.castShadow = false;
+        inst.receiveShadow = true;
+        inst.frustumCulled = false;
+        for (let i = 0; i < matrices.length; i++) {
+          inst.setMatrixAt(i, matrices[i]);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        freezeStaticObject(inst);
+        this.scene.add(inst);
+      }
+      for (let i = 0; i < fallbacks.length; i++) {
+        fallbacks[i].visible = false;
+      }
+    };
+
+    mountInstanced(props.tent, this.tentMatrices, this.fallbackTentMeshes);
+    mountInstanced(props.campfire, this.campfireMatrices, this.fallbackCampfireMeshes);
+    mountInstanced(props.crate, this.crateMatrices, this.fallbackCrateMeshes);
+  }
+
+  public getClearZones(): ReadonlyArray<{ x: number; z: number; radius: number }> {
+    return this.clearZones;
+  }
+
+  public isNearForge(playerPos: THREE.Vector3, maxDist = 4.8): boolean {
+    const dx = playerPos.x - this.forgePosition.x;
+    const dz = playerPos.z - this.forgePosition.z;
+    return dx * dx + dz * dz <= maxDist * maxDist && Math.abs(playerPos.y - this.forgePosition.y) < 3.5;
+  }
+
   public getNpcPosition(id: NpcId): THREE.Vector3 {
     const found = this.npcs.find((n) => n.id === id);
     return found ? found.position : new THREE.Vector3();
@@ -827,6 +1034,17 @@ export class CampNPCs {
       } else {
         this.fallbacks[id].scale.y = 1 + Math.sin(elapsedTime * (2.1 + i * 0.1) + i * 1.35) * 0.018;
       }
+    }
+
+    // Distance-culled Runic Forge halo animation (<= 70m)
+    const forgeDx = playerPos.x - this.forgePosition.x;
+    const forgeDz = playerPos.z - this.forgePosition.z;
+    const nearForge = forgeDx * forgeDx + forgeDz * forgeDz <= FIRE_CULL_DIST_SQ;
+    this.forgeRuneRing.visible = nearForge;
+    if (nearForge) {
+      this.forgeRuneRing.rotation.y = elapsedTime * 1.15;
+      this.forgeRuneRing.position.y = this.forgePosition.y + 1.64 + Math.sin(elapsedTime * 2.6) * 0.06;
+      this.forgeGlowMat.emissiveIntensity = 1.9 + nightFactor * 1.4 + Math.sin(elapsedTime * 4.2) * 0.35;
     }
 
     // Track nearest campfire for discovery & distance-culled rising sparks (<= 70m)

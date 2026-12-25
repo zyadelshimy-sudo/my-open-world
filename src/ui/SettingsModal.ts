@@ -11,6 +11,9 @@ const PROGRESS_KEYS = [
   'windcrest_cosmetics_v1',
   'windcrest_aether_essence_v1',
   'windcrest_campfires_v1',
+  'windcrest_story_v1',
+  'windcrest_upgrades_v1',
+  'windcrest_chests_v1',
 ];
 
 export interface SettingsState {

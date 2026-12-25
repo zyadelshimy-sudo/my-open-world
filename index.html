@@ -20,11 +20,24 @@
     <div id="app">
       <canvas id="game-canvas" aria-label="3D Open World"></canvas>
 
-      <!-- Top-Left Stack: Wind Shard Counter + Active Quest Pill -->
+      <!-- Top-Left Stack: Health Hearts + Wind Shards & Aether Essence + Active Quest Pill -->
       <div id="top-left-stack">
-        <div id="shard-counter" aria-label="Wind Shards collected">
-          <span class="shard-star" aria-hidden="true">✦</span>
-          <span id="shard-count-text">0 / 24</span>
+        <div id="health-hearts" role="status" aria-label="Health: 5 of 5 hearts">
+          <span class="heart-icon" aria-hidden="true">♥</span>
+          <span class="heart-icon" aria-hidden="true">♥</span>
+          <span class="heart-icon" aria-hidden="true">♥</span>
+          <span class="heart-icon" aria-hidden="true">♥</span>
+          <span class="heart-icon" aria-hidden="true">♥</span>
+        </div>
+        <div class="hud-counters-row">
+          <div id="shard-counter" aria-label="Wind Shards collected">
+            <span class="shard-star" aria-hidden="true">✦</span>
+            <span id="shard-count-text">0 / 24</span>
+          </div>
+          <div id="essence-counter" aria-label="Aether Essence collected" title="Aether Essence">
+            <span class="essence-gem" aria-hidden="true">◆</span>
+            <span id="essence-count-text">0</span>
+          </div>
         </div>
         <div id="quest-pill" hidden>
           <span class="quest-pill-dot" aria-hidden="true"></span>
@@ -142,9 +155,19 @@
         </button>
       </div>
 
-      <!-- Floating Contextual Talk & Puzzle Interact Buttons -->
-      <button id="btn-talk" type="button" hidden>Talk</button>
-      <button id="btn-interact" type="button" hidden>Ignite</button>
+      <!-- Floating Contextual Action Stack (Campfire Rest & Heal, Talk, Puzzle Interact) -->
+      <div id="contextual-prompts">
+        <div id="campfire-actions" hidden>
+          <button id="btn-rest-heal" type="button" class="campfire-btn campfire-btn--heal">
+            🔥 Rest &amp; Heal
+          </button>
+          <button id="btn-rest-time" type="button" class="campfire-btn campfire-btn--time" title="Heal and advance time of day">
+            ☀ Pass Time
+          </button>
+        </div>
+        <button id="btn-talk" type="button" hidden>Talk</button>
+        <button id="btn-interact" type="button" hidden>Ignite</button>
+      </div>
 
       <!-- Mobile Glassmorphic Dialogue Card -->
       <section id="dialogue-card" aria-live="polite" hidden>
@@ -274,7 +297,10 @@
         </div>
       </dialog>
 
-      <!-- Soft Fast-Travel Screen Fade -->
+      <!-- Subtle Damage Red Vignette Flash (zero backdrop-filter) -->
+      <div id="damage-vignette" aria-hidden="true"></div>
+
+      <!-- Soft Fast-Travel & Respawn Screen Fade -->
       <div id="fade-overlay" aria-hidden="true"></div>
 
       <!-- Touch Controls Layer -->
@@ -288,29 +314,52 @@
 
         <div id="look-zone" aria-hidden="true"></div>
 
-        <div id="action-buttons">
+        <div id="action-buttons" aria-label="Combat and movement controls">
+          <button
+            id="btn-gust"
+            class="action-btn action-btn--gust"
+            type="button"
+            aria-label="Gust Blast ability"
+          >
+            <svg viewBox="0 0 56 56" aria-hidden="true" class="cd-ring-svg">
+              <circle cx="28" cy="28" r="25" class="cd-ring-track" />
+              <circle cx="28" cy="28" r="25" id="gust-cd-arc" class="cd-ring-arc" />
+            </svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon btn-icon--sm">
+              <path
+                d="M3 10h11a3 3 0 100-6 3 3 0 00-2.83 2M3 14h15a3 3 0 110 6 3 3 0 01-2.83-2M3 18h7"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span id="btn-gust-label">GUST</span>
+          </button>
+
           <button
             id="btn-glide"
-            class="action-btn action-btn--secondary"
+            class="action-btn action-btn--roll"
             type="button"
-            aria-label="Glide or Dash"
+            aria-label="Dodge Roll or Glide"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon btn-icon--sm">
               <path
                 d="M12 4L3 13l3.5 1.5L12 10l5.5 4.5L21 13 12 4zm0 9l-5 4 2 1 3-2.2L15 18l2-1-5-4z"
                 fill="currentColor"
               />
             </svg>
-            <span id="btn-glide-label">DASH</span>
+            <span id="btn-glide-label">ROLL</span>
           </button>
 
           <button
             id="btn-jump"
-            class="action-btn action-btn--primary"
+            class="action-btn action-btn--jump"
             type="button"
             aria-label="Jump"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon">
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon btn-icon--sm">
               <path
                 d="M12 5l7 7h-4.5v7h-5v-7H5l7-7z"
                 fill="currentColor"
@@ -318,12 +367,27 @@
             </svg>
             <span>JUMP</span>
           </button>
+
+          <button
+            id="btn-attack"
+            class="action-btn action-btn--attack"
+            type="button"
+            aria-label="Wind Blade Attack"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" class="btn-icon">
+              <path
+                d="M19.5 3.5l-2 5.5-7.2 7.2 1.7 1.7-1.4 1.4-2.5-2.5-2.2 2.2-1.4-1.4 2.2-2.2-2.5-2.5 1.4-1.4 1.7 1.7 7.2-7.2 5-2.5z"
+                fill="currentColor"
+              />
+            </svg>
+            <span>ATTACK</span>
+          </button>
         </div>
       </div>
 
       <!-- Subtle Desktop Hint (hidden on coarse touch devices) -->
       <div id="desktop-hint" aria-hidden="true">
-        WASD Move · Shift Sprint · Space Jump/Glide · E Dash · Drag Mouse Look
+        WASD Move · Click/J Attack · Right-Click/Q Gust · E Roll · Space Jump/Glide · R Rest · Drag Look
       </div>
     </div>
 

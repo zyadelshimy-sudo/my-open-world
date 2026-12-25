@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import {
+  FROSTPEAK_X,
+  FROSTPEAK_Z,
   getTerrainHeight,
   LANDMARK_X,
   LANDMARK_Z,
@@ -12,6 +14,7 @@ import {
 
 export type NpcId = 'elowen' | 'rowan' | 'sol';
 export type MarkerState = 'available' | 'active' | 'ready' | 'done';
+export type CampfireId = 'watchtower' | 'coastal' | 'sunstone' | 'frostpeak';
 
 export interface CampNpcInfo {
   id: NpcId;
@@ -21,12 +24,21 @@ export interface CampNpcInfo {
   colliderRadius: number;
 }
 
+export interface CampfireInfo {
+  id: CampfireId;
+  name: string;
+  position: THREE.Vector3;
+  respawnPosition: THREE.Vector3;
+}
+
 interface CampPropCollider {
   x: number;
   z: number;
   radius: number;
 }
 
+const CAMPFIRE_STORAGE_KEY = 'windcrest_campfires_v1';
+const CAMPFIRE_DISCOVER_DIST_SQ = 26 * 26;
 const SPARK_COUNT = 26;
 
 /**
@@ -132,7 +144,8 @@ function buildFallbackNpc(cloakColor: number, tunicColor: number, hairColor: num
 }
 
 /**
- * Places three friendly camp NPCs strictly on verified dry land:
+ * Places three friendly camp NPCs strictly on verified dry land plus 4 restable campfires
+ * (Watchtower Base, Coastal Overlook, Sunstone Ruins, Frostpeak Shelter) sharing merged geometry:
  * - Warden Elowen (Watchtower Base Camp)
  * - Scout Rowan (Coastal Overlook Camp)
  * - Archivist Sol (Sunstone Ruins Camp beside a shaded desert awning near the Ancient Sun Arch)
@@ -145,6 +158,8 @@ const FIRE_CULL_DIST_SQ = 70 * 70;
 
 export class CampNPCs {
   public readonly npcs: CampNpcInfo[] = [];
+  public readonly campfires: CampfireInfo[] = [];
+  private readonly discoveredCampfires = new Set<CampfireId>(['watchtower']);
   private readonly propColliders: CampPropCollider[] = [];
   private readonly roots: Record<NpcId, THREE.Group>;
   private readonly fallbacks: Record<NpcId, THREE.Group>;
@@ -162,14 +177,15 @@ export class CampNPCs {
   private readonly projScreenMatrix = new THREE.Matrix4();
   private readonly tmpSphere = new THREE.Sphere(new THREE.Vector3(), 2.4);
 
-  // Campfire rising sparks (single draw call, zero PointLights)
+  // Campfire rising sparks (single draw call, zero PointLights, follows nearest campfire)
   private readonly sparks: THREE.Points;
   private readonly sparkPos: Float32Array;
   private readonly sparkPhase = new Float32Array(SPARK_COUNT);
-  private readonly fireOrigin = new THREE.Vector3();
   private readonly embersMat: THREE.MeshStandardMaterial;
 
   constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
+    this.loadDiscoveredCampfires();
+
     this.markerTextures = {
       available: createMarkerTexture('!', '#f2b84b', '#1a222b'),
       active: createMarkerTexture('?', '#58d9f0', '#10212b'),
@@ -189,26 +205,84 @@ export class CampNPCs {
     elowenRoot.add(elowenFallback);
     scene.add(elowenRoot);
 
-    // Stone campfire ring individually grounded to slope, merged into 1 draw call (no PointLight)
-    const fireX = elowenSite.x + 2.2;
-    const fireZ = elowenSite.z + 1.0;
-    const fireY = getTerrainHeight(fireX, fireZ);
-    this.fireOrigin.set(fireX, fireY, fireZ);
+    // Pre-compute camp sites for Rowan, Sol, and Frostpeak shelter so all 4 campfires merge into 2 draw calls total
+    const rowanSite = findDryCampSite(-18, -14, WATER_LEVEL + 2.5, 4.0);
+    const solSite = findDryCampSite(SUNSTONE_X - 7.5, SUNSTONE_Z + 4.5, WATER_LEVEL + 2.5, 3.5);
+    const frostCampX = FROSTPEAK_X + 2.4;
+    const frostCampZ = FROSTPEAK_Z + 7.4;
+
+    const campfireConfigs: Array<{ id: CampfireId; name: string; fx: number; fz: number; rx: number; rz: number }> = [
+      {
+        id: 'watchtower',
+        name: 'Watchtower Base Camp',
+        fx: elowenSite.x + 2.2,
+        fz: elowenSite.z + 1.0,
+        rx: elowenSite.x + 2.2,
+        rz: elowenSite.z + 3.1,
+      },
+      {
+        id: 'coastal',
+        name: 'Coastal Overlook Camp',
+        fx: rowanSite.x + 1.9,
+        fz: rowanSite.z + 1.2,
+        rx: rowanSite.x + 2.1,
+        rz: rowanSite.z + 3.2,
+      },
+      {
+        id: 'sunstone',
+        name: 'Sunstone Ruins Camp',
+        fx: solSite.x + 2.1,
+        fz: solSite.z + 1.5,
+        rx: solSite.x + 2.0,
+        rz: solSite.z + 3.6,
+      },
+      {
+        id: 'frostpeak',
+        name: 'Frostpeak Shelter Camp',
+        fx: frostCampX,
+        fz: frostCampZ,
+        rx: frostCampX + 1.6,
+        rz: frostCampZ + 1.6,
+      },
+    ];
 
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9b9082, roughness: 0.92, flatShading: true });
     const ringRockGeom = new THREE.DodecahedronGeometry(0.24, 0);
+    const emberGeom = new THREE.CylinderGeometry(0.46, 0.56, 0.24, 7);
     const ringParts: StaticGeomPart[] = [];
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const rx = fireX + Math.cos(a) * 0.72;
-      const rz = fireZ + Math.sin(a) * 0.72;
-      const ry = getTerrainHeight(rx, rz);
-      dummy.position.set(rx, ry - 0.04, rz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1.1, 0.7, 1.0);
+    const emberParts: StaticGeomPart[] = [];
+
+    for (let c = 0; c < campfireConfigs.length; c++) {
+      const cfg = campfireConfigs[c];
+      const fy = getTerrainHeight(cfg.fx, cfg.fz);
+      const rySafe = getTerrainHeight(cfg.rx, cfg.rz);
+      this.campfires.push({
+        id: cfg.id,
+        name: cfg.name,
+        position: new THREE.Vector3(cfg.fx, fy, cfg.fz),
+        respawnPosition: new THREE.Vector3(cfg.rx, rySafe, cfg.rz),
+      });
+      this.propColliders.push({ x: cfg.fx, z: cfg.fz, radius: 0.72 });
+
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const rx = cfg.fx + Math.cos(a) * 0.72;
+        const rz = cfg.fz + Math.sin(a) * 0.72;
+        const ry = getTerrainHeight(rx, rz);
+        dummy.position.set(rx, ry - 0.04, rz);
+        dummy.rotation.set(0, a * 0.7, 0);
+        dummy.scale.set(1.1, 0.7, 1.0);
+        dummy.updateMatrix();
+        ringParts.push({ geometry: ringRockGeom, matrix: dummy.matrix.clone() });
+      }
+
+      dummy.position.set(cfg.fx, fy + 0.01, cfg.fz);
+      dummy.rotation.set(0, c * 0.5, 0);
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      ringParts.push({ geometry: ringRockGeom, matrix: dummy.matrix.clone() });
+      emberParts.push({ geometry: emberGeom, matrix: dummy.matrix.clone() });
     }
+
     const ringMesh = new THREE.Mesh(mergeStaticGeometries(ringParts), stoneMat);
     ringMesh.castShadow = false;
     ringMesh.receiveShadow = true;
@@ -222,10 +296,10 @@ export class CampNPCs {
       emissiveIntensity: 2.2,
       roughness: 0.4,
     });
-    const embers = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.56, 0.24, 7), this.embersMat);
-    embers.position.set(fireX, fireY + 0.01, fireZ);
+    const embers = new THREE.Mesh(mergeStaticGeometries(emberParts), this.embersMat);
     freezeStaticObject(embers);
     scene.add(embers);
+    emberGeom.dispose();
 
     // Wooden signpost grounded cleanly into slope (merged into 1 draw call)
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7d5536, roughness: 0.88, flatShading: true });
@@ -258,7 +332,7 @@ export class CampNPCs {
     postGeom.dispose();
     boardGeom.dispose();
 
-    // Pooled campfire rising sparks
+    // Pooled campfire rising sparks (automatically orbits whichever campfire is nearest)
     this.sparkPos = new Float32Array(SPARK_COUNT * 3);
     for (let i = 0; i < SPARK_COUNT; i++) {
       this.sparkPhase[i] = Math.random();
@@ -280,7 +354,6 @@ export class CampNPCs {
     scene.add(this.sparks);
 
     // --- 2. Scout Rowan (Coastal Overlook Camp on verified dry land > WATER_LEVEL + 2.5) ---
-    const rowanSite = findDryCampSite(-18, -14, WATER_LEVEL + 2.5, 4.0);
     const rowanPos = new THREE.Vector3(rowanSite.x, rowanSite.y, rowanSite.z);
 
     const rowanRoot = new THREE.Group();
@@ -338,7 +411,6 @@ export class CampNPCs {
     crateGeom.dispose();
 
     // --- 3. Archivist Sol (Sunstone Ruins Camp on verified flat dry ground near Ancient Sun Arch) ---
-    const solSite = findDryCampSite(SUNSTONE_X - 7.5, SUNSTONE_Z + 4.5, WATER_LEVEL + 2.5, 3.5);
     const solPos = new THREE.Vector3(solSite.x, solSite.y, solSite.z);
 
     const solRoot = new THREE.Group();
@@ -635,6 +707,68 @@ export class CampNPCs {
     return null;
   }
 
+  public getNearbyCampfire(playerPos: THREE.Vector3, maxDist = 4.2): CampfireInfo | null {
+    const maxDistSq = maxDist * maxDist;
+    for (let i = 0; i < this.campfires.length; i++) {
+      const fire = this.campfires[i];
+      const dx = playerPos.x - fire.position.x;
+      const dz = playerPos.z - fire.position.z;
+      if (dx * dx + dz * dz <= maxDistSq && Math.abs(playerPos.y - fire.position.y) < 3.5) {
+        return fire;
+      }
+    }
+    return null;
+  }
+
+  public discoverCampfire(id: CampfireId): boolean {
+    if (this.discoveredCampfires.has(id)) return false;
+    this.discoveredCampfires.add(id);
+    this.saveDiscoveredCampfires();
+    return true;
+  }
+
+  public getNearestDiscoveredCampfire(playerPos: THREE.Vector3): CampfireInfo {
+    let best = this.campfires[0];
+    let bestDistSq = Infinity;
+    for (let i = 0; i < this.campfires.length; i++) {
+      const fire = this.campfires[i];
+      if (!this.discoveredCampfires.has(fire.id)) continue;
+      const dx = playerPos.x - fire.position.x;
+      const dz = playerPos.z - fire.position.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = fire;
+      }
+    }
+    return best;
+  }
+
+  private loadDiscoveredCampfires(): void {
+    try {
+      const raw = localStorage.getItem(CAMPFIRE_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item === 'watchtower' || item === 'coastal' || item === 'sunstone' || item === 'frostpeak') {
+            this.discoveredCampfires.add(item);
+          }
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private saveDiscoveredCampfires(): void {
+    try {
+      localStorage.setItem(CAMPFIRE_STORAGE_KEY, JSON.stringify(Array.from(this.discoveredCampfires)));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
   public update(
     playerPos: THREE.Vector3,
     camera: THREE.PerspectiveCamera,
@@ -695,28 +829,45 @@ export class CampNPCs {
       }
     }
 
-    // Distance-cull campfire sparks & ember pulse beyond 70m
-    const fdx = playerPos.x - this.fireOrigin.x;
-    const fdz = playerPos.z - this.fireOrigin.z;
-    const nearFire = fdx * fdx + fdz * fdz <= FIRE_CULL_DIST_SQ;
+    // Track nearest campfire for discovery & distance-culled rising sparks (<= 70m)
+    let nearestFire: CampfireInfo | null = null;
+    let nearestDistSq = Infinity;
+    for (let i = 0; i < this.campfires.length; i++) {
+      const fire = this.campfires[i];
+      const fdx = playerPos.x - fire.position.x;
+      const fdz = playerPos.z - fire.position.z;
+      const dSq = fdx * fdx + fdz * fdz;
+      if (dSq <= CAMPFIRE_DISCOVER_DIST_SQ && !this.discoveredCampfires.has(fire.id)) {
+        this.discoverCampfire(fire.id);
+      }
+      if (dSq < nearestDistSq) {
+        nearestDistSq = dSq;
+        nearestFire = fire;
+      }
+    }
+
+    const nearFire = nearestFire !== null && nearestDistSq <= FIRE_CULL_DIST_SQ;
     this.sparks.visible = nearFire;
 
-    if (nearFire) {
+    if (nearFire && nearestFire) {
       // Campfire embers pulse brighter at night (zero PointLights)
       this.embersMat.emissiveIntensity = 1.9 + nightFactor * 1.8 + Math.sin(elapsedTime * 7.5) * 0.35;
 
-      // Rising pooled campfire sparks
+      // Rising pooled campfire sparks around the active nearest campfire
       const attr = this.sparks.geometry.attributes.position as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
+      const ox = nearestFire.position.x;
+      const oy = nearestFire.position.y;
+      const oz = nearestFire.position.z;
       for (let i = 0; i < SPARK_COUNT; i++) {
         this.sparkPhase[i] = (this.sparkPhase[i] + dt * (0.42 + (i % 5) * 0.08)) % 1.0;
         const life = this.sparkPhase[i];
         const idx = i * 3;
         const angle = i * 2.3 + elapsedTime * 1.4;
         const swirl = 0.25 + life * 0.38;
-        arr[idx] = this.fireOrigin.x + Math.cos(angle) * swirl;
-        arr[idx + 1] = this.fireOrigin.y + 0.18 + life * 2.35;
-        arr[idx + 2] = this.fireOrigin.z + Math.sin(angle) * swirl;
+        arr[idx] = ox + Math.cos(angle) * swirl;
+        arr[idx + 1] = oy + 0.18 + life * 2.35;
+        arr[idx + 2] = oz + Math.sin(angle) * swirl;
       }
       attr.needsUpdate = true;
     }

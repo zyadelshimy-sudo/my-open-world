@@ -9,6 +9,8 @@ const PROGRESS_KEYS = [
   'windcrest_discovered_biomes_v1',
   'windcrest_puzzles_v1',
   'windcrest_cosmetics_v1',
+  'windcrest_aether_essence_v1',
+  'windcrest_campfires_v1',
 ];
 
 export interface SettingsState {

@@ -11,9 +11,10 @@ import { DayNightCycle } from './world/DayNightCycle';
 import { CampNPCs } from './world/CampNPCs';
 import { BiomeLandmarks } from './world/BiomeLandmarks';
 import { LandmarkPuzzles } from './world/LandmarkPuzzles';
+import { EnemyManager } from './world/EnemyManager';
 import { getBiomeAt } from './world/TerrainNoise';
 import { AudioManager } from './audio/AudioManager';
-import { PlayerController } from './player/PlayerController';
+import { GUST_BLAST_COOLDOWN, PlayerController } from './player/PlayerController';
 import { type GliderTrailStyle } from './player/CharacterMesh';
 import { InputManager } from './controls/InputManager';
 import { TouchControls } from './controls/TouchControls';
@@ -26,6 +27,7 @@ import { WorldMap } from './ui/WorldMap';
 import { RegionBanner } from './ui/RegionBanner';
 import { SettingsModal } from './ui/SettingsModal';
 import { PauseMenu } from './ui/PauseMenu';
+import { CombatHUD } from './ui/CombatHUD';
 import { nativeBridge } from './native/NativeBridge';
 import * as THREE from 'three';
 
@@ -91,6 +93,7 @@ const landmarkPuzzles = new LandmarkPuzzles(
   biomeLandmarks.obeliskTopPos,
   audio
 );
+const enemyManager = new EnemyManager(engine.scene, textures.pollenMap, audio);
 const player = new PlayerController(engine.scene, textures.contactShadowMap);
 
 const input = new InputManager(canvas);
@@ -102,6 +105,24 @@ const statsBadge = new StatsBadge();
 const staminaRing = new StaminaRing();
 const regionBanner = new RegionBanner();
 const questSystem = new QuestSystem(campNpcs, audio);
+const combatHud = new CombatHUD({
+  onRestAndHeal: (fire, advanceTime) => {
+    audio.ensureUnlocked();
+    player.healFull();
+    combatHud.syncHearts(player.health, player.maxHealth, 'heal');
+    enemyManager.spawnHealBurst(player.position);
+    audio.playCampfireRest();
+    nativeBridge.hapticSuccess();
+    campNpcs.discoverCampfire(fire.id);
+    if (advanceTime) {
+      dayNight.advancePhase();
+      combatHud.showBannerToast('Rested by the Fire', `${fire.name} · Time Advanced`, false);
+    } else {
+      combatHud.showBannerToast('Hearts Restored', fire.name, false);
+    }
+  },
+});
+
 const worldMap = new WorldMap(
   windShards,
   campNpcs,
@@ -113,6 +134,53 @@ const worldMap = new WorldMap(
     engine.followTarget(player.position);
   }
 );
+
+// Hit-stop micro-pause timer (35ms on melee impact for tactile action feel)
+let hitStopTimer = 0;
+
+const resolveEnemyCollisions = (pos: THREE.Vector3, radius: number): void => {
+  enemyManager.resolveCollisions(pos, radius);
+};
+
+player.setCombatCallbacks({
+  getSoftLockTarget: (pos, fwdX, fwdZ, outPos) =>
+    enemyManager.getSoftLockTarget(pos, fwdX, fwdZ, outPos),
+  onMeleeSwing: (origin, facingYaw, comboStep, isDive) =>
+    enemyManager.handleMeleeSwing(origin, facingYaw, comboStep, isDive),
+  onDiveLand: (origin) => enemyManager.handleDiveLand(origin),
+  onGustBlast: (origin, dirX, dirY, dirZ) =>
+    enemyManager.spawnGustBlast(origin, dirX, dirY, dirZ),
+  onDodgeDust: (origin) => enemyManager.spawnDodgeDust(origin),
+  onPlayerDamaged: (health, maxHealth) => {
+    combatHud.syncHearts(health, maxHealth, 'damage');
+    orbitCamera.addShake(0.24);
+  },
+  onPlayerDefeated: () => {
+    const camp = campNpcs.getNearestDiscoveredCampfire(player.position);
+    combatHud.triggerRespawnSequence(camp.name, () => {
+      const rp = camp.respawnPosition;
+      chunkManager.prewarmAround(rp.x, rp.z);
+      player.respawnAt(rp.x, rp.y, rp.z);
+      enemyManager.resetAllAggro();
+      enemyManager.spawnHealBurst(player.position);
+      engine.followTarget(player.position);
+      audio.playCampfireRest();
+    });
+  },
+});
+
+enemyManager.setCombatHooks({
+  onPlayerHit: (damage, sourceX, sourceZ) => {
+    player.takeDamage(damage, sourceX, sourceZ, audio);
+  },
+  onHitStop: (seconds, shake) => {
+    if (seconds > hitStopTimer) hitStopTimer = seconds;
+    if (shake > 0) orbitCamera.addShake(shake);
+  },
+  onEssenceCollected: (amount) => {
+    combatHud.addEssence(amount);
+  },
+});
 
 const cosmeticPrefs = loadCosmeticPrefs();
 let hadGoldenUnlock = questSystem.state.goldenTrail;
@@ -297,6 +365,13 @@ engine.start((dt, elapsed) => {
     settingsModal.isOpen() ||
     pauseMenu.isOpen();
 
+  // Tactile 35ms hit-stop micro-pause on melee impacts without dropping frame renders
+  let simDt = dt;
+  if (!paused && hitStopTimer > 0) {
+    hitStopTimer = Math.max(0, hitStopTimer - dt);
+    simDt = dt * 0.06;
+  }
+
   if (!paused) {
     input.update();
     input.consumeLookDelta(lookDelta);
@@ -314,8 +389,9 @@ engine.start((dt, elapsed) => {
       landmarkPuzzles,
       waterEffects,
       audio,
-      dt,
-      elapsed
+      simDt,
+      elapsed,
+      resolveEnemyCollisions
     );
     orbitCamera.update(engine.camera, player.position, player.isGliding, player.isDashing, dt);
   }
@@ -335,7 +411,11 @@ engine.start((dt, elapsed) => {
 
   // Detect player biome for discovery banner, fog tint, snowfall, and wind pitch
   const biome = getBiomeAt(player.position.x, player.position.z);
-  regionBanner.update(biome, () => audio.playFastTravel());
+  regionBanner.update(biome, (discoveredBiome) => {
+    audio.playFastTravel();
+    if (discoveredBiome === 'sunstone') campNpcs.discoverCampfire('sunstone');
+    else if (discoveredBiome === 'frostpeak') campNpcs.discoverCampfire('frostpeak');
+  });
 
   if (biome === 'sunstone' && nf < 0.7) {
     engine.fog.color.lerp(sunFogTint, 0.25 * (1 - nf));
@@ -362,6 +442,7 @@ engine.start((dt, elapsed) => {
   campNpcs.update(player.position, engine.camera, dt, elapsed, nf);
   biomeLandmarks.update(player.position, elapsed, nf);
   landmarkPuzzles.update(player.position, dt, elapsed, nf, paused);
+  enemyManager.update(player.position, player.getFacingYaw(), engine.camera, simDt, elapsed, paused);
   atmosphere.setEnvironment(nf, biome);
   atmosphere.update(player.position, dt, elapsed);
   windShards.update(player.position, orbitCamera.yaw, dt, elapsed, nf);
@@ -375,6 +456,10 @@ engine.start((dt, elapsed) => {
     player.currentGlideDuration,
     landmarkPuzzles.getLitBrazierCount()
   );
+
+  const nearbyCampfire = campNpcs.getNearbyCampfire(player.position, 4.2);
+  combatHud.updateCampfirePrompt(nearbyCampfire, paused || player.isRespawning);
+
   worldMap.renderIfOpen(player.position, orbitCamera.yaw);
 
   // Subtle swirling wind shimmer near Watchtower + biome ambient wind pitch
@@ -388,6 +473,7 @@ engine.start((dt, elapsed) => {
   const hasShard = windShards.getNearestUncollected(player.position, nearestShardPos);
 
   touchControls.syncActionState(!player.isGrounded, player.isGliding);
+  touchControls.syncGustCooldown(player.gustCooldown, GUST_BLAST_COOLDOWN);
   staminaRing.update(player.stamina, player.isExhausted);
   compass.update(
     player.position,

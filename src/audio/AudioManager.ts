@@ -475,4 +475,275 @@ export class AudioManager {
       }
     }
   }
+
+  /**
+   * Crisp wind-blade melee swoosh that rises in pitch across the 3-hit combo.
+   */
+  public playSwordSwing(comboStep: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const step = Math.max(0, Math.min(2, comboStep));
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    const startFreq = 720 + step * 210;
+    const endFreq = 260 + step * 70;
+    filter.frequency.setValueAtTime(startFreq, now);
+    filter.frequency.exponentialRampToValueAtTime(endFreq, now + 0.14);
+    filter.Q.value = 1.6;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(step === 2 ? 0.24 : 0.18, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + (step === 2 ? 0.2 : 0.15));
+    src.connect(filter).connect(gain).connect(this.masterGain);
+    src.start(now, Math.random() * 1.2, 0.22);
+
+    // Subtle airy wind-blade harmonic shimmer
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(420 + step * 115, now);
+    osc.frequency.exponentialRampToValueAtTime(190 + step * 40, now + 0.11);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.075, now + 0.015);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /**
+   * Punchy melee / Gust Blast impact sound on enemy strike.
+   */
+  public playHitImpact(heavy = false): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 220 : 280, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 58 : 84, now + (heavy ? 0.14 : 0.1));
+    g.gain.setValueAtTime(heavy ? 0.26 : 0.2, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.16 : 0.11));
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    // Crisp transient crack
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(heavy ? 1100 : 1500, now);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(heavy ? 0.18 : 0.13, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 1.2, 0.08);
+  }
+
+  /**
+   * Fast luminous wind-bolt launch for Gust Blast ability.
+   */
+  public playGustBlast(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(480, now);
+    filter.frequency.exponentialRampToValueAtTime(1850, now + 0.14);
+    filter.frequency.exponentialRampToValueAtTime(640, now + 0.28);
+    filter.Q.value = 2.0;
+
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.24, now + 0.03);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 1.1, 0.32);
+
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(980, now + 0.12);
+    osc.frequency.exponentialRampToValueAtTime(440, now + 0.25);
+    og.gain.setValueAtTime(0.001, now);
+    og.gain.linearRampToValueAtTime(0.11, now + 0.02);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    osc.connect(og).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  }
+
+  /**
+   * Low resonant impact when the player takes damage.
+   */
+  public playPlayerHurt(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(175, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.22);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(620, now);
+
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    osc.connect(filter).connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
+
+  /**
+   * Distinct readable audio telegraph before an enemy lunges, slams, or fires an ice bolt.
+   */
+  public playEnemyTelegraph(kind: 'lunge' | 'slam' | 'ice'): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+
+    if (kind === 'slam') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(150, now);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.28);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.14, now + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.32);
+    } else if (kind === 'ice') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.exponentialRampToValueAtTime(1320, now + 0.16);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.09, now + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.22);
+    } else {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.14);
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(840, now);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.09, now + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(filter).connect(g).connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    }
+  }
+
+  /**
+   * Heavy stone bass boom when a Sandstone Golem unleashes its shockwave ring.
+   */
+  public playShockwaveSlam(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(36, now + 0.36);
+    g.gain.setValueAtTime(0.3, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.4);
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(440, now);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.2, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 1.0, 0.34);
+  }
+
+  /**
+   * Satisfying crystalline shatter when an enemy is defeated.
+   */
+  public playEnemyDefeat(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const freqs = [330, 495, 660];
+    for (let i = 0; i < freqs.length; i++) {
+      const start = now + i * 0.04;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freqs[i], start);
+      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 1.18, start + 0.2);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.11, start + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.26);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.28);
+    }
+  }
+
+  /**
+   * Bright magnetic orb chime on Aether Essence pickup.
+   */
+  public playEssencePickup(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const base = 740 + Math.random() * 140;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.35, now + 0.14);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.1, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
+  }
+
+  /**
+   * Warm hearth chime arpeggio when resting and healing at a campfire.
+   */
+  public playCampfireRest(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const notes = [392.0, 493.88, 587.33, 783.99]; // Warm G major hearth chord
+    for (let i = 0; i < notes.length; i++) {
+      const start = now + i * 0.08;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = i === notes.length - 1 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(notes[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.14, start + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.95);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 1.0);
+    }
+  }
 }

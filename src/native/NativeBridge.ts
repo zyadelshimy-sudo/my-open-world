@@ -5,6 +5,7 @@ import { StatusBar } from '@capacitor/status-bar';
 
 const IMPACT_LIGHT = { style: ImpactStyle.Light } as const;
 const IMPACT_MEDIUM = { style: ImpactStyle.Medium } as const;
+const IMPACT_HEAVY = { style: ImpactStyle.Heavy } as const;
 const NOTIFY_SUCCESS = { type: NotificationType.Success } as const;
 
 /**
@@ -31,16 +32,22 @@ class NativeBridge {
     return this.hapticsEnabled;
   }
 
-  /** Subtle impact for Jump & Dash. */
+  /** Subtle impact for Jump, Dash & light melee strikes. */
   public hapticLight(): void {
     if (!this.isNative || !this.hapticsEnabled) return;
     void Haptics.impact(IMPACT_LIGHT).catch(() => {});
   }
 
-  /** Medium impact for landing & updraft entry. */
+  /** Medium impact for landing, combo finishers & updraft entry. */
   public hapticMedium(): void {
     if (!this.isNative || !this.hapticsEnabled) return;
     void Haptics.impact(IMPACT_MEDIUM).catch(() => {});
+  }
+
+  /** Strong impact for taking damage & enemy slams. */
+  public hapticHeavy(): void {
+    if (!this.isNative || !this.hapticsEnabled) return;
+    void Haptics.impact(IMPACT_HEAVY).catch(() => {});
   }
 
   /** Success notification for Wind Shard pickup & quest completion. */

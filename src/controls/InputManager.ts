@@ -15,6 +15,8 @@ export class InputManager {
   // Edge-triggered action flags
   private jumpQueued = false;
   private glideDashQueued = false;
+  private attackQueued = false;
+  private gustQueued = false;
 
   // Touch inputs written by TouchControls
   private touchMoveX = 0;
@@ -26,14 +28,18 @@ export class InputManager {
   private isMouseDragging = false;
   private lastMouseX = 0;
   private lastMouseY = 0;
+  private mouseDownX = 0;
+  private mouseDownY = 0;
+  private mouseDragDist = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
 
-    // Mouse-drag orbit fallback for desktop browsers
+    // Mouse-drag orbit fallback for desktop browsers (quick click attacks, right-click fires Gust Blast)
     canvas.addEventListener('mousedown', this.onMouseDown);
+    canvas.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('mousemove', this.onMouseMove);
     window.addEventListener('mouseup', this.onMouseUp);
   }
@@ -57,6 +63,14 @@ export class InputManager {
     this.glideDashQueued = true;
   }
 
+  public triggerAttack(): void {
+    this.attackQueued = true;
+  }
+
+  public triggerGustBlast(): void {
+    this.gustQueued = true;
+  }
+
   public consumeJump(): boolean {
     const val = this.jumpQueued;
     this.jumpQueued = false;
@@ -66,6 +80,18 @@ export class InputManager {
   public consumeGlideOrDash(): boolean {
     const val = this.glideDashQueued;
     this.glideDashQueued = false;
+    return val;
+  }
+
+  public consumeAttack(): boolean {
+    const val = this.attackQueued;
+    this.attackQueued = false;
+    return val;
+  }
+
+  public consumeGustBlast(): boolean {
+    const val = this.gustQueued;
+    this.gustQueued = false;
     return val;
   }
 
@@ -108,6 +134,10 @@ export class InputManager {
       this.jumpQueued = true;
     } else if (e.code === 'KeyE' || e.code === 'KeyF') {
       this.glideDashQueued = true;
+    } else if (e.code === 'KeyJ') {
+      this.attackQueued = true;
+    } else if (e.code === 'KeyQ' || e.code === 'KeyK') {
+      this.gustQueued = true;
     }
   };
 
@@ -120,11 +150,22 @@ export class InputManager {
     this.isMouseDragging = false;
   };
 
+  private readonly onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
   private readonly onMouseDown = (e: MouseEvent): void => {
+    if (e.button === 2) {
+      this.gustQueued = true;
+      return;
+    }
     if (e.button !== 0) return;
     this.isMouseDragging = true;
     this.lastMouseX = e.clientX;
     this.lastMouseY = e.clientY;
+    this.mouseDownX = e.clientX;
+    this.mouseDownY = e.clientY;
+    this.mouseDragDist = 0;
   };
 
   private readonly onMouseMove = (e: MouseEvent): void => {
@@ -133,11 +174,18 @@ export class InputManager {
     const dy = e.clientY - this.lastMouseY;
     this.lastMouseX = e.clientX;
     this.lastMouseY = e.clientY;
+    this.mouseDragDist += Math.hypot(dx, dy);
     this.lookDeltaX += dx * 0.0055;
     this.lookDeltaY += dy * 0.0045;
   };
 
-  private readonly onMouseUp = (): void => {
+  private readonly onMouseUp = (e: MouseEvent): void => {
+    if (!this.isMouseDragging) return;
     this.isMouseDragging = false;
+    // Quick left click (< 6px drag) triggers melee attack on desktop
+    const totalMove = Math.hypot(e.clientX - this.mouseDownX, e.clientY - this.mouseDownY);
+    if (this.mouseDragDist < 7 && totalMove < 7) {
+      this.attackQueued = true;
+    }
   };
 }

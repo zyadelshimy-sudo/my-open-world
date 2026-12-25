@@ -1,12 +1,74 @@
 import * as THREE from 'three';
+import { mergeStaticGeometries } from '../core/GeometryMerge';
 
 export type GliderTrailStyle = 'wind' | 'golden' | 'solar';
 
 /**
+ * Builds a sleek crescent-shaped ribbon geometry for the pooled Wind Blade arc slash VFX.
+ * Single BufferGeometry with per-vertex alpha/brightness falloff baked into vertex colors.
+ */
+function createSlashArcGeometry(): THREE.BufferGeometry {
+  const segs = 16;
+  const innerR = 0.85;
+  const outerR = 2.35;
+  const arcSpan = Math.PI * 0.82;
+  const positions = new Float32Array((segs + 1) * 2 * 3);
+  const colors = new Float32Array((segs + 1) * 2 * 3);
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const angle = -arcSpan * 0.5 + t * arcSpan;
+    // Taper outer edge nicely at both tips for a razor crescent silhouette
+    const tipFade = Math.sin(t * Math.PI);
+    const widthFactor = 0.25 + 0.75 * tipFade;
+    const rIn = innerR + (1 - widthFactor) * 0.45;
+    const rOut = innerR + (outerR - innerR) * widthFactor;
+
+    const sinA = Math.sin(angle);
+    const cosA = Math.cos(angle);
+    const vIdx = i * 2;
+
+    // Inner vertex
+    positions[vIdx * 3] = sinA * rIn;
+    positions[vIdx * 3 + 1] = 0;
+    positions[vIdx * 3 + 2] = cosA * rIn;
+    // Subtle inner glow
+    const inLum = tipFade * 0.35;
+    colors[vIdx * 3] = 0.25 * inLum;
+    colors[vIdx * 3 + 1] = 0.9 * inLum;
+    colors[vIdx * 3 + 2] = 1.0 * inLum;
+
+    // Outer razor edge vertex
+    positions[(vIdx + 1) * 3] = sinA * rOut;
+    positions[(vIdx + 1) * 3 + 1] = 0;
+    positions[(vIdx + 1) * 3 + 2] = cosA * rOut;
+    const outLum = 0.35 + tipFade * 0.65;
+    colors[(vIdx + 1) * 3] = 0.52 * outLum;
+    colors[(vIdx + 1) * 3 + 1] = 0.98 * outLum;
+    colors[(vIdx + 1) * 3 + 2] = 1.0 * outLum;
+
+    if (i < segs) {
+      const a = vIdx;
+      const b = vIdx + 1;
+      const c = vIdx + 2;
+      const d = vIdx + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geom.setIndex(indices);
+  return geom;
+}
+
+/**
  * Rigged stylized explorer character powered by CC0 Quaternius `adventurer.glb`
  * with GLTFLoader + THREE.AnimationMixer smooth crossfaded skeletal animations,
- * plus a sleek **backpack-mounted wing glider** that hides cleanly while on the ground
- * and unfolds twin swept-back fabric/wood wings with customizable trails & Frost-Wing accent.
+ * a backpack-mounted wing glider with customizable trails, a glowing Wind Blade sword,
+ * and a pooled additive cyan arc slash mesh (zero per-frame allocations).
  */
 export class CharacterMesh {
   public readonly root = new THREE.Group();
@@ -26,6 +88,19 @@ export class CharacterMesh {
   private readonly leftTrail: THREE.Mesh;
   private readonly rightTrail: THREE.Mesh;
 
+  // Combat VFX: glowing Wind Blade & pooled cyan arc slash mesh (zero per-frame allocations)
+  private readonly windBladeMesh: THREE.Mesh;
+  private readonly slashPivot = new THREE.Group();
+  private readonly slashMesh: THREE.Mesh;
+  private readonly slashMat: THREE.MeshBasicMaterial;
+  private slashTimer = 0;
+  private slashDuration = 0.2;
+  private slashComboStep = 0;
+  private slashIsDive = false;
+  private bladeVisibleTimer = 0;
+  private readonly slashColorCyan = new THREE.Color(0x5ef8ff);
+  private readonly slashColorFinisher = new THREE.Color(0xa6ffea);
+
   private trailStyle: GliderTrailStyle = 'wind';
   private frostWingEnabled = false;
   private readonly solarColorA = new THREE.Color(0xff6b24);
@@ -37,16 +112,21 @@ export class CharacterMesh {
     walk?: THREE.AnimationAction;
     run?: THREE.AnimationAction;
     roll?: THREE.AnimationAction;
+    slash?: THREE.AnimationAction;
+    punch?: THREE.AnimationAction;
+    hit?: THREE.AnimationAction;
   } = {};
   private currentAction: THREE.AnimationAction | null = null;
   public isLoaded = false;
 
-  // Rigged bone refs for graceful soaring arms & trailing leg sway while gliding
+  // Rigged bone refs for graceful soaring arms, trailing leg sway, and Wind Blade attachment
   private upperArmL: THREE.Object3D | null = null;
   private upperArmR: THREE.Object3D | null = null;
   private upperLegL: THREE.Object3D | null = null;
   private upperLegR: THREE.Object3D | null = null;
+  private wristR: THREE.Object3D | null = null;
   private gliderBlend = 0;
+  private hurtAnimTimer = 0;
 
   // Pre-allocated scratch math objects (zero per-frame allocations)
   private readonly tmpDir = new THREE.Vector3();
@@ -181,6 +261,70 @@ export class CharacterMesh {
     });
     this.contactShadow = new THREE.Mesh(shadowGeom, shadowMat);
     this.contactShadow.renderOrder = 1;
+
+    // Glowing Wind Blade sword (1 merged draw call, attached to Wrist.R when GLB loads)
+    const dummy = new THREE.Object3D();
+    const bladeGeom = new THREE.OctahedronGeometry(0.11, 0);
+    bladeGeom.scale(0.45, 4.8, 1.0);
+    dummy.position.set(0, 0.54, 0);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    const bladeM = dummy.matrix.clone();
+
+    const guardGeom = new THREE.BoxGeometry(0.28, 0.055, 0.075);
+    dummy.position.set(0, 0.08, 0);
+    dummy.updateMatrix();
+    const guardM = dummy.matrix.clone();
+
+    const hiltGeom = new THREE.CylinderGeometry(0.028, 0.024, 0.22, 6);
+    dummy.position.set(0, -0.05, 0);
+    dummy.updateMatrix();
+    const hiltM = dummy.matrix.clone();
+
+    const mergedBlade = mergeStaticGeometries([
+      { geometry: bladeGeom, matrix: bladeM },
+      { geometry: guardGeom, matrix: guardM },
+      { geometry: hiltGeom, matrix: hiltM },
+    ]);
+    bladeGeom.dispose();
+    guardGeom.dispose();
+    hiltGeom.dispose();
+
+    const windBladeMat = new THREE.MeshStandardMaterial({
+      color: 0x9cfcff,
+      emissive: 0x38e8df,
+      emissiveIntensity: 1.55,
+      roughness: 0.18,
+      metalness: 0.35,
+      flatShading: true,
+    });
+    this.windBladeMesh = new THREE.Mesh(mergedBlade, windBladeMat);
+    this.windBladeMesh.castShadow = false;
+    this.windBladeMesh.receiveShadow = false;
+    this.windBladeMesh.visible = false;
+    // Attach to fallback right arm until GLB loads
+    this.windBladeMesh.position.set(0, -0.45, 0.14);
+    this.windBladeMesh.rotation.set(Math.PI * 0.42, 0, 0);
+    this.fbRightArm.add(this.windBladeMesh);
+
+    // Pooled glowing cyan arc slash mesh (1 draw call, hidden when not slashing)
+    const slashGeom = createSlashArcGeometry();
+    this.slashMat = new THREE.MeshBasicMaterial({
+      color: 0x5ef8ff,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    this.slashMesh = new THREE.Mesh(slashGeom, this.slashMat);
+    this.slashMesh.renderOrder = 5;
+    this.slashPivot.position.set(0, 1.12, 0.22);
+    this.slashPivot.add(this.slashMesh);
+    this.slashPivot.visible = false;
+    this.root.add(this.slashPivot);
   }
 
   private buildFallback(): void {
@@ -245,10 +389,20 @@ export class CharacterMesh {
       else if (obj.name === 'UpperArm.R') this.upperArmR = obj;
       else if (obj.name === 'UpperLeg.L') this.upperLegL = obj;
       else if (obj.name === 'UpperLeg.R') this.upperLegR = obj;
+      else if (obj.name === 'Wrist.R') this.wristR = obj;
     });
 
     this.fallbackPivot.visible = false;
     this.modelContainer.add(scene);
+
+    // Re-parent the Wind Blade cleanly into the adventurer's right hand bone
+    if (this.wristR) {
+      const invScale = scale > 0.01 ? 1 / scale : 1;
+      this.windBladeMesh.scale.setScalar(invScale);
+      this.windBladeMesh.position.set(0, 0.08 * invScale, 0.04 * invScale);
+      this.windBladeMesh.rotation.set(Math.PI * 0.45, 0, -0.15);
+      this.wristR.add(this.windBladeMesh);
+    }
 
     this.mixer = new THREE.AnimationMixer(scene);
     const findClip = (...candidates: string[]): THREE.AnimationClip | undefined => {
@@ -267,6 +421,9 @@ export class CharacterMesh {
     const walkClip = findClip('CharacterArmature|Walk', 'Walk');
     const runClip = findClip('CharacterArmature|Run', 'Run');
     const rollClip = findClip('CharacterArmature|Roll', 'Roll');
+    const slashClip = findClip('CharacterArmature|Sword_Slash', 'Sword_Slash');
+    const punchClip = findClip('CharacterArmature|Punch_Right', 'Punch_Right');
+    const hitClip = findClip('CharacterArmature|HitRecieve', 'HitRecieve');
 
     if (idleClip) this.actions.idle = this.mixer.clipAction(idleClip);
     if (walkClip) this.actions.walk = this.mixer.clipAction(walkClip);
@@ -275,6 +432,21 @@ export class CharacterMesh {
       this.actions.roll = this.mixer.clipAction(rollClip);
       this.actions.roll.setLoop(THREE.LoopRepeat, Infinity);
     }
+    if (slashClip) {
+      this.actions.slash = this.mixer.clipAction(slashClip);
+      this.actions.slash.setLoop(THREE.LoopOnce, 1);
+      this.actions.slash.clampWhenFinished = true;
+    }
+    if (punchClip) {
+      this.actions.punch = this.mixer.clipAction(punchClip);
+      this.actions.punch.setLoop(THREE.LoopOnce, 1);
+      this.actions.punch.clampWhenFinished = true;
+    }
+    if (hitClip) {
+      this.actions.hit = this.mixer.clipAction(hitClip);
+      this.actions.hit.setLoop(THREE.LoopOnce, 1);
+      this.actions.hit.clampWhenFinished = true;
+    }
 
     if (this.actions.idle) {
       this.currentAction = this.actions.idle;
@@ -282,6 +454,43 @@ export class CharacterMesh {
     }
 
     this.isLoaded = true;
+  }
+
+  /**
+   * Fires the pooled Wind Blade cyan arc slash VFX and triggers the corresponding sword animation.
+   */
+  public triggerSlashEffect(comboStep: number, isDive = false): void {
+    this.slashComboStep = comboStep;
+    this.slashIsDive = isDive;
+    this.slashDuration = isDive ? 0.28 : comboStep === 2 ? 0.26 : 0.2;
+    this.slashTimer = this.slashDuration;
+    this.bladeVisibleTimer = 3.2;
+    this.windBladeMesh.visible = true;
+    this.slashPivot.visible = true;
+    this.slashMat.color.copy(comboStep === 2 || isDive ? this.slashColorFinisher : this.slashColorCyan);
+
+    // Kick skeletal Sword_Slash clip immediately for responsive combat feedback
+    if (this.isLoaded && this.mixer) {
+      const clip = comboStep === 1 && this.actions.punch ? this.actions.punch : this.actions.slash;
+      if (clip) {
+        if (this.currentAction && this.currentAction !== clip) {
+          this.currentAction.fadeOut(0.06);
+        }
+        clip.reset().setEffectiveWeight(1).setEffectiveTimeScale(comboStep === 2 ? 1.55 : 1.85).fadeIn(0.05).play();
+        this.currentAction = clip;
+      }
+    }
+  }
+
+  public triggerHurtAnim(): void {
+    this.hurtAnimTimer = 0.24;
+    if (this.isLoaded && this.mixer && this.actions.hit) {
+      if (this.currentAction && this.currentAction !== this.actions.hit) {
+        this.currentAction.fadeOut(0.06);
+      }
+      this.actions.hit.reset().setEffectiveWeight(1).setEffectiveTimeScale(1.4).fadeIn(0.05).play();
+      this.currentAction = this.actions.hit;
+    }
   }
 
   private aimBoneInRootSpace(
@@ -371,8 +580,60 @@ export class CharacterMesh {
     turnBank: number,
     dt: number,
     animPhase: number,
-    elapsedTime: number
+    elapsedTime: number,
+    isAttacking = false,
+    isHurtIframe = false,
+    isDiveAttacking = false
   ): void {
+    // Update pooled Wind Blade arc slash VFX (zero allocations)
+    if (this.bladeVisibleTimer > 0) {
+      this.bladeVisibleTimer -= dt;
+      if (this.bladeVisibleTimer <= 0 && !isAttacking && !isDiveAttacking) {
+        this.windBladeMesh.visible = false;
+      }
+    }
+    if (this.slashTimer > 0) {
+      this.slashTimer = Math.max(0, this.slashTimer - dt);
+      const p = 1 - this.slashTimer / Math.max(0.001, this.slashDuration);
+      const alpha = p < 0.25 ? p / 0.25 : 1 - (p - 0.25) / 0.75;
+      this.slashMat.opacity = Math.max(0, Math.min(1, alpha)) * (this.slashComboStep === 2 || this.slashIsDive ? 0.92 : 0.78);
+
+      if (this.slashIsDive) {
+        this.slashPivot.position.set(0, 0.85, 0.15);
+        this.slashPivot.rotation.set(0.55, p * Math.PI * 2.2, 0.35);
+        const s = 0.85 + p * 0.55;
+        this.slashPivot.scale.set(s, s, s);
+      } else if (this.slashComboStep === 0) {
+        // Right-to-left horizontal sweep
+        this.slashPivot.position.set(0, 1.12, 0.22);
+        this.slashPivot.rotation.set(0.08, 0.95 - p * 2.1, -0.2);
+        const s = 0.92 + p * 0.25;
+        this.slashPivot.scale.set(s, 1, s);
+      } else if (this.slashComboStep === 1) {
+        // Reverse diagonal sweep
+        this.slashPivot.position.set(0, 1.16, 0.26);
+        this.slashPivot.rotation.set(-0.08, -0.95 + p * 2.1, 0.34);
+        const s = 0.98 + p * 0.28;
+        this.slashPivot.scale.set(-s, 1, s);
+      } else {
+        // Finisher wide heavy cleave
+        this.slashPivot.position.set(0, 1.08, 0.32);
+        this.slashPivot.rotation.set(0.12, 1.25 - p * 2.7, 0.06);
+        const s = 1.15 + p * 0.38;
+        this.slashPivot.scale.set(s, 1.1, s);
+      }
+      this.slashPivot.visible = this.slashTimer > 0;
+    } else if (this.slashPivot.visible) {
+      this.slashPivot.visible = false;
+    }
+
+    if (this.hurtAnimTimer > 0) {
+      this.hurtAnimTimer = Math.max(0, this.hurtAnimTimer - dt);
+    }
+
+    // Crisp i-frame visual blink during post-damage invulnerability (0.8s)
+    this.modelContainer.visible = !isHurtIframe || Math.floor(elapsedTime * 18) % 2 === 0;
+
     const targetGlide = isGliding ? 1 : 0;
     this.gliderBlend = THREE.MathUtils.lerp(this.gliderBlend, targetGlide, 1 - Math.exp(-11 * dt));
 
@@ -421,9 +682,17 @@ export class CharacterMesh {
     );
 
     if (this.isLoaded && this.mixer) {
-      if (isDashing && this.actions.roll) {
-        this.transitionTo('roll', 0.12);
-        this.actions.roll.setEffectiveTimeScale(1.45);
+      if (this.hurtAnimTimer > 0) {
+        // Hold hit reaction briefly
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, -0.14, 1 - Math.exp(-16 * dt));
+      } else if (isDashing && this.actions.roll) {
+        this.transitionTo('roll', 0.08);
+        this.actions.roll.setEffectiveTimeScale(1.75);
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.22, 1 - Math.exp(-14 * dt));
+      } else if (isDiveAttacking) {
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.52, 1 - Math.exp(-14 * dt));
+      } else if (isAttacking) {
+        this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.14, 1 - Math.exp(-16 * dt));
       } else if (isGliding) {
         this.transitionTo('idle', 0.2);
         this.modelContainer.rotation.x = THREE.MathUtils.lerp(this.modelContainer.rotation.x, 0.34, 1 - Math.exp(-8 * dt));
@@ -481,6 +750,6 @@ export class CharacterMesh {
     this.fbLeftLeg.rotation.x = swing;
     this.fbRightLeg.rotation.x = -swing;
     this.fbLeftArm.rotation.x = -swing * 0.8;
-    this.fbRightArm.rotation.x = swing * 0.8;
+    this.fbRightArm.rotation.x = isAttacking ? -1.45 : swing * 0.8;
   }
 }

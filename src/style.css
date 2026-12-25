@@ -280,67 +280,131 @@ body,
   box-shadow: 0 0 14px rgba(242, 196, 100, 0.55);
 }
 
-/* Bottom-Right Jump & Glide/Dash Buttons */
+/* Bottom-Right Mobile Combat Cluster: Attack, Gust Blast (4s CD), Dodge Roll/Glide, Jump */
 #action-buttons {
   position: fixed;
   right: max(18px, env(safe-area-inset-right, 18px));
-  bottom: max(22px, env(safe-area-inset-bottom, 22px));
+  bottom: max(20px, env(safe-area-inset-bottom, 20px));
+  width: 154px;
+  height: 154px;
   z-index: 25;
-  display: flex;
-  align-items: flex-end;
-  gap: 14px;
-  pointer-events: auto;
+  pointer-events: none;
   touch-action: none;
 }
 
 .action-btn {
-  min-width: 62px;
-  min-height: 62px;
+  position: absolute;
+  min-width: 56px;
+  min-height: 56px;
+  padding: 0;
   border-radius: 50%;
-  border: 1.5px solid rgba(255, 248, 232, 0.42);
+  border: 1.5px solid rgba(255, 248, 232, 0.44);
   background: var(--hud-bg);
   color: var(--hud-text);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  gap: 1px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
   cursor: pointer;
+  pointer-events: auto;
   touch-action: none;
-  box-shadow: 0 6px 18px rgba(15, 23, 30, 0.26);
-  transition: transform 0.08s ease, background-color 0.14s ease, border-color 0.14s ease;
+  box-shadow: 0 6px 18px rgba(15, 23, 30, 0.28);
+  transition: transform 0.08s ease, background-color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
 }
 
-.action-btn--primary {
-  width: 72px;
-  height: 72px;
-  background: rgba(45, 116, 150, 0.62);
-  border-color: rgba(255, 248, 232, 0.58);
+.action-btn--attack {
+  right: 0;
+  bottom: 0;
+  width: 74px;
+  height: 74px;
+  font-size: 10px;
+  background: rgba(24, 128, 146, 0.78);
+  border-color: rgba(110, 247, 236, 0.82);
+  box-shadow: 0 6px 22px rgba(32, 206, 202, 0.34);
 }
 
-.action-btn--secondary {
-  width: 60px;
-  height: 60px;
-  margin-bottom: 18px;
-  background: rgba(212, 87, 54, 0.56);
+.action-btn--jump {
+  right: 6px;
+  bottom: 86px;
+  width: 56px;
+  height: 56px;
+  background: rgba(45, 116, 150, 0.68);
+  border-color: rgba(255, 248, 232, 0.54);
+}
+
+.action-btn--roll {
+  right: 86px;
+  bottom: 6px;
+  width: 56px;
+  height: 56px;
+  background: rgba(212, 87, 54, 0.68);
+  border-color: rgba(255, 214, 194, 0.56);
+}
+
+.action-btn--gust {
+  right: 76px;
+  bottom: 74px;
+  width: 56px;
+  height: 56px;
+  background: rgba(34, 92, 134, 0.74);
+  border-color: rgba(114, 242, 236, 0.66);
+}
+
+.action-btn--gust.is-cooldown {
+  opacity: 0.72;
+  background: rgba(18, 28, 40, 0.8);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.cd-ring-svg {
+  position: absolute;
+  inset: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.cd-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 3;
+}
+
+.cd-ring-arc {
+  fill: none;
+  stroke: var(--accent-teal);
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+.action-btn--gust.is-cooldown .cd-ring-arc {
+  opacity: 0.95;
 }
 
 .action-btn.is-gliding {
-  background: rgba(42, 168, 162, 0.72);
+  background: rgba(42, 168, 162, 0.78);
   border-color: var(--accent-teal);
   box-shadow: 0 0 16px rgba(78, 242, 224, 0.45);
 }
 
 .action-btn.is-pressed {
-  transform: scale(0.91);
+  transform: scale(0.9);
 }
 
 .btn-icon {
   width: 22px;
   height: 22px;
+}
+
+.btn-icon--sm {
+  width: 18px;
+  height: 18px;
 }
 
 /* Subtle Desktop Controls Hint */
@@ -365,7 +429,7 @@ body,
   }
 }
 
-/* Top-Left Stack: Wind Shard Counter + Active Quest Pill */
+/* Top-Left Stack: Health Hearts + Wind Shards & Aether Essence + Active Quest Pill */
 #top-left-stack {
   position: fixed;
   top: max(12px, env(safe-area-inset-top, 12px));
@@ -374,12 +438,64 @@ body,
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 7px;
+  gap: 6px;
 }
 
-#shard-counter {
-  min-height: 34px;
-  padding: 6px 12px;
+#health-hearts {
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-shadow: 0 4px 14px rgba(15, 23, 30, 0.18);
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.heart-icon {
+  font-size: 16px;
+  line-height: 1;
+  color: #ff5668;
+  text-shadow: 0 0 8px rgba(255, 76, 98, 0.65);
+  transition: transform 0.22s ease, color 0.22s ease, opacity 0.22s ease;
+}
+
+.heart-icon.is-empty {
+  color: rgba(255, 255, 255, 0.2);
+  text-shadow: none;
+  transform: scale(0.86);
+}
+
+#health-hearts.is-hurt-shake {
+  border-color: rgba(255, 86, 104, 0.85);
+  animation: hud-hurt-shake 0.3s ease;
+}
+
+#health-hearts.is-heal-pulse {
+  border-color: rgba(110, 231, 156, 0.85);
+  transform: scale(1.08);
+}
+
+@keyframes hud-hurt-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  75% { transform: translateX(-2px); }
+}
+
+.hud-counters-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#shard-counter,
+#essence-counter {
+  min-height: 32px;
+  padding: 5px 11px;
   border-radius: 999px;
   background: var(--hud-bg);
   border: 1px solid var(--hud-border);
@@ -390,9 +506,38 @@ body,
   letter-spacing: 0.04em;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.2s ease;
+}
+
+#essence-counter.is-pulse {
+  transform: scale(1.14);
+  border-color: #c29eff;
+  box-shadow: 0 0 16px rgba(194, 158, 255, 0.55);
+}
+
+.essence-gem {
+  color: #c29eff;
+  text-shadow: 0 0 8px rgba(194, 158, 255, 0.85);
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* Subtle Damage Red Vignette Flash (zero backdrop-filter) */
+#damage-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at center, transparent 50%, rgba(220, 32, 46, 0.54) 100%);
+  transition: opacity 0.28s ease-out;
+}
+
+#damage-vignette.is-active {
+  opacity: 1;
+  transition: opacity 0.05s ease-in;
 }
 
 #audio-toggle {
@@ -550,7 +695,7 @@ body,
 /* Portrait phone top HUD breathing room (< 480px) */
 @media (max-width: 480px) {
   #compass-bar {
-    width: min(148px, 39vw);
+    width: min(140px, 36vw);
   }
 
   .compass-track {
@@ -562,16 +707,28 @@ body,
     gap: 4px;
   }
 
+  #health-hearts {
+    min-height: 26px;
+    padding: 3px 8px;
+    gap: 3px;
+  }
+
+  .heart-icon {
+    font-size: 13.5px;
+  }
+
   #shard-counter,
+  #essence-counter,
   #stats-badge {
-    min-height: 30px;
-    padding: 4px 9px;
+    min-height: 28px;
+    padding: 4px 8px;
     font-size: 10.5px;
     gap: 4px;
   }
 
-  .shard-star {
-    font-size: 12px;
+  .shard-star,
+  .essence-gem {
+    font-size: 11.5px;
   }
 }
 
@@ -626,16 +783,67 @@ body,
   height: 17px;
 }
 
-/* Floating Contextual Talk Button above Jump/Dash */
-#btn-talk {
+/* Stacked Contextual Prompts above Combat Cluster (Campfire Rest & Heal, Talk, Puzzle Interact) */
+#contextual-prompts {
   position: fixed;
-  right: max(22px, env(safe-area-inset-right, 22px));
-  bottom: max(116px, calc(env(safe-area-inset-bottom, 22px) + 96px));
-  z-index: 32;
+  right: max(18px, env(safe-area-inset-right, 18px));
+  bottom: max(186px, calc(env(safe-area-inset-bottom, 20px) + 168px));
+  z-index: 33;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+#campfire-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  pointer-events: auto;
+}
+
+#campfire-actions[hidden] {
+  display: none;
+}
+
+.campfire-btn {
+  min-height: 44px;
+  padding: 8px 15px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.08s ease;
+}
+
+.campfire-btn:active {
+  transform: scale(0.94);
+}
+
+.campfire-btn--heal {
+  background: rgba(255, 146, 62, 0.94);
+  border: 1.5px solid #fff5dc;
+  color: #1c1208;
+  box-shadow: 0 6px 18px rgba(255, 128, 36, 0.36);
+}
+
+.campfire-btn--time {
+  background: rgba(18, 28, 42, 0.88);
+  border: 1.5px solid rgba(255, 224, 148, 0.72);
+  color: #ffe8a8;
+  box-shadow: 0 6px 16px rgba(15, 23, 30, 0.34);
+}
+
+/* Floating Contextual Talk Button inside contextual stack */
+#btn-talk {
+  pointer-events: auto;
   min-height: 44px;
   padding: 8px 18px;
   border-radius: 999px;
-  background: rgba(242, 196, 100, 0.92);
+  background: rgba(242, 196, 100, 0.94);
   border: 1.5px solid #fff8e6;
   color: #1a242c;
   font-size: 13px;
@@ -650,7 +858,7 @@ body,
   display: none;
 }
 
-/* Glassmorphic Mobile Dialogue Card */
+/* Crisp Mobile Dialogue Card (zero backdrop-filter over WebGL) */
 #dialogue-card {
   position: fixed;
   left: 50%;
@@ -660,12 +868,10 @@ body,
   z-index: 50;
   padding: 14px 16px;
   border-radius: 18px;
-  background: rgba(20, 28, 36, 0.78);
+  background: rgba(15, 22, 32, 0.93);
   border: 1px solid rgba(255, 248, 232, 0.28);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   color: var(--hud-text);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
 }
 
 #dialogue-card[hidden] {
@@ -725,7 +931,7 @@ body,
   touch-action: manipulation;
 }
 
-/* World Map Modal */
+/* World Map Modal (zero backdrop-filter over WebGL) */
 #world-map-modal {
   position: fixed;
   inset: 0;
@@ -734,9 +940,7 @@ body,
   align-items: center;
   justify-content: center;
   padding: 18px;
-  background: rgba(10, 16, 24, 0.56);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(10, 16, 24, 0.68);
 }
 
 #world-map-modal[hidden] {
@@ -895,12 +1099,9 @@ body,
   box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
 }
 
-/* Floating Contextual Puzzle Interact Button (Ignite / Resonate) */
+/* Floating Contextual Puzzle Interact Button (Ignite / Resonate) inside contextual stack */
 #btn-interact {
-  position: fixed;
-  right: max(22px, env(safe-area-inset-right, 22px));
-  bottom: max(116px, calc(env(safe-area-inset-bottom, 22px) + 96px));
-  z-index: 33;
+  pointer-events: auto;
   min-height: 44px;
   padding: 8px 20px;
   border-radius: 999px;
@@ -934,7 +1135,7 @@ body,
   z-index: 42;
   padding: 10px 18px;
   border-radius: 16px;
-  background: rgba(15, 22, 32, 0.84);
+  background: rgba(15, 22, 32, 0.88);
   border: 1px solid rgba(242, 196, 100, 0.55);
   text-align: center;
   pointer-events: none;
@@ -971,7 +1172,7 @@ body,
   color: var(--hud-text);
 }
 
-/* Native <dialog> Glassmorphic Settings Modal */
+/* Native <dialog> Settings Modal (zero backdrop-filter over WebGL) */
 #settings-modal {
   padding: 0;
   border: none;
@@ -988,9 +1189,7 @@ body,
 }
 
 #settings-modal::backdrop {
-  background: rgba(10, 16, 24, 0.56);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(10, 16, 24, 0.68);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -998,11 +1197,9 @@ body,
 .settings-panel {
   padding: 16px;
   border-radius: 20px;
-  background: rgba(20, 28, 36, 0.88);
+  background: rgba(15, 23, 36, 0.94);
   border: 1px solid rgba(255, 248, 232, 0.28);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48);
   display: flex;
   flex-direction: column;
   gap: 14px;

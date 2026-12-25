@@ -23,10 +23,21 @@ export class OrbitCamera {
   private readonly desiredPos = new THREE.Vector3();
   private readonly lookTarget = new THREE.Vector3();
   private initialized = false;
+  private shakeIntensity = 0;
+  private shakePhase = 0;
 
   public applyLookDelta(dx: number, dy: number): void {
     this.targetYaw -= dx * this.sensitivity;
     this.targetPitch = clamp(this.targetPitch + dy * this.sensitivity, this.minPitch, this.maxPitch);
+  }
+
+  /**
+   * Adds a brief damped camera micro-shake for melee impacts, golem slams, or taking damage.
+   */
+  public addShake(amount: number): void {
+    if (amount > this.shakeIntensity) {
+      this.shakeIntensity = Math.min(0.42, amount);
+    }
   }
 
   public update(
@@ -86,7 +97,22 @@ export class OrbitCamera {
     this.desiredPos.set(camX, camY, camZ);
     camera.position.lerp(this.desiredPos, 1 - Math.exp(-18 * dt));
 
-    this.lookTarget.set(this.smoothedTarget.x, this.smoothedTarget.y + 0.15, this.smoothedTarget.z);
+    let shakeX = 0;
+    let shakeY = 0;
+    if (this.shakeIntensity > 0.002) {
+      this.shakePhase += dt * 52;
+      shakeX = Math.sin(this.shakePhase) * this.shakeIntensity;
+      shakeY = Math.cos(this.shakePhase * 1.37) * this.shakeIntensity * 0.72;
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.65);
+      camera.position.x += shakeX;
+      camera.position.y += shakeY;
+    }
+
+    this.lookTarget.set(
+      this.smoothedTarget.x + shakeX * 0.35,
+      this.smoothedTarget.y + 0.15 + shakeY * 0.35,
+      this.smoothedTarget.z
+    );
     camera.lookAt(this.lookTarget);
   }
 }

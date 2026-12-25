@@ -2,13 +2,14 @@ import { InputManager } from './InputManager';
 
 const MAX_STICK_RADIUS = 52;
 const SPRINT_THRESHOLD = 0.82;
+const GUST_RING_CIRCUMFERENCE = 2 * Math.PI * 25;
 
 /**
  * Mobile touch control layer:
  * - Left-screen floating virtual thumbstick (walk + auto-sprint at full tilt)
  * - Right-screen touch-drag orbit camera
- * - Bottom-right Jump and Glide/Dash buttons
- * Uses Pointer/Touch IDs cleanly so simultaneous move + look + jump never conflict.
+ * - Bottom-right ergonomic combat cluster: Attack, Gust Blast (4s CD), Dodge Roll/Glide, Jump
+ * Uses Pointer/Touch IDs cleanly so simultaneous move + look + attack/dodge never conflict.
  */
 export class TouchControls {
   private readonly input: InputManager;
@@ -20,6 +21,10 @@ export class TouchControls {
   private readonly btnJump: HTMLButtonElement;
   private readonly btnGlide: HTMLButtonElement;
   private readonly btnGlideLabel: HTMLElement;
+  private readonly btnAttack: HTMLButtonElement;
+  private readonly btnGust: HTMLButtonElement;
+  private readonly btnGustLabel: HTMLElement;
+  private readonly gustCdArc: SVGCircleElement | null;
 
   private stickTouchId: number | null = null;
   private stickOriginX = 0;
@@ -31,6 +36,9 @@ export class TouchControls {
 
   private lastIsAirborne = false;
   private lastIsGliding = false;
+  private lastGustLabel = 'GUST';
+  private lastGustOnCooldown = false;
+  private lastGustDashOffset = -1;
 
   constructor(input: InputManager) {
     this.input = input;
@@ -43,6 +51,14 @@ export class TouchControls {
     this.btnJump = document.getElementById('btn-jump') as HTMLButtonElement;
     this.btnGlide = document.getElementById('btn-glide') as HTMLButtonElement;
     this.btnGlideLabel = document.getElementById('btn-glide-label')!;
+    this.btnAttack = document.getElementById('btn-attack') as HTMLButtonElement;
+    this.btnGust = document.getElementById('btn-gust') as HTMLButtonElement;
+    this.btnGustLabel = document.getElementById('btn-gust-label')!;
+    this.gustCdArc = document.getElementById('gust-cd-arc') as SVGCircleElement | null;
+    if (this.gustCdArc) {
+      this.gustCdArc.style.strokeDasharray = `${GUST_RING_CIRCUMFERENCE.toFixed(1)}`;
+      this.gustCdArc.style.strokeDashoffset = '0';
+    }
 
     this.bindJoystickEvents();
     this.bindLookEvents();
@@ -172,38 +188,29 @@ export class TouchControls {
     this.lookZone.addEventListener('touchcancel', endLook, { passive: true });
   }
 
+  private bindButton(btn: HTMLButtonElement, onPress: () => void): void {
+    const press = (e: Event): void => {
+      e.preventDefault();
+      e.stopPropagation();
+      btn.classList.add('is-pressed');
+      onPress();
+    };
+    const release = (): void => {
+      btn.classList.remove('is-pressed');
+    };
+    btn.addEventListener('touchstart', press, { passive: false });
+    btn.addEventListener('touchend', release, { passive: true });
+    btn.addEventListener('touchcancel', release, { passive: true });
+    btn.addEventListener('mousedown', press);
+    btn.addEventListener('mouseup', release);
+    btn.addEventListener('mouseleave', release);
+  }
+
   private bindActionButtons(): void {
-    const pressJump = (e: Event): void => {
-      e.preventDefault();
-      this.btnJump.classList.add('is-pressed');
-      this.input.triggerJump();
-    };
-    const releaseJump = (): void => {
-      this.btnJump.classList.remove('is-pressed');
-    };
-
-    this.btnJump.addEventListener('touchstart', pressJump, { passive: false });
-    this.btnJump.addEventListener('touchend', releaseJump, { passive: true });
-    this.btnJump.addEventListener('touchcancel', releaseJump, { passive: true });
-    this.btnJump.addEventListener('mousedown', pressJump);
-    this.btnJump.addEventListener('mouseup', releaseJump);
-    this.btnJump.addEventListener('mouseleave', releaseJump);
-
-    const pressGlide = (e: Event): void => {
-      e.preventDefault();
-      this.btnGlide.classList.add('is-pressed');
-      this.input.triggerGlideOrDash();
-    };
-    const releaseGlide = (): void => {
-      this.btnGlide.classList.remove('is-pressed');
-    };
-
-    this.btnGlide.addEventListener('touchstart', pressGlide, { passive: false });
-    this.btnGlide.addEventListener('touchend', releaseGlide, { passive: true });
-    this.btnGlide.addEventListener('touchcancel', releaseGlide, { passive: true });
-    this.btnGlide.addEventListener('mousedown', pressGlide);
-    this.btnGlide.addEventListener('mouseup', releaseGlide);
-    this.btnGlide.addEventListener('mouseleave', releaseGlide);
+    this.bindButton(this.btnJump, () => this.input.triggerJump());
+    this.bindButton(this.btnGlide, () => this.input.triggerGlideOrDash());
+    this.bindButton(this.btnAttack, () => this.input.triggerAttack());
+    this.bindButton(this.btnGust, () => this.input.triggerGustBlast());
   }
 
   /**
@@ -213,7 +220,33 @@ export class TouchControls {
     if (isAirborne === this.lastIsAirborne && isGliding === this.lastIsGliding) return;
     this.lastIsAirborne = isAirborne;
     this.lastIsGliding = isGliding;
-    this.btnGlideLabel.textContent = isAirborne ? (isGliding ? 'DROP' : 'GLIDE') : 'DASH';
+    this.btnGlideLabel.textContent = isAirborne ? (isGliding ? 'DROP' : 'GLIDE') : 'ROLL';
     this.btnGlide.classList.toggle('is-gliding', isGliding);
+  }
+
+  /**
+   * Updates Gust Blast cooldown radial ring & countdown text with minimal DOM writes.
+   */
+  public syncGustCooldown(remaining: number, total: number): void {
+    const onCd = remaining > 0.04;
+    if (onCd !== this.lastGustOnCooldown) {
+      this.lastGustOnCooldown = onCd;
+      this.btnGust.classList.toggle('is-cooldown', onCd);
+    }
+
+    const label = onCd ? `${Math.ceil(remaining * 10) / 10}s` : 'GUST';
+    if (label !== this.lastGustLabel) {
+      this.lastGustLabel = label;
+      this.btnGustLabel.textContent = label;
+    }
+
+    if (this.gustCdArc) {
+      const ratio = onCd ? Math.max(0, Math.min(1, remaining / total)) : 0;
+      const offset = Math.round(ratio * GUST_RING_CIRCUMFERENCE * 10) / 10;
+      if (offset !== this.lastGustDashOffset) {
+        this.lastGustDashOffset = offset;
+        this.gustCdArc.style.strokeDashoffset = `${offset}`;
+      }
+    }
   }
 }

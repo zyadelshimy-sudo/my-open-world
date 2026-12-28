@@ -115,21 +115,33 @@
 
       <!-- Top-Right Stack: FPS Badge + Audio Mute + Sun/Moon + Journal + Map + Settings -->
       <div id="top-right-hud">
-        <button
-          id="stats-badge"
-          type="button"
-          aria-label="Toggle performance stats"
-          aria-expanded="false"
-          title="Tap to toggle FPS & draw calls"
+        <section
+          id="perf-overlay"
+          aria-label="Performance overlay"
+          hidden
         >
-          <span class="stats-dot"></span>
-          <span id="stats-compact">60 FPS</span>
-          <span id="stats-expanded" class="stats-details" hidden>
-            <span id="stats-calls">0 calls</span>
-            <span id="stats-tris">0k tris</span>
-            <span id="stats-chunks">0 chunks</span>
-          </span>
-        </button>
+          <div class="perf-overlay-header">
+            <span class="stats-dot" aria-hidden="true"></span>
+            <span id="perf-preset" class="perf-preset">Balanced</span>
+          </div>
+          <div class="perf-metrics-grid">
+            <span class="perf-k">AVG</span><span id="perf-avg-fps" class="perf-v">-- FPS</span>
+            <span class="perf-k">10S MIN</span><span id="perf-min-fps" class="perf-v">-- FPS</span>
+            <span class="perf-k">CALLS</span><span id="perf-calls" class="perf-v">0</span>
+            <span class="perf-k">TRIS</span><span id="perf-tris" class="perf-v">0k</span>
+          </div>
+          <div class="perf-copy-row">
+            <button
+              id="perf-copy-btn"
+              type="button"
+              class="perf-copy-btn"
+              aria-label="Copy performance report"
+            >
+              Copy report
+            </button>
+            <span id="perf-copy-status" class="perf-copy-status" role="status"></span>
+          </div>
+        </section>
 
         <button
           id="audio-toggle"
@@ -340,8 +352,8 @@
           </label>
 
           <label class="settings-toggle-row" for="settings-fps-toggle">
-            <span class="settings-label">Show FPS Badge</span>
-            <input id="settings-fps-toggle" type="checkbox" class="settings-switch" checked />
+            <span class="settings-label">Performance Overlay</span>
+            <input id="settings-fps-toggle" type="checkbox" class="settings-switch" />
           </label>
 
           <label class="settings-toggle-row" for="settings-haptics-toggle">

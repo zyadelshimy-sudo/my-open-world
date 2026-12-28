@@ -189,23 +189,48 @@ export class GrappleSystem {
     freezeStaticObject(this.crystalMesh);
     scene.add(this.crystalMesh);
 
-    // 2. Sleek Floating Lock-On Diamond Reticle over active target anchor (0 draw calls when none locked)
-    const outerDiamondG = new THREE.RingGeometry(0.92, 1.18, 4);
-    const innerDiamondG = new THREE.RingGeometry(0.32, 0.52, 4);
-    const diamondMerged = mergeGeometries([outerDiamondG, innerDiamondG], false);
-    outerDiamondG.dispose();
-    innerDiamondG.dispose();
+    // 2. Sleek Floating Lock-On Diamond Reticle with dark contrast rim for snow/sand readability (0 draw calls when none locked)
+    const bakeColoredRing = (
+      innerR: number,
+      outerR: number,
+      segs: number,
+      zOff: number,
+      hex: number
+    ): THREE.BufferGeometry => {
+      const g = new THREE.RingGeometry(innerR, outerR, segs).toNonIndexed();
+      g.translate(0, 0, zOff);
+      const vCount = g.attributes.position.count;
+      const arr = new Float32Array(vCount * 3);
+      const col = new THREE.Color(hex);
+      for (let v = 0; v < vCount; v++) {
+        arr[v * 3] = col.r;
+        arr[v * 3 + 1] = col.g;
+        arr[v * 3 + 2] = col.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      return g;
+    };
+    const outerBack = bakeColoredRing(0.68, 0.86, 4, -0.002, 0x071a26);
+    const outerFront = bakeColoredRing(0.73, 0.81, 4, 0.002, 0x52f8ff);
+    const innerBack = bakeColoredRing(0.24, 0.36, 4, -0.002, 0x071a26);
+    const innerFront = bakeColoredRing(0.28, 0.33, 4, 0.002, 0xb8ffff);
+    const diamondMerged = mergeGeometries([outerBack, innerBack, outerFront, innerFront], false);
+    outerBack.dispose();
+    outerFront.dispose();
+    innerBack.dispose();
+    innerFront.dispose();
     const diamondMat = new THREE.MeshBasicMaterial({
-      color: 0x72ffff,
+      color: 0xffffff,
+      vertexColors: true,
       transparent: true,
       opacity: 0.94,
       depthTest: false,
       depthWrite: false,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       toneMapped: false,
     });
-    this.lockDiamond = new THREE.Mesh(diamondMerged ?? new THREE.RingGeometry(0.85, 1.12, 4), diamondMat);
+    this.lockDiamond = new THREE.Mesh(diamondMerged ?? new THREE.RingGeometry(0.68, 0.82, 4), diamondMat);
     this.lockDiamond.visible = false;
     this.lockDiamond.renderOrder = 10;
     scene.add(this.lockDiamond);

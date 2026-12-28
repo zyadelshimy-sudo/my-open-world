@@ -591,7 +591,8 @@ const settingsModal = new SettingsModal(audio, {
     watchtower.setCastShadow(s.quality === 'high');
     player.realtimeShadowsEnabled = s.quality !== 'performance';
     orbitCamera.sensitivity = s.sensitivity;
-    statsBadge.setVisible(s.showFpsBadge);
+    statsBadge.setPresetLabel(s.quality);
+    statsBadge.setVisible(s.showPerfOverlay);
     nativeBridge.setHapticsEnabled(s.haptics);
     audio.setMusicEnabled(s.musicEnabled);
     audio.setSfxEnabled(s.sfxEnabled);
@@ -615,6 +616,19 @@ const settingsModal = new SettingsModal(audio, {
     saveManager.resetActiveSlotAndReload();
   },
 });
+
+statsBadge.setGpuInfo(engine.renderer);
+statsBadge.setContextProvider(() => ({
+  preset: settingsModal.state.quality,
+  location: skyIslands.isInSkyBiome(player.position)
+    ? 'Skybound Archipelago'
+    : getBiomeAt(player.position.x, player.position.z),
+  x: player.position.x,
+  y: player.position.y,
+  z: player.position.z,
+  timeOfDay: dayNight.timeOfDay,
+  isNative: nativeBridge.isNative,
+}));
 
 // --- Photo Mode State & Gestures (free orbit + zoom with zero HUD) ---
 let photoModeActive = false;
@@ -1457,7 +1471,7 @@ engine.start((dt, elapsed) => {
       trackedInfo ? trackedInfo.label : '',
       trackedInfo ? trackedInfo.color : '#f2c464'
     );
-    statsBadge.update(engine.renderer, chunkManager.getActiveChunkCount(), dt);
+    statsBadge.update(engine.renderer, chunkManager.getActiveChunkCount(), engine.lastRawDt);
   }
 });
 
@@ -1493,7 +1507,27 @@ engine.start((dt, elapsed) => {
     atmosphere.setGraphicsQuality(q);
     watchtower.setCastShadow(q === 'high');
     player.realtimeShadowsEnabled = q !== 'performance';
+    statsBadge.setPresetLabel(q);
   },
+  setPerfOverlay: (show: boolean) => {
+    settingsModal.state.showPerfOverlay = show;
+    statsBadge.setVisible(show);
+  },
+  getPerfReport: () => statsBadge.buildReportText(),
+  freezeNearestEnemy: () => {
+    const out = new THREE.Vector3();
+    const ok =
+      enemyManager.getNearestAliveOfType('stalker', player.position, out) ||
+      enemyManager.getNearestAliveOfType('wisp', player.position, out) ||
+      enemyManager.getNearestAliveOfType('golem', player.position, out);
+    if (!ok) return null;
+    const yaw = Math.atan2(out.x - player.position.x, out.z - player.position.z);
+    player.teleportTo(out.x - Math.sin(yaw) * 3.8, out.y, out.z - Math.cos(yaw) * 3.8);
+    player.setWeapon('staff', audio);
+    enemyManager.handleFrostWave(player.position, yaw);
+    return { x: out.x, y: out.y, z: out.z };
+  },
+  resetEnemies: () => enemyManager.resetAllAggro(),
   setCameraPose: (x: number, y: number, z: number, lx: number, ly: number, lz: number) => {
     debugPose = { x, y, z, lx, ly, lz };
     engine.camera.position.set(x, y, z);

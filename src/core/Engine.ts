@@ -67,6 +67,7 @@ export class Engine {
   private fpsSampleFrames = 0;
   private fpsSampleTime = 0;
   private lowFpsTimer = 0;
+  public lastRawDt = 0.016;
 
   constructor(canvas: HTMLCanvasElement, initialQuality: GraphicsQuality = loadSavedGraphicsQuality()) {
     this.qualityPreset = initialQuality;
@@ -284,6 +285,7 @@ export class Engine {
       this.rafId = requestAnimationFrame(tick);
       const rawDt = (now - this.lastTime) * 0.001;
       this.lastTime = now;
+      this.lastRawDt = rawDt;
       // Clamp dt to prevent physics tunneling on tab switch
       const dt = rawDt > 0.05 ? 0.05 : rawDt < 0.0001 ? 0.016 : rawDt;
       this.elapsedTime += dt;

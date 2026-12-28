@@ -181,6 +181,8 @@ export class RefractedLightShrine implements ShrineChamber {
 
     // --- 1. Floor (1 draw call) ---
     const floorG = new THREE.BoxGeometry(REFRACTED_LIGHT_HALF_SIZE * 2 + 1.2, 1.0, REFRACTED_LIGHT_HALF_SIZE * 2 + 1.2);
+    const uv = floorG.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 5.0, uv.getY(i) * 5.0);
     this.ownedGeoms.push(floorG);
     const floorMesh = new THREE.Mesh(floorG, floorMat);
     floorMesh.position.set(0, REFRACTED_LIGHT_FLOOR_Y - 0.5, 0);

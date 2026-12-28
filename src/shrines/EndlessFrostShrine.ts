@@ -1155,6 +1155,7 @@ export class EndlessFrostShrine implements ShrineChamber {
 
       this.dummy.scale.set((e.kind === 'guardian' ? 1.55 : 1.0) * hpRatio, 1.0, 1.0);
       this.dummy.translateX((hpRatio - 1) * 0.64 * (e.kind === 'guardian' ? 1.55 : 1.0));
+      this.dummy.translateZ(0.04);
       this.dummy.updateMatrix();
       this.hpFillMesh.setMatrixAt(i, this.dummy.matrix);
     }

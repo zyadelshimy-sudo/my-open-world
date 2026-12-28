@@ -13,8 +13,8 @@ const INJECTED_MATERIALS = new WeakSet<THREE.Material>();
 
 /**
  * Injects a crisp Breath-of-the-Wild / Genshin-style Fresnel rim-light highlight
- * into a MeshStandardMaterial via `onBeforeCompile`.
- * Keeps characters, NPCs, enemies, and Watchtower silhouettes legible even at midnight.
+ * into a MeshStandardMaterial right after `#include <opaque_fragment>` (linear HDR space,
+ * before height fog, color grading, and tone-mapping).
  */
 export function applyFresnelRim(
   material: THREE.Material | THREE.Material[] | null | undefined,
@@ -33,8 +33,11 @@ export function applyFresnelRim(
 
   const scaleLiteral = rimScale.toFixed(2);
   const prevCompile = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey?.bind(material);
 
-  material.customProgramCacheKey = () => `windcrest_fresnel_rim_${scaleLiteral}`;
+  material.customProgramCacheKey = () =>
+    `${prevKey ? prevKey() : 'std'}_wc_rim_${scaleLiteral}`;
+
   material.onBeforeCompile = (shader, renderer) => {
     if (prevCompile) prevCompile(shader, renderer);
 
@@ -51,8 +54,9 @@ export function applyFresnelRim(
         `
       )
       .replace(
-        '#include <dithering_fragment>',
+        '#include <opaque_fragment>',
         /* glsl */ `
+        #include <opaque_fragment>
         {
           vec3 _rimView = normalize(vViewPosition);
           float _rimNdotV = clamp(abs(dot(normalize(normal), _rimView)), 0.0, 1.0);
@@ -61,7 +65,6 @@ export function applyFresnelRim(
           float _rimUp = smoothstep(-0.35, 0.75, normal.y) * 0.45 + 0.55;
           gl_FragColor.rgb += uRimColor * (_rimFactor * _rimUp * uRimStrength * ${scaleLiteral});
         }
-        #include <dithering_fragment>
         `
       );
   };

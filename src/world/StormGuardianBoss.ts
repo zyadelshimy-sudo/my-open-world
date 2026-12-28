@@ -166,6 +166,11 @@ export class StormGuardianBoss {
   private beamSweepDir = 1;
   private beamCurrentYaw = 0;
   private beamHitCooldown = 0;
+  private chillTimer = 0;
+
+  public applyBladeChill(duration = 3.0): void {
+    this.chillTimer = Math.max(this.chillTimer, duration);
+  }
 
   // 3 Perimeter Arena Updrafts around Watchtower Summit plateau
   private readonly updrafts: ArenaUpdraft[] = [];
@@ -237,7 +242,7 @@ export class StormGuardianBoss {
   private readonly colBodyFlash = new THREE.Color(0xfff6e0);
   private readonly colBodyStagger = new THREE.Color(0xd8f2ff);
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture, audio: AudioManager) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture, audio: AudioManager) {
     this.audio = audio;
 
     this.challengeBtn = document.getElementById('btn-boss-challenge') as HTMLButtonElement;
@@ -303,7 +308,7 @@ export class StormGuardianBoss {
       color: 0xffffff,
       vertexColors: true,
       roughness: 0.56,
-      metalness: 0.28,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(this.bodyMat, 1.15);
@@ -713,6 +718,7 @@ export class StormGuardianBoss {
   public abortFight(): void {
     if (!this.active) return;
     this.active = false;
+    this.chillTimer = 0;
     this.state = 'idle';
     this.bossRoot.visible = false;
     this.updraftColumnsMesh.visible = false;
@@ -1123,6 +1129,7 @@ export class StormGuardianBoss {
     this.fightElapsed += dt;
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.beamHitCooldown > 0) this.beamHitCooldown = Math.max(0, this.beamHitCooldown - dt);
+    if (this.chillTimer > 0) this.chillTimer = Math.max(0, this.chillTimer - dt);
 
     // Occasional ambient storm sky flashes (zero PointLights!)
     this.stormRumbleTimer -= dt;
@@ -1132,7 +1139,7 @@ export class StormGuardianBoss {
     }
 
     // Smoothly move Guardian around Watchtower hilltop perimeter (never clipping into tower shaft!)
-    const orbitSpeed =
+    const baseOrbitSpeed =
       this.state === 'vulnerable' || this.state === 'staggered'
         ? 0.08
         : this.state === 'p3_beam_sweep' || this.state === 'p3_beam_telegraph'
@@ -1140,6 +1147,7 @@ export class StormGuardianBoss {
           : this.phase === 3
             ? 0.44
             : 0.28;
+    const orbitSpeed = this.chillTimer > 0 ? baseOrbitSpeed * 0.72 : baseOrbitSpeed;
     this.orbitAngle += dt * orbitSpeed;
     const orbitR = this.state === 'vulnerable' || this.state === 'staggered' ? 10.8 : 10.2;
     const targetX = LANDMARK_X + Math.cos(this.orbitAngle) * orbitR;

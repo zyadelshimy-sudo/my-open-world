@@ -5,6 +5,7 @@ import { clamp, lerpAngle } from '../core/MathUtils';
 import { applyFresnelRim } from '../shaders/fresnelRim';
 import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
+import { FreezeShardPool } from './FreezeShardPool';
 import {
   FROSTPEAK_X,
   FROSTPEAK_Z,
@@ -54,6 +55,8 @@ interface EnemyEntity {
   slamDone: boolean;
   staggerDropY: number;
   frozenTimer: number;
+  freezeElapsed: number;
+  chillTimer: number;
   essenceDrops: number;
 }
 
@@ -251,8 +254,8 @@ export class EnemyManager {
   private readonly sentinelBody: THREE.InstancedMesh;
   private readonly sentinelAura: THREE.InstancedMesh;
 
-  // Pooled Translucent Frost-Freeze Ice Blocks & Shatter Shards (0 draw calls when idle)
-  private readonly icePrisonMesh: THREE.InstancedMesh;
+  // Pooled Translucent Frost-Freeze Angled Shards & Shatter Shards (0 draw calls when idle)
+  private readonly freezeShards: FreezeShardPool;
   private readonly iceShardMesh: THREE.InstancedMesh;
   private readonly iceShards: IceShard[] = [];
 
@@ -310,7 +313,7 @@ export class EnemyManager {
   private readonly colorOwlStun = new THREE.Color(0x52f8ff);
   private readonly colorFrozen = new THREE.Color(0x76e8ff);
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture, audio: AudioManager) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture, audio: AudioManager) {
     this.audio = audio;
 
     // --- 1. Build Sculpted Low-Poly Enemy Geometries ---
@@ -323,7 +326,7 @@ export class EnemyManager {
       color: 0xffffff,
       vertexColors: true,
       roughness: 0.78,
-      metalness: 0.08,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(bodyMat, 1.12);
@@ -416,6 +419,8 @@ export class EnemyManager {
         slamDone: false,
         staggerDropY: 0,
         frozenTimer: 0,
+        freezeElapsed: 0,
+        chillTimer: 0,
         essenceDrops: 2,
       });
     }
@@ -450,6 +455,8 @@ export class EnemyManager {
         slamDone: false,
         staggerDropY: 0,
         frozenTimer: 0,
+        freezeElapsed: 0,
+        chillTimer: 0,
         essenceDrops: 4,
       });
     }
@@ -485,6 +492,8 @@ export class EnemyManager {
         slamDone: false,
         staggerDropY: 0,
         frozenTimer: 0,
+        freezeElapsed: 0,
+        chillTimer: 0,
         essenceDrops: 3,
       });
     }
@@ -524,27 +533,14 @@ export class EnemyManager {
         slamDone: false,
         staggerDropY: 0,
         frozenTimer: 0,
+        freezeElapsed: 0,
+        chillTimer: 0,
         essenceDrops: 4,
       });
     }
 
-    // --- 2.5. Pooled Translucent Ice Prisons (Frost Staff) & Shatter Shards (0 draw calls when idle) ---
-    const prisonGeom = new THREE.CylinderGeometry(0.84, 1.02, 1.0, 6);
-    prisonGeom.translate(0, 0.5, 0);
-    const prisonMat = new THREE.MeshStandardMaterial({
-      color: 0xa4f4ff,
-      emissive: 0x3ec8f8,
-      emissiveIntensity: 0.48,
-      roughness: 0.16,
-      metalness: 0.12,
-      flatShading: true,
-      transparent: true,
-      opacity: 0.56,
-      depthWrite: false,
-    });
-    this.icePrisonMesh = this.createEnemyInstancedMesh(prisonGeom, prisonMat, this.enemies.length);
-    this.icePrisonMesh.renderOrder = 4;
-    scene.add(this.icePrisonMesh);
+    // --- 2.5. Pooled Translucent Angled Ice Shards (Frost Staff) & Shatter Shards (0 draw calls when idle) ---
+    this.freezeShards = new FreezeShardPool(scene, this.enemies.length);
 
     const shardGeom = new THREE.OctahedronGeometry(0.24, 0);
     shardGeom.scale(0.62, 1.48, 0.52);
@@ -604,16 +600,50 @@ export class EnemyManager {
     this.hpBarFill.renderOrder = 7;
     scene.add(this.hpBarBg, this.hpBarFill);
 
-    // --- 4. Soft Target Lock-On Reticle Ring ---
-    const reticleGeom = new THREE.RingGeometry(0.64, 0.78, 24);
+    // --- 4. Compact Lock-On Reticle (~40% smaller, thin cyan diamond/ring + dark contrast backing for snow) ---
+    const bakeReticlePart = (
+      innerR: number,
+      outerR: number,
+      segs: number,
+      zOff: number,
+      hex: number
+    ): THREE.BufferGeometry => {
+      const g = new THREE.RingGeometry(innerR, outerR, segs).toNonIndexed();
+      g.translate(0, 0, zOff);
+      const count = g.attributes.position.count;
+      const arr = new Float32Array(count * 3);
+      const col = new THREE.Color(hex);
+      for (let v = 0; v < count; v++) {
+        arr[v * 3] = col.r;
+        arr[v * 3 + 1] = col.g;
+        arr[v * 3 + 2] = col.b;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+      return g;
+    };
+    const rDiamondBack = bakeReticlePart(0.365, 0.475, 4, -0.002, 0x071a26);
+    const rRingBack = bakeReticlePart(0.225, 0.295, 20, -0.002, 0x071a26);
+    const rDiamondFront = bakeReticlePart(0.395, 0.445, 4, 0.002, 0x4ef6ff);
+    const rRingFront = bakeReticlePart(0.245, 0.275, 20, 0.002, 0x94fbff);
+    const reticleGeom = mergeGeometries(
+      [rDiamondBack, rRingBack, rDiamondFront, rRingFront],
+      false
+    ) ?? new THREE.RingGeometry(0.39, 0.45, 4);
+    rDiamondBack.dispose();
+    rRingBack.dispose();
+    rDiamondFront.dispose();
+    rRingFront.dispose();
+
     this.lockReticleMat = new THREE.MeshBasicMaterial({
-      color: 0x62f8ef,
+      color: 0xffffff,
+      vertexColors: true,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.94,
       depthTest: false,
       depthWrite: false,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
+      toneMapped: false,
     });
     this.lockReticle = new THREE.Mesh(reticleGeom, this.lockReticleMat);
     this.lockReticle.visible = false;
@@ -778,16 +808,46 @@ export class EnemyManager {
   private meleeDamageMultiplier = 1.0;
   private meleeReachBonus = 0.0;
   private gustDamageMultiplier = 1.0;
+  private bowDamageMultiplier = 1.0;
+  private bladeFrostChillEnabled = false;
 
-  public setDamageMultipliers(meleeMult: number, gustMult: number, bladeTier = 0): void {
+  public setDamageMultipliers(
+    meleeMult: number,
+    gustMult: number,
+    bladeTier = 0,
+    bowMult = 1.0,
+    bladeFrostChill = false
+  ): void {
     this.meleeDamageMultiplier = meleeMult;
     this.gustDamageMultiplier = gustMult;
     this.meleeReachBonus = bladeTier * 0.28;
+    this.bowDamageMultiplier = bowMult;
+    this.bladeFrostChillEnabled = bladeFrostChill;
   }
 
   /**
    * Finds the nearest alive enemy of a given species for Storyline compass waypoints (zero allocations).
    */
+  public collectContactShadows(
+    shadows: { emit: (x: number, y: number, z: number, d: number, s?: number) => void },
+    focusPos: THREE.Vector3
+  ): void {
+    const maxSq = 50 * 50;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.alive) continue;
+      const dx = e.x - focusPos.x;
+      const dz = e.z - focusPos.z;
+      if (dx * dx + dz * dz <= maxSq) {
+        const groundY = e.fixedBaseY !== undefined ? e.fixedBaseY : getTerrainHeight(e.x, e.z);
+        const hAbove = Math.max(0, e.y - groundY);
+        const strength = Math.max(0.28, 0.88 - hAbove * 0.14);
+        const diam = Math.max(0.9, e.radius * 2.65);
+        shadows.emit(e.x, groundY, e.z, diam, strength);
+      }
+    }
+  }
+
   public getNearestAliveOfType(
     type: EnemyType,
     playerPos: THREE.Vector3,
@@ -1146,6 +1206,7 @@ export class EnemyManager {
    */
   private triggerFrostShatter(e: EnemyEntity, dirX: number, dirZ: number): void {
     e.frozenTimer = 0;
+    e.freezeElapsed = 0;
     const isHover = e.type === 'wisp' || e.type === 'sentinel';
     const burstY = isHover ? e.y : e.y + e.height * 0.56;
     const shatterBonus = Math.round(58 * this.meleeDamageMultiplier);
@@ -1242,6 +1303,9 @@ export class EnemyManager {
       const dirZ = dist > 0.05 ? dz / dist : fwdZ;
       const wasFrozen = e.frozenTimer > 0;
       this.damageEnemy(e, dmg, dirX, dirZ, knockForce, isDive && isHover);
+      if (this.bladeFrostChillEnabled && e.alive) {
+        e.chillTimer = 3.0;
+      }
       if (wasFrozen) {
         this.triggerFrostShatter(e, dirX, dirZ);
         anyShatter = true;
@@ -1276,6 +1340,9 @@ export class EnemyManager {
       const dmg = Math.round((isHover ? 52 : 40) * this.meleeDamageMultiplier);
       const wasFrozen = e.frozenTimer > 0;
       this.damageEnemy(e, dmg, dx / dist, dz / dist, 16.5, isHover);
+      if (this.bladeFrostChillEnabled && e.alive) {
+        e.chillTimer = 3.0;
+      }
       if (wasFrozen) {
         this.triggerFrostShatter(e, dx / dist, dz / dist);
         anyShatter = true;
@@ -1357,6 +1424,7 @@ export class EnemyManager {
       this.damageEnemy(e, chillDmg, dirX, dirZ, 2.2, false);
       if (e.alive) {
         e.frozenTimer = FREEZE_DURATION;
+        e.freezeElapsed = 0;
         e.vx = 0;
         e.vz = 0;
         e.aiState = 'recover';
@@ -1446,10 +1514,12 @@ export class EnemyManager {
       e.aiState = 'patrol';
       e.stateTimer = 0;
       e.frozenTimer = 0;
+      e.freezeElapsed = 0;
       e.attackCooldown = 1.2;
       e.vx = 0;
       e.vz = 0;
     }
+    this.freezeShards.clearAll();
   }
 
   private damageEnemy(
@@ -1613,11 +1683,11 @@ export class EnemyManager {
         lockFwdZ = this.tmpDir.z / horizLen;
       }
       lockRange = 36.0;
-      this.lockReticleMat.color.setHex(0xffd65c);
+      this.lockReticleMat.color.setHex(0xfff0c2);
     } else if (activeWeapon === 'staff') {
-      this.lockReticleMat.color.setHex(0x82f2ff);
+      this.lockReticleMat.color.setHex(0xd4faff);
     } else {
-      this.lockReticleMat.color.setHex(0x62f8ef);
+      this.lockReticleMat.color.setHex(0xffffff);
     }
 
     const hasTarget = this.getSoftLockTarget(playerPos, lockFwdX, lockFwdZ, this.tmpVec, lockRange);
@@ -1637,8 +1707,8 @@ export class EnemyManager {
     let anyGolemVis = false;
     let anyWispVis = false;
     let anySentinelVis = false;
-    let anyIcePrisonVis = false;
     let anyHpBarVis = false;
+    this.freezeShards.beginFrame();
 
     this.tmpQuat.copy(camera.quaternion);
     this.tmpRight.set(1, 0, 0).applyQuaternion(this.tmpQuat);
@@ -1672,6 +1742,7 @@ export class EnemyManager {
             e.stunFlashTimer = 0;
             e.staggerDropY = 0;
             e.frozenTimer = 0;
+            e.freezeElapsed = 0;
           }
         }
         this.hideEnemySlot(e, i);
@@ -1694,12 +1765,17 @@ export class EnemyManager {
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
       if (e.stunFlashTimer > 0) e.stunFlashTimer = Math.max(0, e.stunFlashTimer - dt);
+      if (e.chillTimer > 0) e.chillTimer = Math.max(0, e.chillTimer - dt);
 
       const isFrozen = e.frozenTimer > 0;
       if (isFrozen) {
         e.frozenTimer = Math.max(0, e.frozenTimer - dt);
+        e.freezeElapsed += dt;
         e.vx = 0;
         e.vz = 0;
+        if (e.frozenTimer === 0) {
+          e.freezeElapsed = 0;
+        }
       } else {
         // Apply damped knockback physics
         if (e.vx !== 0 || e.vz !== 0) {
@@ -1712,8 +1788,9 @@ export class EnemyManager {
           if (Math.abs(e.vz) < 0.04) e.vz = 0;
         }
 
-        // Run species-specific AI
-        this.updateEnemyAI(e, playerPos, pdx, pdz, dist, dt, elapsedTime);
+        // Run species-specific AI (slowed to 55% speed when chilled by Aegis of Frost)
+        const aiDt = e.chillTimer > 0 ? dt * 0.55 : dt;
+        this.updateEnemyAI(e, playerPos, pdx, pdz, dist, aiDt, elapsedTime);
       }
 
       // Ground or hover height update
@@ -1736,21 +1813,20 @@ export class EnemyManager {
         e.y = groundY;
       }
 
-      // Translucent Crystalline Ice Prison around frozen enemies (0 draw calls when none frozen)
-      if (isFrozen) {
-        anyIcePrisonVis = true;
+      // Pooled 5 angled ice crystal shards bursting up around frozen enemy base (0 draw calls when none frozen)
+      if (isFrozen && e.frozenTimer > 0) {
         const isHover = e.type === 'wisp' || e.type === 'sentinel';
-        const prisonY = isHover ? e.y - 1.05 : e.y - 0.05;
-        const prisonR = e.radius * 1.48;
-        const prisonH = isHover ? 2.15 : e.height + 0.42;
-        const thawScale = e.frozenTimer < 0.35 ? clamp(e.frozenTimer / 0.35, 0.25, 1.0) : 1.0;
-        this.dummy.position.set(e.x, prisonY, e.z);
-        this.dummy.rotation.set(0, e.yaw + 0.3, 0);
-        this.dummy.scale.set(prisonR * thawScale, prisonH * thawScale, prisonR * thawScale);
-        this.dummy.updateMatrix();
-        this.icePrisonMesh.setMatrixAt(i, this.dummy.matrix);
-      } else {
-        this.icePrisonMesh.setMatrixAt(i, this.zeroMatrix);
+        const shardBaseY = isHover ? e.y - 0.95 : e.y;
+        this.freezeShards.emitTarget(
+          e.x,
+          shardBaseY,
+          e.z,
+          e.radius,
+          e.height,
+          e.id,
+          e.freezeElapsed,
+          e.frozenTimer
+        );
       }
 
       // Write instanced transforms + hit-flash / frozen / telegraph / Owl cyan stun colors
@@ -1995,10 +2071,7 @@ export class EnemyManager {
     this.flushEnemyMesh(this.sentinelBody, anySentinelVis);
     this.flushEnemyMesh(this.sentinelAura, anySentinelVis);
 
-    this.icePrisonMesh.visible = anyIcePrisonVis;
-    if (anyIcePrisonVis) {
-      this.icePrisonMesh.instanceMatrix.needsUpdate = true;
-    }
+    this.freezeShards.commit();
 
     this.hpBarBg.visible = anyHpBarVis;
     this.hpBarFill.visible = anyHpBarVis;
@@ -2039,7 +2112,6 @@ export class EnemyManager {
       this.sentinelBody.setMatrixAt(e.typeSlot, this.zeroMatrix);
       this.sentinelAura.setMatrixAt(e.typeSlot, this.zeroMatrix);
     }
-    this.icePrisonMesh.setMatrixAt(globalIdx, this.zeroMatrix);
     this.hpBarBg.setMatrixAt(globalIdx, this.zeroMatrix);
     this.hpBarFill.setMatrixAt(globalIdx, this.zeroMatrix);
   }
@@ -2433,7 +2505,9 @@ export class EnemyManager {
         continue;
       }
 
-      const baseArrowDmg = Math.round((a.charged ? 44 : 22) * this.meleeDamageMultiplier);
+      const baseArrowDmg = Math.round(
+        (a.charged ? 44 : 22) * this.meleeDamageMultiplier * this.bowDamageMultiplier
+      );
 
       // External boss & Phase 2 Shield Crystal snipe check!
       if (this.hooks?.onCheckExternalArrowHit?.(a.x, a.y, a.z, baseArrowDmg, a.charged)) {

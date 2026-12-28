@@ -1,5 +1,8 @@
 export type SaveSlotId = 1 | 2 | 3;
 
+export const SHRINE_STORAGE_KEY = 'windcrest_shrines_v1';
+export const PRE_V130_BACKUP_KEY = 'windcrest_pre_v130_backup_v1';
+
 export const PROGRESS_STORAGE_KEYS: readonly string[] = [
   'windcrest_collected_shards_v1',
   'windcrest_quests_v1',
@@ -15,6 +18,7 @@ export const PROGRESS_STORAGE_KEYS: readonly string[] = [
   'windcrest_parkour_trials_v1',
   'windcrest_active_weapon_v1',
   'windcrest_watchtower_beacon_v1',
+  SHRINE_STORAGE_KEY,
 ];
 
 const SLOT_KEY_PREFIX = 'windcrest_save_slot_';
@@ -69,6 +73,7 @@ export class SaveManager {
   private pendingPlaytimeSeconds = 0;
 
   constructor() {
+    this.ensurePreV130Backup();
     this.migrateLegacyIfNeeded();
     this.activeSlot = this.readActiveSlotId();
     this.hydratedSlot = this.activeSlot;
@@ -319,7 +324,7 @@ export class SaveManager {
         // Use default
       }
 
-      // Parse Hearts (5 base + vitality tier)
+      // Parse Hearts (5 base + vitality tier + optional Aegis of Frost relic bonus)
       let hearts = 5;
       try {
         const upgRaw = data['windcrest_upgrades_v1'];
@@ -327,6 +332,13 @@ export class SaveManager {
           const upg = JSON.parse(upgRaw) as { vitality?: number };
           if (typeof upg.vitality === 'number' && Number.isFinite(upg.vitality)) {
             hearts = 5 + Math.max(0, Math.min(3, Math.floor(upg.vitality)));
+          }
+        }
+        const shrineRaw = data[SHRINE_STORAGE_KEY];
+        if (shrineRaw) {
+          const sh = JSON.parse(shrineRaw) as { shrines?: { endless_frost?: { relicClaimed?: boolean } } };
+          if (sh?.shrines?.endless_frost?.relicClaimed) {
+            hearts = Math.min(9, hearts + 1);
           }
         }
       } catch {
@@ -346,6 +358,32 @@ export class SaveManager {
         updatedAt: rec.updatedAt,
       };
     });
+  }
+
+  private ensurePreV130Backup(): void {
+    try {
+      if (localStorage.getItem(PRE_V130_BACKUP_KEY) !== null) return;
+      const keys: Record<string, string> = {};
+      let count = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith('windcrest_')) continue;
+        if (k === PRE_V130_BACKUP_KEY || k === SHRINE_STORAGE_KEY) continue;
+        const v = localStorage.getItem(k);
+        if (v !== null) {
+          keys[k] = v;
+          count++;
+        }
+      }
+      if (count > 0) {
+        localStorage.setItem(
+          PRE_V130_BACKUP_KEY,
+          JSON.stringify({ backedUpAt: Date.now(), keys })
+        );
+      }
+    } catch {
+      // Ignore storage errors
+    }
   }
 
   private migrateLegacyIfNeeded(): void {

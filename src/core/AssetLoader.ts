@@ -316,7 +316,7 @@ export function mergeUntexturedSkinnedMeshes(
     color: 0xffffff,
     vertexColors: true,
     roughness: 0.78,
-    metalness: 0.05,
+    metalness: 0.0,
     envMapIntensity: 0.45,
   });
   applyFresnelRim(sharedMat, options.rimStrength ?? 0.85);

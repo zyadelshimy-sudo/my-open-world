@@ -1,0 +1,83 @@
+{
+  "version": "1.3.0-phase2",
+  "viewport": "1280x720",
+  "dpr": 1,
+  "timeOfDay": 0.64,
+  "cameraPoseWatchtowerHero": {
+    "pos": [46, 22.3, -46],
+    "lookAt": [32, 21.3, -68]
+  },
+  "threeVersion": "0.172.0",
+  "texturesLoadMs": 800.6,
+  "watchtowerPerformance": {
+    "calls": 56,
+    "triangles": 95859,
+    "geometries": 102,
+    "textures": 36,
+    "activeChunks": 9,
+    "shadowCasters": 1,
+    "hasEnv": false
+  },
+  "watchtowerBalanced": {
+    "calls": 59,
+    "triangles": 118353,
+    "geometries": 102,
+    "textures": 36,
+    "activeChunks": 11,
+    "shadowCasters": 1,
+    "hasEnv": true
+  },
+  "watchtowerHigh": {
+    "calls": 68,
+    "triangles": 170030,
+    "geometries": 102,
+    "textures": 36,
+    "activeChunks": 25,
+    "shadowCasters": 8,
+    "hasEnv": true
+  },
+  "watchtowerCinematic": {
+    "calls": 82,
+    "triangles": 170044,
+    "geometries": 103,
+    "textures": 49,
+    "activeChunks": 25,
+    "shadowCasters": 8,
+    "hasEnv": true
+  },
+  "explorerSpawnBalanced": {
+    "calls": 53,
+    "triangles": 100806,
+    "geometries": 104,
+    "textures": 37,
+    "activeChunks": 17,
+    "shadowCasters": 1,
+    "hasEnv": true
+  },
+  "frostpeakCinematic": {
+    "calls": 61,
+    "triangles": 127006,
+    "geometries": 103,
+    "textures": 49,
+    "activeChunks": 17,
+    "shadowCasters": 5,
+    "hasEnv": true
+  },
+  "sunstoneCinematic": {
+    "calls": 80,
+    "triangles": 101998,
+    "geometries": 102,
+    "textures": 48,
+    "activeChunks": 25,
+    "shadowCasters": 7,
+    "hasEnv": true
+  },
+  "contextLossRecovery": {
+    "supported": true,
+    "hasEnvAfter": true,
+    "callsAfter": 61,
+    "texturesAfter": 28,
+    "consoleErrors": 0,
+    "glWarnings": 0
+  }
+}

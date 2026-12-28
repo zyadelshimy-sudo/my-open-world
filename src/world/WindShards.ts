@@ -133,7 +133,7 @@ export class WindShards {
 
   private onCollectCallback?: (collected: number, total: number) => void;
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture) {
     this.loadProgress();
 
     // Precompute grounded positions above terrain (or tower deck / sky island / updraft height)
@@ -159,7 +159,7 @@ export class WindShards {
       emissive: 0x35d6c5,
       emissiveIntensity: 1.55,
       roughness: 0.15,
-      metalness: 0.15,
+      metalness: 0.0,
       flatShading: true,
     });
     this.crystals = new THREE.InstancedMesh(crystalGeom, crystalMat, this.total);

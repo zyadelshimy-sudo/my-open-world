@@ -13,6 +13,7 @@ import { WaterEffects } from '../world/WaterEffects';
 import { AudioManager, type SurfaceType } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
 import { CharacterMesh, type WeaponId } from './CharacterMesh';
+import { type ShrinePhysicsEnv } from '../shrines/ShrineTypes';
 
 export const WEAPON_STORAGE_KEY = 'windcrest_active_weapon_v1';
 export const FROST_WAVE_COOLDOWN = 2.5;
@@ -146,9 +147,13 @@ export class PlayerController {
   public staminaRegenDelayBase = 0.35;
   public glideMaxFall = GLIDE_MAX_FALL;
   public upgradeGlideSpeedMultiplier = 1.0;
+  public doubleJumpVelMultiplier = 1.0;
+  public grappleCooldownMultiplier = 1.0;
+  public grappleSpeedMultiplier = 1.0;
+  public bowChargeSpeedMultiplier = 1.0;
   public isRespawning = false;
 
-  private readonly velocity = new THREE.Vector3();
+  public readonly velocity = new THREE.Vector3();
   private facingYaw = Math.PI - 0.34;
   private animPhase = 0;
   private dashTimer = 0;
@@ -229,6 +234,7 @@ export class PlayerController {
   // Pre-allocated scratch objects (zero per-frame allocations)
   private readonly tmpLockPos = new THREE.Vector3();
   private readonly tmpOrigin = new THREE.Vector3();
+  private readonly tmpCarry = new THREE.Vector3();
   private readonly tmpClimbHit: ClimbHitInfo = {
     wallX: 0,
     wallZ: 0,
@@ -243,6 +249,14 @@ export class PlayerController {
     dirX: 0,
     dirZ: 1,
   };
+  public readonly contactShadowState = {
+    visible: true,
+    x: 0,
+    surfaceY: 0,
+    z: 0,
+    diameter: 1.25,
+    strength: 0.72,
+  };
   private combatCallbacks: PlayerCombatCallbacks | null = null;
 
   constructor(scene: THREE.Scene, contactShadowTexture: THREE.Texture) {
@@ -253,9 +267,11 @@ export class PlayerController {
     this.position.set(SPAWN_X, startY, SPAWN_Z);
     this.mesh.root.position.copy(this.position);
     this.mesh.root.rotation.y = this.facingYaw;
-    this.mesh.contactShadow.position.set(SPAWN_X, startY + 0.06, SPAWN_Z);
+    this.mesh.contactShadow.visible = false;
+    this.contactShadowState.x = SPAWN_X;
+    this.contactShadowState.surfaceY = startY;
+    this.contactShadowState.z = SPAWN_Z;
     scene.add(this.mesh.root);
-    scene.add(this.mesh.contactShadow);
     scene.add(this.mesh.plungeShockwave);
   }
 
@@ -329,6 +345,10 @@ export class PlayerController {
     bladeTier: number;
     wingTier: number;
     healDelta?: boolean;
+    doubleJumpVelMultiplier?: number;
+    grappleCooldownMultiplier?: number;
+    grappleSpeedMultiplier?: number;
+    bowChargeSpeedMultiplier?: number;
   }): void {
     const prevMax = this.maxHealth;
     this.maxHealth = opts.maxHearts;
@@ -346,6 +366,10 @@ export class PlayerController {
     this.staminaRegenDelayBase = opts.staminaRegenDelay;
     this.upgradeGlideSpeedMultiplier = opts.glideSpeedMultiplier;
     this.glideMaxFall = opts.glideMaxFall;
+    this.doubleJumpVelMultiplier = opts.doubleJumpVelMultiplier ?? 1.0;
+    this.grappleCooldownMultiplier = opts.grappleCooldownMultiplier ?? 1.0;
+    this.grappleSpeedMultiplier = opts.grappleSpeedMultiplier ?? 1.0;
+    this.bowChargeSpeedMultiplier = opts.bowChargeSpeedMultiplier ?? 1.0;
     this.mesh.setBladeUpgradeTier(opts.bladeTier);
     this.mesh.setGliderWingTier(opts.wingTier);
   }
@@ -469,9 +493,13 @@ export class PlayerController {
     return true;
   }
 
-  public teleportTo(x: number, y: number, z: number): void {
+  public teleportTo(x: number, y: number, z: number, yaw?: number): void {
     this.resetKineticStates();
     this.position.set(x, y + 0.1, z);
+    if (yaw !== undefined) {
+      this.facingYaw = yaw;
+      this.mesh.root.rotation.y = yaw;
+    }
     this.velocity.set(0, 0, 0);
     this.isGrounded = true;
     this.isGliding = false;
@@ -499,8 +527,8 @@ export class PlayerController {
     this.mesh.contactShadow.position.set(x, y + 0.055, z);
   }
 
-  public respawnAt(x: number, y: number, z: number): void {
-    this.teleportTo(x, y, z);
+  public respawnAt(x: number, y: number, z: number, yaw?: number): void {
+    this.teleportTo(x, y, z, yaw);
     this.health = this.maxHealth;
     this.hurtIframeTimer = 1.5;
     this.dodgeIframeTimer = 0;
@@ -614,7 +642,7 @@ export class PlayerController {
   }
 
   private performWindVault(wishX: number, wishZ: number, moveMag: number, audio: AudioManager): void {
-    this.velocity.y = WIND_VAULT_VELOCITY;
+    this.velocity.y = WIND_VAULT_VELOCITY * this.doubleJumpVelMultiplier;
     this.hasDoubleJumped = true;
     this.isGliding = false;
     this.jumpBufferTimer = 0;
@@ -758,22 +786,23 @@ export class PlayerController {
       moveDirZ: number,
       radius: number,
       outHit: ClimbHitInfo
-    ) => boolean
+    ) => boolean,
+    chamberOnly = false
   ): boolean {
     let found = false;
 
-    // 1. Dedicated Grapple-Parkour sculpted wall-run masonry panels & canyon arches
+    // 1. Dedicated Grapple-Parkour / Shrine Chamber wall-run panels
     if (findExtraWallRun && findExtraWallRun(this.position, dirX, dirZ, PLAYER_RADIUS, this.tmpClimbHit)) {
       found = true;
     }
 
     // 2. Chunk stones, boulders, canyon spires & stone ruin pillars/arches
-    if (!found && chunkManager.findWallRunObstacle(this.position, dirX, dirZ, PLAYER_RADIUS, this.tmpClimbHit)) {
+    if (!chamberOnly && !found && chunkManager.findWallRunObstacle(this.position, dirX, dirZ, PLAYER_RADIUS, this.tmpClimbHit)) {
       found = true;
     }
 
     // 3. Watchtower stone shaft flank
-    if (!found) {
+    if (!chamberOnly && !found) {
       const dx = this.position.x - LANDMARK_X;
       const dz = this.position.z - LANDMARK_Z;
       const dist = Math.hypot(dx, dz);
@@ -799,7 +828,7 @@ export class PlayerController {
     }
 
     // 4. Steep terrain cliff faces & Sunstone canyon walls on left or right flank
-    if (!found) {
+    if (!chamberOnly && !found) {
       for (let side = -1; side <= 1; side += 2) {
         // side = -1 -> player left (+dirZ, -dirX); side = +1 -> player right (-dirZ, +dirX)
         const flankX = side === 1 ? -dirZ : dirZ;
@@ -862,7 +891,9 @@ export class PlayerController {
     this.wallRunSide = nx * tz - nz * tx >= 0 ? 1 : -1;
     this.facingYaw = Math.atan2(tx, tz);
     this.velocity.set(tx * WALL_RUN_SPEED, Math.max(this.velocity.y * 0.35, 2.2), tz * WALL_RUN_SPEED);
-    this.position.y = Math.max(this.position.y, getTerrainHeight(this.position.x, this.position.z) + 0.55);
+    if (!chamberOnly) {
+      this.position.y = Math.max(this.position.y, getTerrainHeight(this.position.x, this.position.z) + 0.55);
+    }
     this.combatCallbacks?.onSlideSparks?.(this.position);
     nativeBridge.hapticLight();
     return true;
@@ -891,7 +922,8 @@ export class PlayerController {
       moveDirZ: number,
       radius: number,
       outHit: ClimbHitInfo
-    ) => boolean
+    ) => boolean,
+    shrineEnv?: ShrinePhysicsEnv
   ): void {
     const jumpPressed = input.consumeJump();
     const glideDashPressed = input.consumeGlideOrDash();
@@ -902,6 +934,14 @@ export class PlayerController {
     const grapplePressed = input.consumeGrapple();
     const weaponSwapPressed = input.consumeWeaponSwap();
     const directWeapon = input.consumeDirectWeapon();
+    const activeWallRunFinder = shrineEnv ? shrineEnv.findWallRunWall : findExtraWallRun;
+
+    if (shrineEnv && this.isMounted) {
+      this.isMounted = false;
+      this.isHoverBoosting = false;
+      this.isBridgeGrinding = false;
+      this.hoverBoostTimer = 0;
+    }
 
     if (this.isRespawning) {
       audio.updateHoverboardHum(false, 0, false, false);
@@ -969,7 +1009,7 @@ export class PlayerController {
       this.cycleWeapon(audio);
     }
 
-    if (mountPressed && !this.isMantling && !this.isGrappling) {
+    if (!shrineEnv && mountPressed && !this.isMantling && !this.isGrappling) {
       this.toggleHoverboard(audio);
     }
 
@@ -1039,7 +1079,7 @@ export class PlayerController {
 
       this.grappleStart.copy(this.position);
       const dist = this.grappleStart.distanceTo(this.grappleTarget);
-      this.grappleDuration = clamp(dist / 31.0, 0.24, 0.72);
+      this.grappleDuration = clamp(dist / (31.0 * this.grappleSpeedMultiplier), 0.18, 0.72);
       this.grappleElapsed = 0;
       this.grappleSparkTimer = 0;
       const gdx = this.grappleTarget.x - this.position.x;
@@ -1067,21 +1107,29 @@ export class PlayerController {
         this.combatCallbacks?.onWindBurst?.(this.position, 5);
       }
 
-      const gFloor = Math.max(
-        getTerrainHeight(this.position.x, this.position.z),
-        skyIslands.getFloorHeight(this.position.x, this.position.z, this.position.y),
-        WATER_LEVEL
-      );
+      const gFloor = shrineEnv
+        ? shrineEnv.getFloorHeight(this.position.x, this.position.z, this.position.y)
+        : Math.max(
+            getTerrainHeight(this.position.x, this.position.z),
+            skyIslands.getFloorHeight(this.position.x, this.position.z, this.position.y),
+            WATER_LEVEL
+          );
       this.mesh.root.position.copy(this.position);
       this.mesh.root.rotation.y = this.facingYaw;
-      this.mesh.contactShadow.position.set(this.position.x, gFloor + 0.055, this.position.z);
-      (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
-        clamp(0.62 - Math.max(0, this.position.y - gFloor) * 0.05, 0.06, 0.55);
+      if (gFloor > -500) {
+        this.contactShadowState.visible = true;
+        this.contactShadowState.x = this.position.x;
+        this.contactShadowState.surfaceY = gFloor;
+        this.contactShadowState.z = this.position.z;
+        this.contactShadowState.strength = clamp(0.62 - Math.max(0, this.position.y - gFloor) * 0.05, 0.06, 0.55);
+      } else {
+        this.contactShadowState.visible = false;
+      }
 
       const earlyRelease = jumpPressed && rawT > 0.28;
       if (rawT >= 1.0 || earlyRelease) {
         this.isGrappling = false;
-        this.grappleCooldown = 0.24;
+        this.grappleCooldown = 0.24 * this.grappleCooldownMultiplier;
         this.hasDoubleJumped = false;
         this.airTime = 0.16;
         this.jumpBufferTimer = 0;
@@ -1212,23 +1260,28 @@ export class PlayerController {
         this.position.y += this.velocity.y * dt;
         this.position.z += (this.velocity.z - this.wallRunNormalZ * 1.5) * dt;
 
-        // Keep flush against world & parkour masonry walls
-        chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
-        watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
-        biomeLandmarks.resolveCollisions(this.position, PLAYER_RADIUS);
-        skyIslands.resolveCollisions(this.position, PLAYER_RADIUS);
-        if (resolveEnemyCollisions) {
-          resolveEnemyCollisions(this.position, PLAYER_RADIUS);
+        // Keep flush against world & parkour masonry walls (or shrine walls only)
+        if (shrineEnv) {
+          shrineEnv.resolveCollisions(this.position, PLAYER_RADIUS);
+        } else {
+          chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
+          watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
+          biomeLandmarks.resolveCollisions(this.position, PLAYER_RADIUS);
+          skyIslands.resolveCollisions(this.position, PLAYER_RADIUS);
+          if (resolveEnemyCollisions) {
+            resolveEnemyCollisions(this.position, PLAYER_RADIUS);
+          }
         }
 
         // Verify the wall still supports the explorer on their running flank
         let wallStillPresent = false;
         if (
-          findExtraWallRun &&
-          findExtraWallRun(this.position, this.wallRunTanX, this.wallRunTanZ, PLAYER_RADIUS, this.tmpClimbHit)
+          activeWallRunFinder &&
+          activeWallRunFinder(this.position, this.wallRunTanX, this.wallRunTanZ, PLAYER_RADIUS, this.tmpClimbHit)
         ) {
           wallStillPresent = true;
         } else if (
+          !shrineEnv &&
           chunkManager.findWallRunObstacle(
             this.position,
             this.wallRunTanX,
@@ -1238,7 +1291,7 @@ export class PlayerController {
           )
         ) {
           wallStillPresent = true;
-        } else {
+        } else if (!shrineEnv) {
           // Check Watchtower shaft flank or steep cliff flank along -wallRunNormal
           const wtDist = Math.hypot(this.position.x - LANDMARK_X, this.position.z - LANDMARK_Z);
           const wtBaseY = watchtower.worldPosition.y;
@@ -1292,11 +1345,13 @@ export class PlayerController {
           audio.playFootstep('stone', true);
         }
 
-        const gFloor = Math.max(
-          getTerrainHeight(this.position.x, this.position.z),
-          watchtower.getFloorHeight(this.position.x, this.position.z, this.position.y),
-          skyIslands.getFloorHeight(this.position.x, this.position.z, this.position.y)
-        );
+        const gFloor = shrineEnv
+          ? shrineEnv.getFloorHeight(this.position.x, this.position.z, this.position.y)
+          : Math.max(
+              getTerrainHeight(this.position.x, this.position.z),
+              watchtower.getFloorHeight(this.position.x, this.position.z, this.position.y),
+              skyIslands.getFloorHeight(this.position.x, this.position.z, this.position.y)
+            );
 
         if (!wallStillPresent) {
           this.isWallRunning = false;
@@ -1314,9 +1369,15 @@ export class PlayerController {
 
         this.mesh.root.position.copy(this.position);
         this.mesh.root.rotation.y = this.facingYaw;
-        this.mesh.contactShadow.position.set(this.position.x, gFloor + 0.055, this.position.z);
-        (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
-          clamp(0.62 - Math.max(0, this.position.y - gFloor) * 0.08, 0.08, 0.62);
+        if (gFloor > -500) {
+          this.contactShadowState.visible = true;
+          this.contactShadowState.x = this.position.x;
+          this.contactShadowState.surfaceY = gFloor;
+          this.contactShadowState.z = this.position.z;
+          this.contactShadowState.strength = clamp(0.62 - Math.max(0, this.position.y - gFloor) * 0.08, 0.08, 0.62);
+        } else {
+          this.contactShadowState.visible = false;
+        }
         this.mesh.updateAnimation(
           WALL_RUN_SPEED,
           false,
@@ -1726,7 +1787,7 @@ export class PlayerController {
 
       if (this.isBowDrawing) {
         if (input.attackHeld && !attackReleased) {
-          this.bowDrawTimer = Math.min(0.65, this.bowDrawTimer + dt);
+          this.bowDrawTimer = Math.min(0.65, this.bowDrawTimer + dt * this.bowChargeSpeedMultiplier);
           this.bowChargeRatio = clamp(this.bowDrawTimer / 0.42, 0.08, 1.0);
           this.mesh.setBowChargeProgress(this.bowChargeRatio);
 
@@ -1965,12 +2026,14 @@ export class PlayerController {
     this.velocity.x = damp(this.velocity.x, targetVx, accel, dt);
     this.velocity.z = damp(this.velocity.z, targetVz, accel, dt);
 
-    // Thermal updraft lift ascending Frostpeak Summit + Skybound Archipelago + Watchtower Boss Arena
-    const updraft = Math.max(
-      biomeLandmarks.getUpdraftLift(this.position),
-      skyIslands.getUpdraftLift(this.position),
-      extraUpdraftLift
-    );
+    // Thermal updraft lift (chamber-only when inside a Shrine)
+    const updraft = shrineEnv
+      ? shrineEnv.getUpdraftLift(this.position)
+      : Math.max(
+          biomeLandmarks.getUpdraftLift(this.position),
+          skyIslands.getUpdraftLift(this.position),
+          extraUpdraftLift
+        );
     const inUpdraft = updraft > 0 && !this.isDiveAttacking;
     if (inUpdraft && !this.wasInUpdraft) {
       nativeBridge.hapticMedium();
@@ -1986,6 +2049,12 @@ export class PlayerController {
       this.velocity.y = Math.max(this.glideMaxFall, this.velocity.y + GLIDE_GRAVITY * dt);
     } else {
       this.velocity.y += GRAVITY * dt;
+    }
+
+    if (shrineEnv && this.isGrounded) {
+      this.tmpCarry.set(0, 0, 0);
+      shrineEnv.getCarryDelta(this.position, dt, this.tmpCarry);
+      this.position.add(this.tmpCarry);
     }
 
     this.position.x += this.velocity.x * dt;
@@ -2012,10 +2081,18 @@ export class PlayerController {
       moveMag > 0.25 &&
       (!this.isGrounded || input.sprinting || curHorizSpeed > 5.0)
     ) {
-      startedWallRun = this.tryStartWallRun(dirX, dirZ, chunkManager, watchtower, findExtraWallRun);
+      startedWallRun = this.tryStartWallRun(
+        dirX,
+        dirZ,
+        chunkManager,
+        watchtower,
+        activeWallRunFinder,
+        Boolean(shrineEnv)
+      );
     }
 
     if (
+      !shrineEnv &&
       !startedWallRun &&
       !this.isMounted &&
       this.climbCooldown <= 0 &&
@@ -2068,39 +2145,54 @@ export class PlayerController {
       }
     }
 
-    // Smooth circle-vs-circle pushback against world props, tower walls, NPCs, landmarks, puzzles, sky pillars & enemies
-    chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
-    watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
-    campNpcs.resolveCollisions(this.position, PLAYER_RADIUS);
-    biomeLandmarks.resolveCollisions(this.position, PLAYER_RADIUS);
-    landmarkPuzzles.resolveCollisions(this.position, PLAYER_RADIUS);
-    skyIslands.resolveCollisions(this.position, PLAYER_RADIUS);
-    if (resolveEnemyCollisions && !this.isDodgeRolling) {
-      resolveEnemyCollisions(this.position, PLAYER_RADIUS);
+    // Smooth circle-vs-circle pushback against world props (or chamber walls/pillars only)
+    let terrainY = -9999;
+    let towerFloorY = -9999;
+    let climbableFloorY = -9999;
+    let skyFloorY = -9999;
+    let baseSurfaceY = -9999;
+    let floorY = -9999;
+    let overWater = false;
+    let onStone = true;
+
+    if (shrineEnv) {
+      shrineEnv.resolveCollisions(this.position, PLAYER_RADIUS);
+      baseSurfaceY = shrineEnv.getFloorHeight(this.position.x, this.position.z, this.position.y);
+      floorY = baseSurfaceY;
+    } else {
+      chunkManager.resolveCircleCollisions(this.position, PLAYER_RADIUS);
+      watchtower.resolveHorizontalCollision(this.position, PLAYER_RADIUS);
+      campNpcs.resolveCollisions(this.position, PLAYER_RADIUS);
+      biomeLandmarks.resolveCollisions(this.position, PLAYER_RADIUS);
+      landmarkPuzzles.resolveCollisions(this.position, PLAYER_RADIUS);
+      skyIslands.resolveCollisions(this.position, PLAYER_RADIUS);
+      if (resolveEnemyCollisions && !this.isDodgeRolling) {
+        resolveEnemyCollisions(this.position, PLAYER_RADIUS);
+      }
+
+      terrainY = getTerrainHeight(this.position.x, this.position.z);
+      towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z, this.position.y);
+      climbableFloorY = chunkManager.getClimbableFloorY(this.position.x, this.position.z, this.position.y);
+      skyFloorY = skyIslands.getFloorHeight(this.position.x, this.position.z, this.position.y);
+      baseSurfaceY = Math.max(terrainY, towerFloorY, climbableFloorY, skyFloorY);
+      floorY = this.isMounted
+        ? Math.max(baseSurfaceY, WATER_LEVEL) + HOVER_HEIGHT
+        : Math.max(baseSurfaceY, WATER_LEVEL - 0.55);
+
+      overWater =
+        terrainY < WATER_LEVEL + 0.14 &&
+        towerFloorY < -1000 &&
+        climbableFloorY < -1000 &&
+        skyFloorY < -1000;
+      onStone =
+        towerFloorY >= terrainY - 0.1 ||
+        climbableFloorY >= terrainY - 0.1 ||
+        skyFloorY >= terrainY - 0.1;
     }
-
-    const terrainY = getTerrainHeight(this.position.x, this.position.z);
-    const towerFloorY = watchtower.getFloorHeight(this.position.x, this.position.z, this.position.y);
-    const climbableFloorY = chunkManager.getClimbableFloorY(this.position.x, this.position.z, this.position.y);
-    const skyFloorY = skyIslands.getFloorHeight(this.position.x, this.position.z, this.position.y);
-    const baseSurfaceY = Math.max(terrainY, towerFloorY, climbableFloorY, skyFloorY);
-    const floorY = this.isMounted
-      ? Math.max(baseSurfaceY, WATER_LEVEL) + HOVER_HEIGHT
-      : Math.max(baseSurfaceY, WATER_LEVEL - 0.55);
-
-    const overWater =
-      terrainY < WATER_LEVEL + 0.14 &&
-      towerFloorY < -1000 &&
-      climbableFloorY < -1000 &&
-      skyFloorY < -1000;
-    const onStone =
-      towerFloorY >= terrainY - 0.1 ||
-      climbableFloorY >= terrainY - 0.1 ||
-      skyFloorY >= terrainY - 0.1;
 
     const prevFallSpeed = -this.velocity.y;
     const snapTolerance = this.isMounted ? 0.72 : 0.55;
-    if (this.position.y <= floorY + 0.06 && this.velocity.y <= 0) {
+    if (this.position.y <= floorY + 0.06 && this.velocity.y <= 0 && floorY > -500) {
       if (this.isMounted) {
         this.position.y = damp(this.position.y, floorY, 22, dt);
         if (this.position.y < floorY - 0.12) this.position.y = floorY - 0.12;
@@ -2136,7 +2228,7 @@ export class PlayerController {
         this.combatCallbacks?.onDiveLand(this.position);
       }
     } else {
-      if (this.isGrounded && this.position.y - floorY < snapTolerance && this.velocity.y <= 0) {
+      if (this.isGrounded && floorY > -500 && this.position.y - floorY < snapTolerance && this.velocity.y <= 0) {
         this.position.y = this.isMounted ? damp(this.position.y, floorY, 18, dt) : floorY;
         this.velocity.y = 0;
       } else {
@@ -2160,15 +2252,20 @@ export class PlayerController {
     }
 
     const shadowSurfaceY = this.isMounted ? Math.max(baseSurfaceY, WATER_LEVEL) : floorY;
-    const heightAboveFloor = Math.max(0, this.position.y - shadowSurfaceY);
-    const showContactShadow = !this.realtimeShadowsEnabled || !this.isGrounded || this.isMounted;
-    this.mesh.contactShadow.visible = showContactShadow;
-    if (showContactShadow) {
+    if (shadowSurfaceY > -500) {
+      const heightAboveFloor = Math.max(0, this.position.y - shadowSurfaceY);
+      const showContactShadow = !this.realtimeShadowsEnabled || !this.isGrounded || this.isMounted;
+      this.contactShadowState.visible = showContactShadow || this.isGrounded;
       const shadowScale = clamp(1.0 - heightAboveFloor * 0.08, 0.35, 1.0);
-      this.mesh.contactShadow.position.set(this.position.x, shadowSurfaceY + 0.055, this.position.z);
-      this.mesh.contactShadow.scale.set(shadowScale, 1, shadowScale);
-      (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
-        clamp(0.72 - heightAboveFloor * 0.075, 0.08, 0.72);
+      this.contactShadowState.x = this.position.x;
+      this.contactShadowState.surfaceY = shadowSurfaceY;
+      this.contactShadowState.z = this.position.z;
+      this.contactShadowState.diameter = 1.25 * shadowScale;
+      this.contactShadowState.strength = showContactShadow
+        ? clamp(0.95 - heightAboveFloor * 0.09, 0.22, 0.95)
+        : 0.45;
+    } else {
+      this.contactShadowState.visible = false;
     }
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);

@@ -3,10 +3,23 @@ import { createSeededRng } from '../core/MathUtils';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { type SubMeshPart } from '../core/AssetLoader';
 import { createGrassMaterial } from '../shaders/grassShader';
-import { FOG_COLOR, FOG_DENSITY, FOG_DENSITY_PERFORMANCE, SUN_DIRECTION } from '../core/Engine';
+import {
+  ATMOSPHERE_GRADE_UNIFORMS,
+  LINEAR_GRADE_FUNC_GLSL,
+  applyHeightFogAndGrade,
+} from '../shaders/atmosphereGrade';
+import {
+  FOG_COLOR,
+  FOG_DENSITY,
+  FOG_DENSITY_PERFORMANCE,
+  SUN_DIRECTION,
+  type GraphicsQuality,
+} from '../core/Engine';
 import { freezeStaticObject } from '../core/GeometryMerge';
+import { smoothstep } from '../core/MathUtils';
 import {
   getBiomeAt,
+  getBiomeWeights,
   getTerrainHeight,
   getTerrainSlope,
   getTrailFactor,
@@ -161,9 +174,21 @@ const POOL_KINDS: readonly SculptedPoolKind[] = [
  * - Hot-swaps procedural fallbacks for bundled CC0 `.glb` submeshes seamlessly.
  */
 export class ChunkManager {
-  private readonly scene: THREE.Scene;
+  private readonly scene: THREE.Object3D;
   private readonly terrainMaterialStandard: THREE.MeshStandardMaterial;
   private readonly terrainMaterialLambert: THREE.MeshLambertMaterial;
+  private readonly terrainCombinedGeom: THREE.BufferGeometry;
+  private readonly terrainMergedMesh: THREE.Mesh;
+  private readonly terrainVertsPerChunk: number;
+  private readonly terrainPosArr: Float32Array;
+  private readonly terrainNormArr: Float32Array;
+  private readonly terrainColArr: Float32Array;
+  private readonly terrainWeightArr: Float32Array;
+  private readonly terrainPosAttr: THREE.BufferAttribute;
+  private readonly terrainNormAttr: THREE.BufferAttribute;
+  private readonly terrainColAttr: THREE.BufferAttribute;
+  private readonly terrainWeightAttr: THREE.BufferAttribute;
+  private readonly biomeWeightsScratch = { emerald: 1, sunstone: 0, frostpeak: 0 };
   private useLightweightMaterials = false;
   private treeCastShadows = false;
   private readonly poolMaterialPairs = new Map<
@@ -235,60 +260,334 @@ export class ChunkManager {
   private lastCenterCz = Number.NaN;
   private activeGridRadius = CHUNK_GRID_RADIUS;
 
-  constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
+  constructor(scene: THREE.Object3D, textures: ProceduralTextureSet) {
     this.scene = scene;
 
+    // WebGL2 DataArrayTexture PBR terrain splatting: layers [0=grass, 1=dirt, 2=sand, 3=cliffRock, 4=snow]
     this.terrainMaterialStandard = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      map: textures.terrainDetailMap,
-      bumpMap: textures.terrainBump,
-      bumpScale: 0.09,
-      roughness: 0.92,
+      roughness: 1.0,
       metalness: 0.0,
+      envMapIntensity: 0.55,
     });
+    this.terrainMaterialStandard.customProgramCacheKey = () => 'windcrest_terrain_array_pbr_v1';
+    this.terrainMaterialStandard.onBeforeCompile = (shader) => {
+      shader.uniforms.uGroundAlbedoArray = { value: textures.groundAlbedoArray };
+      shader.uniforms.uGroundNormalArray = { value: textures.groundNormalArray };
+      shader.uniforms.uGroundAoRoughArray = { value: textures.groundAoRoughArray };
+      shader.uniforms.uFogBaseY = ATMOSPHERE_GRADE_UNIFORMS.uFogBaseY;
+      shader.uniforms.uFogHeightFalloff = ATMOSPHERE_GRADE_UNIFORMS.uFogHeightFalloff;
+      shader.uniforms.uHeightFogStrength = ATMOSPHERE_GRADE_UNIFORMS.uHeightFogStrength;
+      shader.uniforms.uLinearFogColor = ATMOSPHERE_GRADE_UNIFORMS.uLinearFogColor;
+      shader.uniforms.uGradeShadowTint = ATMOSPHERE_GRADE_UNIFORMS.uGradeShadowTint;
+      shader.uniforms.uGradeHighlightTint = ATMOSPHERE_GRADE_UNIFORMS.uGradeHighlightTint;
+      shader.uniforms.uGradeStrength = ATMOSPHERE_GRADE_UNIFORMS.uGradeStrength;
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          attribute vec4 aTerrainWeights;
+          varying vec4 vTerrainWeights;
+          varying vec3 vTerrainWorldPos;
+          varying vec3 vTerrainViewT;
+          varying vec3 vTerrainViewB;
+          `
+        )
+        .replace(
+          '#include <worldpos_vertex>',
+          /* glsl */ `
+          #include <worldpos_vertex>
+          vTerrainWeights = aTerrainWeights;
+          vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vec3 _refUp = abs(normal.z) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+          vec3 _wt = normalize(cross(_refUp, normal));
+          vec3 _wb = normalize(cross(normal, _wt));
+          vTerrainViewT = normalize(normalMatrix * _wt);
+          vTerrainViewB = normalize(normalMatrix * _wb);
+          `
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          uniform highp sampler2DArray uGroundAlbedoArray;
+          uniform highp sampler2DArray uGroundNormalArray;
+          uniform highp sampler2DArray uGroundAoRoughArray;
+          uniform float uFogBaseY;
+          uniform float uFogHeightFalloff;
+          uniform float uHeightFogStrength;
+          uniform vec3 uLinearFogColor;
+          varying vec4 vTerrainWeights;
+          varying vec3 vTerrainWorldPos;
+          varying vec3 vTerrainViewT;
+          varying vec3 vTerrainViewB;
+          ${LINEAR_GRADE_FUNC_GLSL}
+          `
+        )
+        .replace(
+          '#include <map_fragment>',
+          /* glsl */ `
+          vec2 _tUv1 = vTerrainWorldPos.xz * 0.145;
+          vec2 _tUv2 = mat2(0.8, -0.6, 0.6, 0.8) * (vTerrainWorldPos.xz * 0.041);
+          float _tBlend = smoothstep(0.25, 0.75, sin(vTerrainWorldPos.x * 0.055) * cos(vTerrainWorldPos.z * 0.055) * 0.5 + 0.5);
+
+          float _wDirt = vTerrainWeights.x;
+          float _wSand = vTerrainWeights.y;
+          float _wRock = vTerrainWeights.z;
+          float _wSnow = vTerrainWeights.w;
+          float _wGrass = max(0.0, 1.0 - (_wDirt + _wSand + _wRock + _wSnow));
+          float _wSum = max(0.001, _wGrass + _wDirt + _wSand + _wRock + _wSnow);
+          _wGrass /= _wSum; _wDirt /= _wSum; _wSand /= _wSum; _wRock /= _wSum; _wSnow /= _wSum;
+
+          vec3 _alb = vec3(0.0);
+          vec3 _nrm = vec3(0.0);
+          vec2 _aor = vec2(0.0);
+
+          if (_wGrass > 0.01) {
+            vec3 _a = mix(texture(uGroundAlbedoArray, vec3(_tUv1, 0.0)).rgb, texture(uGroundAlbedoArray, vec3(_tUv2, 0.0)).rgb, _tBlend * 0.35);
+            _alb += _a * _wGrass;
+            _nrm += texture(uGroundNormalArray, vec3(_tUv1, 0.0)).xyz * _wGrass;
+            _aor += texture(uGroundAoRoughArray, vec3(_tUv1, 0.0)).rg * _wGrass;
+          }
+          if (_wDirt > 0.01) {
+            vec3 _a = mix(texture(uGroundAlbedoArray, vec3(_tUv1, 1.0)).rgb, texture(uGroundAlbedoArray, vec3(_tUv2, 1.0)).rgb, _tBlend * 0.3);
+            _alb += _a * _wDirt;
+            _nrm += texture(uGroundNormalArray, vec3(_tUv1, 1.0)).xyz * _wDirt;
+            _aor += texture(uGroundAoRoughArray, vec3(_tUv1, 1.0)).rg * _wDirt;
+          }
+          if (_wSand > 0.01) {
+            vec3 _a = mix(texture(uGroundAlbedoArray, vec3(_tUv1, 2.0)).rgb, texture(uGroundAlbedoArray, vec3(_tUv2, 2.0)).rgb, _tBlend * 0.35);
+            _alb += _a * _wSand;
+            _nrm += texture(uGroundNormalArray, vec3(_tUv1, 2.0)).xyz * _wSand;
+            _aor += texture(uGroundAoRoughArray, vec3(_tUv1, 2.0)).rg * _wSand;
+          }
+          if (_wRock > 0.01) {
+            vec2 _rUv = vTerrainWorldPos.xz * 0.11 + vec2(0.0, vTerrainWorldPos.y * 0.09);
+            vec3 _a = mix(texture(uGroundAlbedoArray, vec3(_rUv, 3.0)).rgb, texture(uGroundAlbedoArray, vec3(_tUv2, 3.0)).rgb, _tBlend * 0.3);
+            _alb += _a * _wRock;
+            _nrm += texture(uGroundNormalArray, vec3(_rUv, 3.0)).xyz * _wRock;
+            _aor += texture(uGroundAoRoughArray, vec3(_rUv, 3.0)).rg * _wRock;
+          }
+          if (_wSnow > 0.01) {
+            vec3 _a = mix(texture(uGroundAlbedoArray, vec3(_tUv1, 4.0)).rgb, texture(uGroundAlbedoArray, vec3(_tUv2, 4.0)).rgb, _tBlend * 0.25);
+            _alb += _a * _wSnow;
+            _nrm += texture(uGroundNormalArray, vec3(_tUv1, 4.0)).xyz * _wSnow;
+            _aor += texture(uGroundAoRoughArray, vec3(_tUv1, 4.0)).rg * _wSnow;
+          }
+
+          // Luminance-normalized hue tint so cliff rock stays dry stone instead of dark wet brown
+          vec3 _vc = max(diffuseColor.rgb, vec3(0.02));
+          float _vcLuma = max(0.22, dot(_vc, vec3(0.2126, 0.7152, 0.0722)));
+          vec3 _hueTint = mix(vec3(1.0), (_vc / _vcLuma) * 0.92, 0.42);
+          float _macroMod = 0.91 + 0.16 * (sin(vTerrainWorldPos.x * 0.031 + vTerrainWorldPos.z * 0.027) * 0.5 + 0.5);
+          diffuseColor.rgb = min(_alb * _hueTint * _macroMod, vec3(0.78));
+          vec3 _wcTerrainNrm = _nrm * 2.0 - 1.0;
+          float _wcTerrainAO = _aor.x;
+          float _wcTerrainRough = _aor.y;
+          `
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          /* glsl */ `
+          {
+            vec3 _nVec = normalize(
+              normalize(vTerrainViewT) * (_wcTerrainNrm.x * 0.95) +
+              normalize(vTerrainViewB) * (_wcTerrainNrm.y * 0.95) +
+              normal * max(0.35, _wcTerrainNrm.z)
+            );
+            normal = _nVec;
+          }
+          `
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          /* glsl */ `
+          float roughnessFactor = clamp(roughness * _wcTerrainRough, 0.72, 0.98);
+          `
+        )
+        .replace(
+          '#include <aomap_fragment>',
+          /* glsl */ `
+          {
+            float _tAO = mix(1.0, _wcTerrainAO, 0.85);
+            reflectedLight.indirectDiffuse *= _tAO;
+          }
+          `
+        )
+        .replace(
+          '#include <tonemapping_fragment>',
+          /* glsl */ `
+          #ifdef USE_FOG
+            #ifdef FOG_EXP2
+              float _baseFog = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+            #else
+              float _baseFog = smoothstep( fogNear, fogFar, vFogDepth );
+            #endif
+            float _heightAtten = exp( - max(0.0, vTerrainWorldPos.y - uFogBaseY) * uFogHeightFalloff );
+            float _heightFog = _baseFog * mix(1.0, _heightAtten, uHeightFogStrength);
+            gl_FragColor.rgb = mix( gl_FragColor.rgb, uLinearFogColor, clamp(_heightFog, 0.0, 1.0) );
+          #endif
+          gl_FragColor.rgb = applyWindcrestGrade(gl_FragColor.rgb);
+          #include <tonemapping_fragment>
+          `
+        )
+        .replace(
+          '#include <fog_fragment>',
+          '// height fog applied in linear space before tonemapping'
+        );
+    };
+
     this.terrainMaterialLambert = new THREE.MeshLambertMaterial({
       vertexColors: true,
       map: textures.terrainDetailMap,
     });
+    this.terrainMaterialLambert.customProgramCacheKey = () => 'windcrest_terrain_lambert_linear_fog_v1';
+    this.terrainMaterialLambert.onBeforeCompile = (shader) => {
+      shader.uniforms.uLinearFogColor = ATMOSPHERE_GRADE_UNIFORMS.uLinearFogColor;
+      shader.uniforms.uGradeShadowTint = ATMOSPHERE_GRADE_UNIFORMS.uGradeShadowTint;
+      shader.uniforms.uGradeHighlightTint = ATMOSPHERE_GRADE_UNIFORMS.uGradeHighlightTint;
+      shader.uniforms.uGradeStrength = ATMOSPHERE_GRADE_UNIFORMS.uGradeStrength;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          uniform vec3 uLinearFogColor;
+          ${LINEAR_GRADE_FUNC_GLSL}
+          `
+        )
+        .replace(
+          '#include <tonemapping_fragment>',
+          /* glsl */ `
+          #ifdef USE_FOG
+            #ifdef FOG_EXP2
+              float _lFog = 1.0 - exp( - fogDensity * fogDensity * vFogDepth * vFogDepth );
+            #else
+              float _lFog = smoothstep( fogNear, fogFar, vFogDepth );
+            #endif
+            gl_FragColor.rgb = mix( gl_FragColor.rgb, uLinearFogColor, clamp(_lFog, 0.0, 1.0) );
+          #endif
+          gl_FragColor.rgb = applyWindcrestGrade(gl_FragColor.rgb);
+          #include <tonemapping_fragment>
+          `
+        )
+        .replace(
+          '#include <fog_fragment>',
+          '// fog applied in linear space before tonemapping'
+        );
+    };
+
+    // Slot-pooled single merged terrain mesh (renders all 9/25 active chunks in 1 draw call, zero foreground clipping)
+    const tmpl = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, TERRAIN_SEGMENTS, TERRAIN_SEGMENTS);
+    tmpl.rotateX(-Math.PI / 2);
+    const tmplVerts = tmpl.attributes.position.count;
+    const tmplUv = tmpl.attributes.uv as THREE.BufferAttribute;
+    const tmplIdx = tmpl.index!.array;
+    const idxsPerChunk = tmplIdx.length;
+    this.terrainVertsPerChunk = tmplVerts;
+
+    const totalVerts = MAX_ACTIVE_CHUNKS * tmplVerts;
+    this.terrainPosArr = new Float32Array(totalVerts * 3);
+    this.terrainNormArr = new Float32Array(totalVerts * 3);
+    this.terrainColArr = new Float32Array(totalVerts * 3);
+    this.terrainWeightArr = new Float32Array(totalVerts * 4);
+    const uvArr = new Float32Array(totalVerts * 2);
+    const indexArr = new Uint16Array(MAX_ACTIVE_CHUNKS * idxsPerChunk);
+
+    for (let s = 0; s < MAX_ACTIVE_CHUNKS; s++) {
+      const vBase = s * tmplVerts;
+      for (let i = 0; i < tmplVerts; i++) {
+        this.terrainPosArr[(vBase + i) * 3 + 1] = -999;
+        this.terrainNormArr[(vBase + i) * 3 + 1] = 1;
+        uvArr[(vBase + i) * 2] = tmplUv.getX(i);
+        uvArr[(vBase + i) * 2 + 1] = tmplUv.getY(i);
+      }
+      const iBase = s * idxsPerChunk;
+      for (let i = 0; i < idxsPerChunk; i++) {
+        indexArr[iBase + i] = tmplIdx[i] + vBase;
+      }
+    }
+    tmpl.dispose();
+
+    this.terrainCombinedGeom = new THREE.BufferGeometry();
+    this.terrainPosAttr = new THREE.BufferAttribute(this.terrainPosArr, 3);
+    this.terrainNormAttr = new THREE.BufferAttribute(this.terrainNormArr, 3);
+    this.terrainColAttr = new THREE.BufferAttribute(this.terrainColArr, 3);
+    this.terrainWeightAttr = new THREE.BufferAttribute(this.terrainWeightArr, 4);
+    this.terrainCombinedGeom.setAttribute('position', this.terrainPosAttr);
+    this.terrainCombinedGeom.setAttribute('normal', this.terrainNormAttr);
+    this.terrainCombinedGeom.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    this.terrainCombinedGeom.setAttribute('color', this.terrainColAttr);
+    this.terrainCombinedGeom.setAttribute('aTerrainWeights', this.terrainWeightAttr);
+    this.terrainCombinedGeom.setIndex(new THREE.BufferAttribute(indexArr, 1));
+
+    this.terrainMergedMesh = new THREE.Mesh(
+      this.terrainCombinedGeom,
+      this.useLightweightMaterials ? this.terrainMaterialLambert : this.terrainMaterialStandard
+    );
+    this.terrainMergedMesh.name = 'TerrainMerged';
+    this.terrainMergedMesh.receiveShadow = true;
+    this.terrainMergedMesh.castShadow = false;
+    this.terrainMergedMesh.frustumCulled = false;
+    freezeStaticObject(this.terrainMergedMesh);
+    this.scene.add(this.terrainMergedMesh);
 
     for (let i = MAX_ACTIVE_CHUNKS - 1; i >= 0; i--) {
       this.freeSlots.push(i);
     }
 
     // Lightweight procedural fallback pools (automatically replaced once bundled .glb files finish loading)
-    const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
-    const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, flatShading: true });
-    const snowCanopyMat = new THREE.MeshStandardMaterial({ color: 0xd2e4ec, roughness: 0.86, flatShading: true });
+    const trunkMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.0 });
+    const canopyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, metalness: 0.0, flatShading: true });
+    const snowCanopyMat = new THREE.MeshStandardMaterial({ color: 0xc2d5df, roughness: 0.86, metalness: 0.0, flatShading: true });
     const rockMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.08,
-      roughness: 0.92,
+      map: textures.cliffMap,
+      normalMap: textures.cliffNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      aoMap: textures.cliffAoRough,
+      aoMapIntensity: 0.75,
+      roughnessMap: textures.cliffAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
       flatShading: true,
     });
     const desertRockMat = new THREE.MeshStandardMaterial({
       color: 0xc97448,
-      map: textures.stoneMap,
-      roughness: 0.92,
+      map: textures.sunstoneMap,
+      normalMap: textures.sunstoneNormal,
+      roughnessMap: textures.sunstoneAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
       flatShading: true,
     });
     const iceRockMat = new THREE.MeshStandardMaterial({
-      color: 0xb6cad8,
-      roughness: 0.85,
+      color: 0xb0c6d6,
+      roughness: 0.80,
+      metalness: 0.0,
       flatShading: true,
     });
-    const cactusMat = new THREE.MeshStandardMaterial({ color: 0x4b8d56, roughness: 0.86, flatShading: true });
+    const cactusMat = new THREE.MeshStandardMaterial({ color: 0x4b8d56, roughness: 0.86, metalness: 0.0, flatShading: true });
     const ruinMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.12,
-      roughness: 0.9,
-      metalness: 0.04,
+      normalMap: textures.stoneNormal,
+      aoMap: textures.stoneAoRough,
+      aoMapIntensity: 0.8,
+      roughnessMap: textures.stoneAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
       flatShading: true,
     });
-    const flowerMat = new THREE.MeshStandardMaterial({ roughness: 0.72, flatShading: true });
+    const flowerMat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.0, flatShading: true });
+
+    applyHeightFogAndGrade(rockMat, { groundMoss: true, mossHeight: 1.6 });
+    applyHeightFogAndGrade(desertRockMat, { groundMoss: false });
+    applyHeightFogAndGrade(ruinMat, { groundMoss: true, mossHeight: 2.0 });
 
     const grassShader = createGrassMaterial(SUN_DIRECTION, FOG_COLOR, FOG_DENSITY);
     this.grassUniforms = grassShader.uniforms;
@@ -390,12 +689,15 @@ export class ChunkManager {
     const cobbleMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.05,
-      roughness: 0.9,
-      metalness: 0.02,
+      normalMap: textures.stoneNormal,
+      aoMap: textures.stoneAoRough,
+      aoMapIntensity: 0.75,
+      roughnessMap: textures.stoneAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
       flatShading: true,
     });
+    applyHeightFogAndGrade(cobbleMat, { groundMoss: true, mossHeight: 0.25 });
     const cobblePalette = [
       new THREE.Color(0xe6d4b3),
       new THREE.Color(0xd9c29c),
@@ -832,8 +1134,8 @@ export class ChunkManager {
     const fwdZ = this.lastCullDir.z / fwdLen;
 
     for (const chunk of this.activeChunks.values()) {
-      if (!this.frustum.intersectsSphere(chunk.boundingSphere)) continue;
-
+      const inFrustum = this.frustum.intersectsSphere(chunk.boundingSphere);
+      if (!inFrustum) continue;
       const cdx = chunk.centerX - focusPos.x;
       const cdz = chunk.centerZ - focusPos.z;
       const chunkDistSq = cdx * cdx + cdz * cdz;
@@ -992,6 +1294,7 @@ export class ChunkManager {
     geom.rotateX(-Math.PI / 2);
     const vertCount = geom.attributes.position.count;
     geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(vertCount * 3), 3));
+    geom.setAttribute('aTerrainWeights', new THREE.BufferAttribute(new Float32Array(vertCount * 4), 4));
     return geom;
   }
 
@@ -1007,6 +1310,8 @@ export class ChunkManager {
     const geom = this.acquireTerrainGeometry();
     const pos = geom.attributes.position as THREE.BufferAttribute;
     const col = geom.attributes.color as THREE.BufferAttribute;
+    const weights = geom.attributes.aTerrainWeights as THREE.BufferAttribute;
+    const bw = this.biomeWeightsScratch;
 
     let minH = Infinity;
     let maxH = -Infinity;
@@ -1022,22 +1327,59 @@ export class ChunkManager {
       pos.setY(i, h);
       sampleTerrainColor(worldX, worldZ, h, slope, this.scratchColor);
       col.setXYZ(i, this.scratchColor.r, this.scratchColor.g, this.scratchColor.b);
+
+      // Compute PBR DataArrayTexture layer weights: (dirt, sand, cliffRock, snow); grass = remainder
+      getBiomeWeights(worldX, worldZ, bw);
+      const trail = bw.emerald > 0.35 && h > 1.0 && slope < 0.42 ? getTrailFactor(worldX, worldZ) : 0;
+      let wDirt = trail * 0.92 * bw.emerald;
+      let wSand = (1 - smoothstep(0.8, 2.8, h)) * bw.emerald + bw.sunstone * (1 - smoothstep(0.24, 0.50, slope));
+      let wRock = smoothstep(0.22, 0.52, slope) + bw.emerald * smoothstep(19, 28, h) * 0.65;
+      let wSnow = bw.frostpeak * smoothstep(9, 20, h) * (1 - smoothstep(0.28, 0.56, slope));
+      const sum = wDirt + wSand + wRock + wSnow;
+      if (sum > 1.0) {
+        const inv = 1.0 / sum;
+        wDirt *= inv;
+        wSand *= inv;
+        wRock *= inv;
+        wSnow *= inv;
+      }
+      weights.setXYZW(i, wDirt, wSand, wRock, wSnow);
     }
 
     pos.needsUpdate = true;
     col.needsUpdate = true;
+    weights.needsUpdate = true;
     geom.computeVertexNormals();
     geom.computeBoundingSphere();
 
-    const activeTerrainMat = this.useLightweightMaterials
-      ? this.terrainMaterialLambert
-      : this.terrainMaterialStandard;
-    const mesh = new THREE.Mesh(geom, activeTerrainMat);
-    mesh.position.set(centerX, 0, centerZ);
-    mesh.receiveShadow = true;
-    mesh.castShadow = false;
-    freezeStaticObject(mesh);
-    this.scene.add(mesh);
+    // Write chunk directly into its slot of the single merged terrain mesh (1 draw call for all chunks)
+    const normAttr = geom.attributes.normal as THREE.BufferAttribute;
+    const vBase = slot * this.terrainVertsPerChunk;
+    for (let i = 0; i < pos.count; i++) {
+      const dst3 = (vBase + i) * 3;
+      const dst4 = (vBase + i) * 4;
+      this.terrainPosArr[dst3] = centerX + pos.getX(i);
+      this.terrainPosArr[dst3 + 1] = pos.getY(i);
+      this.terrainPosArr[dst3 + 2] = centerZ + pos.getZ(i);
+      this.terrainNormArr[dst3] = normAttr.getX(i);
+      this.terrainNormArr[dst3 + 1] = normAttr.getY(i);
+      this.terrainNormArr[dst3 + 2] = normAttr.getZ(i);
+      this.terrainColArr[dst3] = col.getX(i);
+      this.terrainColArr[dst3 + 1] = col.getY(i);
+      this.terrainColArr[dst3 + 2] = col.getZ(i);
+      this.terrainWeightArr[dst4] = weights.getX(i);
+      this.terrainWeightArr[dst4 + 1] = weights.getY(i);
+      this.terrainWeightArr[dst4 + 2] = weights.getZ(i);
+      this.terrainWeightArr[dst4 + 3] = weights.getW(i);
+    }
+    this.terrainPosAttr.needsUpdate = true;
+    this.terrainNormAttr.needsUpdate = true;
+    this.terrainColAttr.needsUpdate = true;
+    this.terrainWeightAttr.needsUpdate = true;
+    this.geometryPool.push(geom);
+
+    // Keep lightweight placeholder mesh reference (not added to scene) for ActiveChunk compatibility
+    const mesh = this.terrainMergedMesh;
 
     const colliders: CircleCollider[] = [];
     const { counts, grassCount, flowerCount } = this.populateChunkProps(
@@ -1049,9 +1391,9 @@ export class ChunkManager {
       colliders
     );
 
-    const midY = (minH + maxH) * 0.5 + 3.5;
-    const halfSpanY = (maxH - minH) * 0.5 + 8.0;
-    const sphereRadius = Math.hypot(CHUNK_SIZE * 0.72, halfSpanY) + 6.0;
+    const midY = (minH + maxH) * 0.5 + 3.0;
+    const halfSpanY = (maxH - minH) * 0.5 + 6.0;
+    const sphereRadius = Math.hypot(CHUNK_SIZE * 0.72, halfSpanY) + 4.0;
     const boundingSphere = new THREE.Sphere(new THREE.Vector3(centerX, midY, centerZ), sphereRadius);
 
     this.activeChunks.set(key, {
@@ -1377,11 +1719,18 @@ export class ChunkManager {
   }
 
   private unloadChunk(chunk: ActiveChunk): void {
-    this.scene.remove(chunk.mesh);
-    this.geometryPool.push(chunk.mesh.geometry);
     chunk.colliders.length = 0;
 
     const slot = chunk.slot;
+    const vBase = slot * this.terrainVertsPerChunk;
+    for (let i = 0; i < this.terrainVertsPerChunk; i++) {
+      const dst3 = (vBase + i) * 3;
+      this.terrainPosArr[dst3] = 0;
+      this.terrainPosArr[dst3 + 1] = -999;
+      this.terrainPosArr[dst3 + 2] = 0;
+    }
+    this.terrainPosAttr.needsUpdate = true;
+
     for (let k = 0; k < POOL_KINDS.length; k++) {
       const kind = POOL_KINDS[k];
       this.clearRemainingBucket(kind, slot, 0);
@@ -1402,9 +1751,9 @@ export class ChunkManager {
     this.cullDirty = true;
   }
 
-  public setGraphicsQuality(quality: 'performance' | 'balanced' | 'high'): void {
+  public setGraphicsQuality(quality: GraphicsQuality): void {
     const isPerformance = quality === 'performance';
-    const nextTreeShadows = quality === 'high';
+    const nextTreeShadows = quality === 'high' || quality === 'cinematic';
     if (nextTreeShadows !== this.treeCastShadows) {
       this.treeCastShadows = nextTreeShadows;
       const treeKinds: readonly SculptedPoolKind[] = ['tree', 'oak', 'snow_pine'];
@@ -1427,12 +1776,9 @@ export class ChunkManager {
 
     if (isPerformance !== this.useLightweightMaterials) {
       this.useLightweightMaterials = isPerformance;
-      const nextTerrainMat = isPerformance
+      this.terrainMergedMesh.material = isPerformance
         ? this.terrainMaterialLambert
         : this.terrainMaterialStandard;
-      for (const chunk of this.activeChunks.values()) {
-        chunk.mesh.material = nextTerrainMat;
-      }
       for (const [pool, pair] of this.poolMaterialPairs) {
         pool.material = isPerformance ? pair.lambert : pair.standard;
       }
@@ -1451,6 +1797,11 @@ export class ChunkManager {
 
   public syncFogColor(color: THREE.Color): void {
     this.grassUniforms.uFogColor.value.copy(color);
+  }
+
+  public forceCullRefresh(focusPos: THREE.Vector3, camera: THREE.PerspectiveCamera): void {
+    this.cullDirty = true;
+    this.refreshVisibleInstances(focusPos, camera);
   }
 
   public syncGrassEnvironment(
@@ -1474,11 +1825,9 @@ export class ChunkManager {
   }
 
   public dispose(): void {
-    for (const chunk of this.activeChunks.values()) {
-      this.scene.remove(chunk.mesh);
-      chunk.mesh.geometry.dispose();
-    }
     this.activeChunks.clear();
+    this.scene.remove(this.terrainMergedMesh);
+    this.terrainCombinedGeom.dispose();
     for (const geom of this.geometryPool) geom.dispose();
     this.geometryPool.length = 0;
     this.terrainMaterialStandard.dispose();

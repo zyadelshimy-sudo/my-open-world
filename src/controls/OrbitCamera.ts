@@ -73,6 +73,11 @@ export class OrbitCamera {
   // Photo Mode free-orbit + zoom state
   private photoModeActive = false;
   private photoDistance = 7.8;
+  private floorHeightProvider: ((x: number, z: number) => number) | null = null;
+
+  public setFloorHeightProvider(fn: ((x: number, z: number) => number) | null): void {
+    this.floorHeightProvider = fn;
+  }
 
   public applyLookDelta(dx: number, dy: number): void {
     if (this.victoryOrbitActive || this.titleOrbitActive || this.flyInActive || this.beaconSweepActive) return;
@@ -256,10 +261,14 @@ export class OrbitCamera {
     let camY = target.y + sinPitch * distance;
     let camZ = target.z + cosYaw * cosPitch * distance;
 
-    const groundAtCam = Math.max(getTerrainHeight(camX, camZ), WATER_LEVEL);
+    const groundAtCam = this.floorHeightProvider
+      ? this.floorHeightProvider(camX, camZ)
+      : Math.max(getTerrainHeight(camX, camZ), WATER_LEVEL);
     const midX = (target.x + camX) * 0.5;
     const midZ = (target.z + camZ) * 0.5;
-    const groundAtMid = Math.max(getTerrainHeight(midX, midZ), WATER_LEVEL);
+    const groundAtMid = this.floorHeightProvider
+      ? this.floorHeightProvider(midX, midZ)
+      : Math.max(getTerrainHeight(midX, midZ), WATER_LEVEL);
 
     const minCamY = Math.max(groundAtCam + 0.95, groundAtMid + 0.55);
     if (camY < minCamY) {

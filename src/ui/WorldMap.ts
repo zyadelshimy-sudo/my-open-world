@@ -18,6 +18,17 @@ import { Watchtower } from '../world/Watchtower';
 import { SKY_BRIDGES, SKY_ISLANDS, SKY_SANCTUARY_INDEX } from '../world/SkyIslands';
 import { AudioManager } from '../audio/AudioManager';
 
+export interface ShrineMapSummary {
+  id: string;
+  name: string;
+  biome: BiomeId;
+  x: number;
+  y: number;
+  z: number;
+  discovered: boolean;
+  cleared: boolean;
+}
+
 interface MapLandmark {
   id: string;
   label: string;
@@ -26,6 +37,9 @@ interface MapLandmark {
   z: number;
   biomeRequired?: BiomeId;
   requiresBeacon?: boolean;
+  isShrine?: boolean;
+  shrineDiscovered?: boolean;
+  shrineCleared?: boolean;
   color: string;
 }
 
@@ -38,9 +52,7 @@ const MAP_SIZE = 280;
 /**
  * Toggleable stylized World Map modal showing all 3 biomes color-coded
  * (Emerald Coast, Sunstone Canyon, Frostpeak Summit) with discoverable Fast Travel pins,
- * Wind Shards, and 15 Treasure Chest pins.
- * Activating the Watchtower Summit Beacon unlocks Watchtower Summit Fast Travel
- * and reveals all uncollected Wind Shards and Treasure Chests across the island.
+ * Wind Shards, 15 Treasure Chest pins, and 3 Ancient Challenge Shrine pins.
  * Renders terrain onto an offscreen 2D canvas **once** at startup (0 FPS impact in gameplay).
  */
 export class WorldMap {
@@ -62,8 +74,21 @@ export class WorldMap {
   private readonly onTeleport: (x: number, y: number, z: number) => void;
 
   private readonly landmarks: MapLandmark[];
+  private shrineProvider: (() => ShrineMapSummary[]) | null = null;
+  private fastTravelDisabled = false;
   private selectedLandmark: MapLandmark | null = null;
   private open = false;
+
+  public setShrineProvider(provider: () => ShrineMapSummary[]): void {
+    this.shrineProvider = provider;
+  }
+
+  public setFastTravelDisabled(disabled: boolean): void {
+    this.fastTravelDisabled = disabled;
+    if (disabled && this.travelBtn) {
+      this.travelBtn.hidden = true;
+    }
+  }
 
   constructor(
     windShards: WindShards,
@@ -263,6 +288,21 @@ export class WorldMap {
     return true;
   }
 
+  private getShrineLandmarks(): MapLandmark[] {
+    if (!this.shrineProvider) return [];
+    return this.shrineProvider().map((s) => ({
+      id: `shrine-${s.id}`,
+      label: s.cleared ? `${s.name} ✓` : s.name,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      isShrine: true,
+      shrineDiscovered: s.discovered,
+      shrineCleared: s.cleared,
+      color: s.cleared ? '#67f59c' : s.biome === 'sunstone' ? '#ffd25c' : s.biome === 'frostpeak' ? '#7de4ff' : '#4ef5e6',
+    }));
+  }
+
   private handleCanvasTap(e: MouseEvent): void {
     const rect = this.canvas.getBoundingClientRect();
     const scaleX = MAP_SIZE / rect.width;
@@ -272,8 +312,13 @@ export class WorldMap {
 
     let best: MapLandmark | null = null;
     let bestDist = 26;
-    for (const lm of this.landmarks) {
-      if (!this.isLandmarkUnlocked(lm)) continue;
+    const allPins = [...this.landmarks, ...this.getShrineLandmarks()];
+    for (const lm of allPins) {
+      if (lm.isShrine) {
+        if (!lm.shrineDiscovered) continue;
+      } else if (!this.isLandmarkUnlocked(lm)) {
+        continue;
+      }
       const [lx, ly] = this.worldToMap(lm.x, lm.z);
       const d = Math.hypot(cx - lx, cy - ly);
       if (d < bestDist) {
@@ -284,19 +329,23 @@ export class WorldMap {
 
     this.selectedLandmark = best;
     if (best) {
-      this.selectedLabelEl.textContent = best.label;
-      this.travelBtn.hidden = false;
+      this.selectedLabelEl.textContent = this.fastTravelDisabled
+        ? `${best.label} (Exit Shrine to travel)`
+        : best.label;
+      this.travelBtn.hidden = this.fastTravelDisabled;
       this.audio.playDialogueBlip(false);
     } else {
-      this.selectedLabelEl.textContent = this.watchtower.isBeaconActivated()
-        ? 'Tap a landmark pin to Fast Travel'
-        : 'Sync Watchtower Beacon to reveal shards & Summit travel';
+      this.selectedLabelEl.textContent = this.fastTravelDisabled
+        ? 'Exit the Shrine to Fast Travel'
+        : this.watchtower.isBeaconActivated()
+          ? 'Tap a landmark or Shrine pin to Fast Travel'
+          : 'Sync Watchtower Beacon to reveal shards & Summit travel';
       this.travelBtn.hidden = true;
     }
   }
 
   private performFastTravel(): void {
-    if (!this.selectedLandmark) return;
+    if (!this.selectedLandmark || this.fastTravelDisabled) return;
     const target = this.selectedLandmark;
     this.audio.playFastTravel();
     this.setOpen(false);
@@ -408,6 +457,42 @@ export class WorldMap {
       ctx.lineWidth = isSelected ? 2.5 : 1.5;
       ctx.fillRect(-sz / 2, -sz / 2, sz, sz);
       ctx.strokeRect(-sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+    }
+
+    // Draw Ancient Challenge Shrine pins (dimmed until discovered, glowing diamond S, green ✓ when cleared)
+    const shrines = this.getShrineLandmarks();
+    for (const sm of shrines) {
+      const [lx, ly] = this.worldToMap(sm.x, sm.z);
+      const isSelected = this.selectedLandmark?.id === sm.id;
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.save();
+      ctx.rotate(Math.PI / 4);
+      const sz = isSelected ? 12.5 : 10.5;
+      ctx.fillStyle = sm.shrineDiscovered ? sm.color : 'rgba(20, 32, 46, 0.72)';
+      ctx.strokeStyle = isSelected ? '#ffffff' : sm.shrineDiscovered ? '#eaffff' : 'rgba(130, 210, 225, 0.5)';
+      ctx.lineWidth = isSelected ? 2.5 : 1.6;
+      ctx.fillRect(-sz / 2, -sz / 2, sz, sz);
+      ctx.strokeRect(-sz / 2, -sz / 2, sz, sz);
+      ctx.restore();
+      ctx.font = 'bold 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = sm.shrineDiscovered ? '#071a26' : 'rgba(190, 235, 245, 0.7)';
+      ctx.fillText('S', 0, 0.5);
+      if (sm.shrineCleared) {
+        ctx.beginPath();
+        ctx.arc(6.5, -6.5, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#22c55e';
+        ctx.fill();
+        ctx.strokeStyle = '#071a26';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.font = 'bold 6.5px sans-serif';
+        ctx.fillStyle = '#041a0d';
+        ctx.fillText('✓', 6.5, -6.0);
+      }
       ctx.restore();
     }
 

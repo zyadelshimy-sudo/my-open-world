@@ -40,7 +40,7 @@ export class SunShafts {
   private readonly dayGold = new THREE.Color(0xfff0c4);
   private readonly goldenHourAmber = new THREE.Color(0xffc970);
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Object3D) {
     const wtGroundY = getTerrainHeight(LANDMARK_X, LANDMARK_Z);
     const stairFwdX = Math.sin(WATCHTOWER_STAIR_ANGLE);
     const stairFwdZ = Math.cos(WATCHTOWER_STAIR_ANGLE);
@@ -176,6 +176,6 @@ export class SunShafts {
       1 - Math.min(Math.abs(timeOfDay - 0.64), Math.abs(timeOfDay - 0.26)) / 0.22
     );
     this.uniforms.uColor.value.copy(this.dayGold).lerp(this.goldenHourAmber, goldenWarmth);
-    this.uniforms.uOpacity.value = dayFactor * (0.095 + goldenWarmth * 0.032);
+    this.uniforms.uOpacity.value = dayFactor * (0.042 + goldenWarmth * 0.025);
   }
 }

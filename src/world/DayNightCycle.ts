@@ -5,6 +5,11 @@ import { FRESNEL_RIM_UNIFORMS } from '../shaders/fresnelRim';
 
 const CYCLE_DURATION_SECONDS = 240; // ~4 minutes per full day-night cycle
 
+export const MIDDAY_EXPOSURE = 1.04;
+export const GOLDEN_EXPOSURE = 1.06;
+export const TWILIGHT_EXPOSURE = 1.18;
+export const NIGHT_EXPOSURE = 1.26;
+
 interface TimeKeyframe {
   t: number; // [0..1]: 0=midnight, 0.25=dawn, 0.5=midday, 0.64=golden hour, 0.78=twilight, 1=midnight
   nadir: THREE.Color;
@@ -44,13 +49,13 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     // Dawn (Rose-Apricot Morning)
     t: 0.24,
     nadir: new THREE.Color(0x9c887f),
-    horizon: new THREE.Color(0xffcba6),
-    midSky: new THREE.Color(0x80bce8),
-    zenith: new THREE.Color(0x2c62b5),
-    sunGlow: new THREE.Color(0xffbe7d),
-    sunColor: new THREE.Color(0xffd5a0),
+    horizon: new THREE.Color(0xf2ae82),
+    midSky: new THREE.Color(0x599ed8),
+    zenith: new THREE.Color(0x1f4f9e),
+    sunGlow: new THREE.Color(0xffae66),
+    sunColor: new THREE.Color(0xffd094),
     sunIntensity: 2.05,
-    hemiSky: new THREE.Color(0xa0cef8),
+    hemiSky: new THREE.Color(0x94c4f0),
     hemiGround: new THREE.Color(0xba906e),
     hemiIntensity: 1.38,
     rimColor: new THREE.Color(0xffe1ba),
@@ -58,36 +63,36 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
     nightFactor: 0.12,
   },
   {
-    // Midday (Vibrant Genshin/BotW Azure Sky)
+    // Midday (Vibrant Crisp Azure Sky)
     t: 0.48,
-    nadir: new THREE.Color(0xc2d8d0),
-    horizon: new THREE.Color(0xdcf2fa),
-    midSky: new THREE.Color(0x56b6f5),
-    zenith: new THREE.Color(0x1d68cf),
-    sunGlow: new THREE.Color(0xfff1c4),
-    sunColor: new THREE.Color(0xfff7e3),
-    sunIntensity: 2.65,
-    hemiSky: new THREE.Color(0x96d4ff),
-    hemiGround: new THREE.Color(0xc4a474),
-    hemiIntensity: 1.62,
-    rimColor: new THREE.Color(0xfff8e6),
+    nadir: new THREE.Color(0x9fbec2),
+    horizon: new THREE.Color(0xbadff0),
+    midSky: new THREE.Color(0x3a94de),
+    zenith: new THREE.Color(0x1450b5),
+    sunGlow: new THREE.Color(0xffe6a8),
+    sunColor: new THREE.Color(0xfff5dc),
+    sunIntensity: 2.55,
+    hemiSky: new THREE.Color(0x88c8f5),
+    hemiGround: new THREE.Color(0xb89668),
+    hemiIntensity: 1.56,
+    rimColor: new THREE.Color(0xfff6e0),
     rimStrength: 0.16,
     nightFactor: 0.0,
   },
   {
-    // Late Afternoon / Golden Hour (Cinematic Rich Amber-Gold & Deep Cerulean Sky)
+    // Late Afternoon / Golden Hour (Rich Amber-Gold Horizon & Deep Cerulean Sky)
     t: 0.64,
-    nadir: new THREE.Color(0xcfa882),
-    horizon: new THREE.Color(0xfad5a0),
-    midSky: new THREE.Color(0x5faee8),
-    zenith: new THREE.Color(0x1e5bc0),
-    sunGlow: new THREE.Color(0xffc766),
-    sunColor: new THREE.Color(0xffcf84),
-    sunIntensity: 2.58,
-    hemiSky: new THREE.Color(0x88c4ff),
-    hemiGround: new THREE.Color(0xdba062),
-    hemiIntensity: 1.56,
-    rimColor: new THREE.Color(0xffdf9e),
+    nadir: new THREE.Color(0xb08660),
+    horizon: new THREE.Color(0xefa254),
+    midSky: new THREE.Color(0x3482c8),
+    zenith: new THREE.Color(0x123e96),
+    sunGlow: new THREE.Color(0xffa43b),
+    sunColor: new THREE.Color(0xffc978),
+    sunIntensity: 2.65,
+    hemiSky: new THREE.Color(0x76b4f0),
+    hemiGround: new THREE.Color(0xc88d52),
+    hemiIntensity: 1.48,
+    rimColor: new THREE.Color(0xffd68e),
     rimStrength: 0.3,
     nightFactor: 0.0,
   },
@@ -236,6 +241,26 @@ export class DayNightCycle {
     this.timeOfDay = stops[0];
   }
 
+  public getStormBlend(): number {
+    return this.stormBlend;
+  }
+
+  public getFlashIntensity(): number {
+    return this.flashIntensity;
+  }
+
+  public getExposure(): number {
+    // Explorer-centered exposure gently lifted at twilight/night rather than chasing lamps
+    const n = this.nightFactor;
+    if (n < 0.08) {
+      return GOLDEN_EXPOSURE + (MIDDAY_EXPOSURE - GOLDEN_EXPOSURE) * (1 - n / 0.08) * 0.5;
+    }
+    if (n < 0.55) {
+      return GOLDEN_EXPOSURE + (TWILIGHT_EXPOSURE - GOLDEN_EXPOSURE) * ((n - 0.08) / 0.47);
+    }
+    return TWILIGHT_EXPOSURE + (NIGHT_EXPOSURE - TWILIGHT_EXPOSURE) * ((n - 0.55) / 0.45);
+  }
+
   public update(
     dt: number,
     skyUniforms: SkyUniforms,
@@ -245,7 +270,8 @@ export class DayNightCycle {
     sunDirectionOut: THREE.Vector3,
     fog: THREE.FogExp2,
     sceneBg: THREE.Color,
-    cameraPos: THREE.Vector3
+    cameraPos: THREE.Vector3,
+    hemiScale = 1.0
   ): void {
     if (this.titleScreenLocked) {
       this.timeOfDay = 0.64;
@@ -335,6 +361,8 @@ export class DayNightCycle {
       hemiLight.intensity += fl * 1.1;
       sunLight.intensity += fl * 0.9;
     }
+
+    hemiLight.intensity *= hemiScale;
 
     skyUniforms.uNightFactor.value = this.nightFactor;
 

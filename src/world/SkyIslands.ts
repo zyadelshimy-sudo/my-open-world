@@ -272,7 +272,7 @@ export class SkyIslands {
   private readonly ringColor = new THREE.Color();
   private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
-  constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
+  constructor(scene: THREE.Object3D, textures: ProceduralTextureSet) {
     const sanctuary = SKY_ISLANDS[SKY_SANCTUARY_INDEX];
     this.sanctuaryPos.set(sanctuary.x, sanctuary.topY, sanctuary.z);
 
@@ -585,7 +585,7 @@ export class SkyIslands {
       color: 0xffffff,
       vertexColors: true,
       roughness: 0.84,
-      metalness: 0.04,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(terrainMat, 0.72);

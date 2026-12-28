@@ -1,26 +1,17 @@
 import { type GraphicsQuality } from '../core/Engine';
+import { PROGRESS_STORAGE_KEYS } from '../core/SaveManager';
 import { type GliderTrailStyle } from '../player/CharacterMesh';
 import { AudioManager } from '../audio/AudioManager';
 
 const SETTINGS_STORAGE_KEY = 'windcrest_settings_v1';
-const PROGRESS_KEYS = [
-  'windcrest_collected_shards_v1',
-  'windcrest_quests_v1',
-  'windcrest_discovered_biomes_v1',
-  'windcrest_puzzles_v1',
-  'windcrest_cosmetics_v1',
-  'windcrest_aether_essence_v1',
-  'windcrest_campfires_v1',
-  'windcrest_story_v1',
-  'windcrest_upgrades_v1',
-  'windcrest_chests_v1',
-  'windcrest_glide_trials_v1',
-];
+const PROGRESS_KEYS = PROGRESS_STORAGE_KEYS;
 
 export interface SettingsState {
   quality: GraphicsQuality;
   sensitivity: number;
-  showFpsBadge: boolean;
+  showPerfOverlay: boolean;
+  /** @deprecated Migrated safely into showPerfOverlay (off by default in v1.3.0). */
+  showFpsBadge?: boolean;
   haptics: boolean;
   musicEnabled: boolean;
   sfxEnabled: boolean;
@@ -47,13 +38,13 @@ export interface SettingsCallbacks {
 /**
  * Compact dark-glass Settings modal built on native <dialog> with light-dismiss
  * (`closedby="any"` + Safari fallback), Graphics Quality presets, Camera Sensitivity,
- * Music & SFX toggles, Show FPS Badge, Haptics, unlocked glider cosmetics, and two-step Reset Progress confirmation.
+ * Music & SFX toggles, Performance Overlay (off by default), Haptics, unlocked glider cosmetics, and two-step Reset Progress confirmation.
  */
 export class SettingsModal {
   public state: SettingsState = {
     quality: 'balanced',
     sensitivity: 1.0,
-    showFpsBadge: true,
+    showPerfOverlay: false,
     haptics: true,
     musicEnabled: true,
     sfxEnabled: true,
@@ -241,7 +232,7 @@ export class SettingsModal {
     }
 
     this.fpsCheckbox.addEventListener('change', () => {
-      this.state.showFpsBadge = this.fpsCheckbox.checked;
+      this.state.showPerfOverlay = this.fpsCheckbox.checked;
       this.audio.playDialogueBlip(false);
       this.saveSettings();
       this.callbacks.onSettingsChanged(this.state);
@@ -321,7 +312,7 @@ export class SettingsModal {
     this.sensValueEl.textContent = `${this.state.sensitivity.toFixed(1)}x`;
     if (this.musicCheckbox) this.musicCheckbox.checked = this.state.musicEnabled;
     if (this.sfxCheckbox) this.sfxCheckbox.checked = this.state.sfxEnabled;
-    this.fpsCheckbox.checked = this.state.showFpsBadge;
+    this.fpsCheckbox.checked = this.state.showPerfOverlay;
     this.hapticsCheckbox.checked = this.state.haptics;
   }
 
@@ -333,15 +324,19 @@ export class SettingsModal {
       if (
         parsed.quality === 'performance' ||
         parsed.quality === 'balanced' ||
-        parsed.quality === 'high'
+        parsed.quality === 'high' ||
+        parsed.quality === 'cinematic'
       ) {
         this.state.quality = parsed.quality;
       }
       if (typeof parsed.sensitivity === 'number' && Number.isFinite(parsed.sensitivity)) {
         this.state.sensitivity = Math.max(0.5, Math.min(2.0, Math.round(parsed.sensitivity * 10) / 10));
       }
-      if (typeof parsed.showFpsBadge === 'boolean') {
-        this.state.showFpsBadge = parsed.showFpsBadge;
+      if (typeof parsed.showPerfOverlay === 'boolean') {
+        this.state.showPerfOverlay = parsed.showPerfOverlay;
+      } else {
+        // Off by default on upgrade to v1.3.0
+        this.state.showPerfOverlay = false;
       }
       if (typeof parsed.haptics === 'boolean') {
         this.state.haptics = parsed.haptics;

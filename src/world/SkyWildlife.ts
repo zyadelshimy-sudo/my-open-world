@@ -81,7 +81,7 @@ export class SkyWildlife {
     uNightFactor: { value: number };
   };
 
-  constructor(scene: THREE.Scene, fogColor: THREE.Color, fogDensity: number) {
+  constructor(scene: THREE.Object3D, fogColor: THREE.Color, fogDensity: number) {
     const geom = createBirdGeometry();
 
     const phases = new Float32Array(BIRD_COUNT);

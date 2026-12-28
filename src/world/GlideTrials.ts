@@ -164,7 +164,7 @@ export class GlideTrials {
   private readonly colHaloActive = new THREE.Color(0xfff1a6);
   private readonly colHaloNext = new THREE.Color(0x64f0ff);
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture, audio: AudioManager) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture, audio: AudioManager) {
     this.audio = audio;
     this.records = {
       watchtower_plunge: makeDefaultRecord(),
@@ -273,7 +273,7 @@ export class GlideTrials {
       emissive: 0xd49a28,
       emissiveIntensity: 0.72,
       roughness: 0.35,
-      metalness: 0.45,
+      metalness: 1.0,
       flatShading: true,
     });
     this.gateArchMesh = new THREE.InstancedMesh(gateArchG, gateArchMat, this.courses.length);

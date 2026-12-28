@@ -236,7 +236,7 @@ export class CampNPCs {
   public readonly npcs: CampNpcInfo[] = [];
   public readonly campfires: CampfireInfo[] = [];
   public readonly forgePosition = new THREE.Vector3();
-  private readonly scene: THREE.Scene;
+  private readonly scene: THREE.Object3D;
   private readonly discoveredCampfires = new Set<CampfireId>(['watchtower']);
   private readonly propColliders: CampPropCollider[] = [];
   private readonly roots: Record<NpcId, THREE.Group>;
@@ -279,7 +279,7 @@ export class CampNPCs {
   private readonly sparkPhase = new Float32Array(TOTAL_SPARK_COUNT);
   private readonly embersMat: THREE.MeshStandardMaterial;
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture) {
     this.scene = scene;
     this.loadDiscoveredCampfires();
 

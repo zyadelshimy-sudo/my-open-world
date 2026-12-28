@@ -56,6 +56,7 @@ interface EnemyEntity {
   staggerDropY: number;
   frozenTimer: number;
   freezeElapsed: number;
+  chillTimer: number;
   essenceDrops: number;
 }
 
@@ -312,7 +313,7 @@ export class EnemyManager {
   private readonly colorOwlStun = new THREE.Color(0x52f8ff);
   private readonly colorFrozen = new THREE.Color(0x76e8ff);
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture, audio: AudioManager) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture, audio: AudioManager) {
     this.audio = audio;
 
     // --- 1. Build Sculpted Low-Poly Enemy Geometries ---
@@ -419,6 +420,7 @@ export class EnemyManager {
         staggerDropY: 0,
         frozenTimer: 0,
         freezeElapsed: 0,
+        chillTimer: 0,
         essenceDrops: 2,
       });
     }
@@ -454,6 +456,7 @@ export class EnemyManager {
         staggerDropY: 0,
         frozenTimer: 0,
         freezeElapsed: 0,
+        chillTimer: 0,
         essenceDrops: 4,
       });
     }
@@ -490,6 +493,7 @@ export class EnemyManager {
         staggerDropY: 0,
         frozenTimer: 0,
         freezeElapsed: 0,
+        chillTimer: 0,
         essenceDrops: 3,
       });
     }
@@ -530,6 +534,7 @@ export class EnemyManager {
         staggerDropY: 0,
         frozenTimer: 0,
         freezeElapsed: 0,
+        chillTimer: 0,
         essenceDrops: 4,
       });
     }
@@ -803,11 +808,21 @@ export class EnemyManager {
   private meleeDamageMultiplier = 1.0;
   private meleeReachBonus = 0.0;
   private gustDamageMultiplier = 1.0;
+  private bowDamageMultiplier = 1.0;
+  private bladeFrostChillEnabled = false;
 
-  public setDamageMultipliers(meleeMult: number, gustMult: number, bladeTier = 0): void {
+  public setDamageMultipliers(
+    meleeMult: number,
+    gustMult: number,
+    bladeTier = 0,
+    bowMult = 1.0,
+    bladeFrostChill = false
+  ): void {
     this.meleeDamageMultiplier = meleeMult;
     this.gustDamageMultiplier = gustMult;
     this.meleeReachBonus = bladeTier * 0.28;
+    this.bowDamageMultiplier = bowMult;
+    this.bladeFrostChillEnabled = bladeFrostChill;
   }
 
   /**
@@ -1288,6 +1303,9 @@ export class EnemyManager {
       const dirZ = dist > 0.05 ? dz / dist : fwdZ;
       const wasFrozen = e.frozenTimer > 0;
       this.damageEnemy(e, dmg, dirX, dirZ, knockForce, isDive && isHover);
+      if (this.bladeFrostChillEnabled && e.alive) {
+        e.chillTimer = 3.0;
+      }
       if (wasFrozen) {
         this.triggerFrostShatter(e, dirX, dirZ);
         anyShatter = true;
@@ -1322,6 +1340,9 @@ export class EnemyManager {
       const dmg = Math.round((isHover ? 52 : 40) * this.meleeDamageMultiplier);
       const wasFrozen = e.frozenTimer > 0;
       this.damageEnemy(e, dmg, dx / dist, dz / dist, 16.5, isHover);
+      if (this.bladeFrostChillEnabled && e.alive) {
+        e.chillTimer = 3.0;
+      }
       if (wasFrozen) {
         this.triggerFrostShatter(e, dx / dist, dz / dist);
         anyShatter = true;
@@ -1744,6 +1765,7 @@ export class EnemyManager {
       if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
       if (e.stunFlashTimer > 0) e.stunFlashTimer = Math.max(0, e.stunFlashTimer - dt);
+      if (e.chillTimer > 0) e.chillTimer = Math.max(0, e.chillTimer - dt);
 
       const isFrozen = e.frozenTimer > 0;
       if (isFrozen) {
@@ -1766,8 +1788,9 @@ export class EnemyManager {
           if (Math.abs(e.vz) < 0.04) e.vz = 0;
         }
 
-        // Run species-specific AI
-        this.updateEnemyAI(e, playerPos, pdx, pdz, dist, dt, elapsedTime);
+        // Run species-specific AI (slowed to 55% speed when chilled by Aegis of Frost)
+        const aiDt = e.chillTimer > 0 ? dt * 0.55 : dt;
+        this.updateEnemyAI(e, playerPos, pdx, pdz, dist, aiDt, elapsedTime);
       }
 
       // Ground or hover height update
@@ -2482,7 +2505,9 @@ export class EnemyManager {
         continue;
       }
 
-      const baseArrowDmg = Math.round((a.charged ? 44 : 22) * this.meleeDamageMultiplier);
+      const baseArrowDmg = Math.round(
+        (a.charged ? 44 : 22) * this.meleeDamageMultiplier * this.bowDamageMultiplier
+      );
 
       // External boss & Phase 2 Shield Crystal snipe check!
       if (this.hooks?.onCheckExternalArrowHit?.(a.x, a.y, a.z, baseArrowDmg, a.charged)) {

@@ -4,6 +4,15 @@ import { AudioManager } from '../audio/AudioManager';
 import { type GlideTrialSummary } from '../world/GlideTrials';
 import { type ParkourTrialSummary } from '../world/ParkourTrials';
 import { type WeaponId } from '../player/CharacterMesh';
+import { type RelicId } from '../shrines/ShrineTypes';
+
+export interface JournalRelicItem {
+  id: RelicId;
+  name: string;
+  shrine: string;
+  effect: string;
+  claimed: boolean;
+}
 
 export interface JournalSnapshot {
   essence: number;
@@ -11,6 +20,10 @@ export interface JournalSnapshot {
   shardsTotal: number;
   chestsOpened: number;
   chestsTotal: number;
+  shrinesCleared: number;
+  shrinesTotal: number;
+  relics: JournalRelicItem[];
+  maxHearts: number;
   sideQuests: {
     elowen: 'available' | 'active' | 'completed';
     rowan: 'available' | 'active' | 'completed';
@@ -465,11 +478,12 @@ export class JournalModal {
     statsGrid.append(
       makeStat('◆', 'Aether Essence', String(snap.essence), 'essence'),
       makeStat('✦', 'Wind Shards', `${snap.shardsCollected} / ${snap.shardsTotal}`, 'shard'),
-      makeStat('🧰', 'Chests Opened', `${snap.chestsOpened} / ${snap.chestsTotal}`, 'chest')
+      makeStat('🧰', 'Chests Opened', `${snap.chestsOpened} / ${snap.chestsTotal}`, 'chest'),
+      makeStat('◈', 'Shrines', `${snap.shrinesCleared} / ${snap.shrinesTotal}`, 'shard')
     );
     frag.appendChild(statsGrid);
 
-    // 2. Story Relics & Legendary Rewards
+    // 2. Story Relics & Ancient Shrine Relics
     const relicLabel = document.createElement('div');
     relicLabel.className = 'journal-section-label';
     relicLabel.textContent = 'Story Relics & Trophies';
@@ -478,7 +492,13 @@ export class JournalModal {
     const relicGrid = document.createElement('div');
     relicGrid.className = 'inv-relics-grid';
 
-    const makeRelic = (icon: string, name: string, region: string, claimed: boolean): HTMLElement => {
+    const makeRelic = (
+      icon: string,
+      name: string,
+      region: string,
+      claimed: boolean,
+      effect?: string
+    ): HTMLElement => {
       const card = document.createElement('div');
       card.className = `inv-relic-card${claimed ? ' is-claimed' : ''}`;
       const rIcon = document.createElement('div');
@@ -491,6 +511,12 @@ export class JournalModal {
       rStatus.className = 'inv-relic-status';
       rStatus.textContent = claimed ? `Claimed · ${region}` : `Sealed · ${region}`;
       card.append(rIcon, rName, rStatus);
+      if (effect) {
+        const rEff = document.createElement('div');
+        rEff.className = 'inv-relic-effect';
+        rEff.textContent = effect;
+        card.appendChild(rEff);
+      }
       return card;
     };
 
@@ -499,6 +525,21 @@ export class JournalModal {
       makeRelic('❄', 'Frost Relic', 'Frostpeak Summit', this.story.state.frostRelic)
     );
     frag.appendChild(relicGrid);
+
+    const shrineRelicLabel = document.createElement('div');
+    shrineRelicLabel.className = 'journal-section-label';
+    shrineRelicLabel.textContent = `Ancient Shrine Relics (${snap.shrinesCleared} / ${snap.shrinesTotal})`;
+    frag.appendChild(shrineRelicLabel);
+
+    const shrineRelicGrid = document.createElement('div');
+    shrineRelicGrid.className = 'inv-relics-grid';
+    for (const rel of snap.relics) {
+      const icon = rel.id === 'gale_crest' ? '🌀' : rel.id === 'solar_prism' ? '☀' : '❄';
+      shrineRelicGrid.appendChild(
+        makeRelic(icon, rel.name, rel.shrine.replace('Shrine of ', ''), rel.claimed, rel.effect)
+      );
+    }
+    frag.appendChild(shrineRelicGrid);
 
     // 3. Current Weapon & Glider Gear Tiers
     const gearLabel = document.createElement('div');
@@ -509,18 +550,29 @@ export class JournalModal {
     const gearList = document.createElement('div');
     gearList.className = 'inv-gear-list';
 
+    const hasGale = snap.relics.some((r) => r.id === 'gale_crest' && r.claimed);
+    const hasSolar = snap.relics.some((r) => r.id === 'solar_prism' && r.claimed);
+    const hasAegis = snap.relics.some((r) => r.id === 'aegis_of_frost' && r.claimed);
+
     const wingDisplay = this.story.state.stormCrownUnlocked
       ? `👑 Storm-Crown Glider (+${this.upgrades.getTier('gliderWings') * 20}% Speed)`
       : `${this.upgrades.getWingTierName()} (+${this.upgrades.getTier('gliderWings') * 20}% Speed)`;
     const dmgPct = Math.round(this.upgrades.getMeleeDamageMultiplier() * 100);
+    const bowDmgPct = Math.round(this.upgrades.getMeleeDamageMultiplier() * (hasSolar ? 1.3 : 1.0) * 100);
     const activeMark = (id: WeaponId): string => (snap.activeWeapon === id ? ' · Equipped' : '');
 
     const gearRows: Array<[string, string]> = [
-      ['⚔ Wind Blade', `${this.upgrades.getBladeTierName()} (${dmgPct}% DMG)${activeMark('blade')}`],
-      ['🏹 Sun Bow', `Charged Solar Arrows (${dmgPct}% DMG)${activeMark('bow')}`],
+      [
+        '⚔ Wind Blade',
+        `${this.upgrades.getBladeTierName()} (${dmgPct}% DMG${hasAegis ? ' · Frost-Chill 3s' : ''})${activeMark('blade')}`,
+      ],
+      [
+        '🏹 Sun Bow',
+        `Solar Arrows (${bowDmgPct}% DMG${hasSolar ? ' · +35% Charge' : ''})${activeMark('bow')}`,
+      ],
       ['❄ Frost Staff', `3.5s Freeze Wave -> Shatter (${dmgPct}% DMG)${activeMark('staff')}`],
-      ['🪽 Glider & Cloak', wingDisplay],
-      ['🪝 Wind-Hook', '34m Grapple Tether · Kinetic Launch'],
+      ['🪽 Glider & Cloak', `${wingDisplay}${hasGale ? ' · +20% Double-Jump' : ''}`],
+      ['🪝 Wind-Hook', `34m Grapple Tether${hasGale ? ' · Gale Crest Boost' : ' · Kinetic Launch'}`],
       ['🛹 Mount', 'Wind-Hoverboard · 360° Spins & Bridge Grind'],
       [
         '🦉 Companion',
@@ -528,7 +580,7 @@ export class JournalModal {
           ? 'Spirit Owl · Treasure Sense & Combat Assist'
           : 'Locked · Elowen’s Forge (80 ◆)',
       ],
-      ['♥ Vitality', `${this.upgrades.getMaxHearts()} / 8 Max Hearts`],
+      ['♥ Vitality', `${snap.maxHearts} / ${hasAegis ? 9 : 8} Max Hearts`],
       ['🌀 Gale Mastery', `${Math.round(this.upgrades.getGustDamageMultiplier() * 100)}% DMG · ${this.upgrades.getGustCooldown().toFixed(1)}s CD`],
       ['⚡ Endurance', `${Math.round((1 + this.upgrades.getTier('endurance') * 0.25) * 100)}% Stamina Pool`],
     ];

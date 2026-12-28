@@ -19,7 +19,7 @@ export class DistantHorizon {
     uNightFactor: { value: number };
   };
 
-  constructor(scene: THREE.Scene, fogColor: THREE.Color) {
+  constructor(scene: THREE.Object3D, fogColor: THREE.Color) {
     this.uniforms = {
       uHorizonColor: { value: fogColor.clone() },
       uMidSkyColor: { value: new THREE.Color(0x6db9eb) },

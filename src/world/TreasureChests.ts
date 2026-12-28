@@ -167,7 +167,7 @@ function findGroundedChestSite(tx: number, tz: number): { x: number; y: number; 
  */
 export class TreasureChests {
   public readonly total = RAW_CHEST_DEFS.length;
-  private readonly scene: THREE.Scene;
+  private readonly scene: THREE.Object3D;
   private readonly audio: AudioManager;
   private readonly chests: ChestRuntime[] = [];
 
@@ -200,7 +200,7 @@ export class TreasureChests {
   private readonly lidFinalMat4 = new THREE.Matrix4();
   private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture, audio: AudioManager) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture, audio: AudioManager) {
     this.scene = scene;
     this.audio = audio;
 

@@ -129,7 +129,7 @@ export class Watchtower {
   private readonly stairRightX = Math.cos(WATCHTOWER_STAIR_ANGLE);
   private readonly stairRightZ = -Math.sin(WATCHTOWER_STAIR_ANGLE);
 
-  constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
+  constructor(scene: THREE.Object3D, textures: ProceduralTextureSet) {
     this.groundY = getTerrainHeight(LANDMARK_X, LANDMARK_Z);
     this.worldPosition.set(LANDMARK_X, this.groundY, LANDMARK_Z);
     this.group.position.copy(this.worldPosition);

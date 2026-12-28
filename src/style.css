@@ -3166,3 +3166,101 @@ body.is-photo-mode #dialogue-card {
     display: none;
   }
 }
+
+/* Ancient Challenge Shrines UI (zero backdrop-filter over WebGL) */
+#shrine-fade {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: #060b12;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
+}
+
+#shrine-fade.is-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#shrine-hud {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(10, 18, 30, 0.86);
+  border: 1px solid rgba(110, 248, 238, 0.45);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  text-align: center;
+  pointer-events: none;
+  max-width: min(360px, calc(100vw - 32px));
+}
+
+#shrine-hud[hidden] {
+  display: none;
+}
+
+#shrine-hud-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #84fff6;
+}
+
+#shrine-hud-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 250, 238, 0.9);
+  margin-top: 1px;
+}
+
+#btn-enter-shrine,
+#btn-shrine-interact,
+#btn-exit-shrine {
+  min-height: 44px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(110, 248, 238, 0.72);
+  background: rgba(12, 26, 38, 0.92);
+  color: #e6ffff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#btn-enter-shrine:disabled {
+  border-color: rgba(255, 196, 108, 0.65);
+  color: #ffd79a;
+  opacity: 0.92;
+  cursor: default;
+}
+
+#btn-exit-shrine {
+  border-color: rgba(242, 196, 100, 0.72);
+  color: #fff4d2;
+}
+
+.pause-btn--shrine {
+  border-color: rgba(110, 248, 238, 0.55);
+  color: #b8ffff;
+}
+
+.leg-shrine {
+  background: #4ef5e6;
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+
+.inv-relic-effect {
+  font-size: 10.5px;
+  color: rgba(230, 244, 248, 0.78);
+  margin-top: 3px;
+  line-height: 1.3;
+}
+

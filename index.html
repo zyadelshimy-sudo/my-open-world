@@ -227,8 +227,18 @@
         <button id="btn-forge" type="button" hidden>⚒ Runic Forge</button>
         <button id="btn-open-chest" type="button" hidden>🧰 Open Chest</button>
         <button id="btn-talk" type="button" hidden>Talk</button>
+        <button id="btn-enter-shrine" type="button" hidden>✦ Enter Shrine</button>
+        <button id="btn-shrine-interact" type="button" hidden>⟳ Rotate Mirror</button>
+        <button id="btn-exit-shrine" type="button" hidden>⬈ Exit Shrine</button>
         <button id="btn-interact" type="button" hidden>Ignite</button>
       </div>
+
+      <!-- Active Shrine Chamber Objective Pill & Fade Transition (zero CSS blur) -->
+      <div id="shrine-hud" aria-live="polite" hidden>
+        <div id="shrine-hud-title">Ancient Shrine</div>
+        <div id="shrine-hud-sub"></div>
+      </div>
+      <div id="shrine-fade" aria-hidden="true"></div>
 
       <!-- Mobile Glassmorphic Dialogue Card -->
       <section id="dialogue-card" aria-live="polite" hidden>
@@ -256,6 +266,7 @@
             <span><i class="leg-dot leg-chest"></i>Chest</span>
             <span><i class="leg-dot leg-tower"></i>Tower</span>
             <span><i class="leg-dot leg-camp"></i>Camp</span>
+            <span><i class="leg-dot leg-shrine"></i>Shrine</span>
           </div>
           <div class="map-footer">
             <span id="map-selected-label">Tap a landmark pin to Fast Travel</span>
@@ -407,6 +418,9 @@
           <div class="pause-actions">
             <button id="pause-resume" type="button" class="pause-btn pause-btn--primary" autofocus>
               Resume
+            </button>
+            <button id="pause-exit-shrine" type="button" class="pause-btn pause-btn--shrine" hidden>
+              ⬈ Exit Shrine
             </button>
             <button id="pause-photo" type="button" class="pause-btn">
               📷 Photo Mode

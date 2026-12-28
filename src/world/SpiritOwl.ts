@@ -59,7 +59,7 @@ export class SpiritOwl {
   private readonly tmpShardPos = new THREE.Vector3();
   private readonly tmpChestPos = new THREE.Vector3();
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture) {
     const dummy = new THREE.Object3D();
     const bake = (px: number, py: number, pz: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1): THREE.Matrix4 => {
       dummy.position.set(px, py, pz);

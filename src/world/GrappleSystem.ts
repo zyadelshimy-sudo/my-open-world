@@ -106,6 +106,7 @@ export class GrappleSystem {
   private readonly tetherMat: THREE.MeshBasicMaterial;
 
   private lockedIndex = -1;
+  private overrideAnchors: GrappleAnchor[] | null = null;
 
   // Pre-allocated scratch math objects (zero per-frame allocations)
   private readonly dummy = new THREE.Object3D();
@@ -252,20 +253,29 @@ export class GrappleSystem {
     scene.add(this.tetherBeam);
   }
 
+  public setOverrideAnchors(anchors: GrappleAnchor[] | null): void {
+    this.overrideAnchors = anchors;
+    this.lockedIndex = -1;
+    this.lockDiamond.visible = false;
+    this.tetherBeam.visible = false;
+  }
+
   public hasLockedTarget(): boolean {
     return this.lockedIndex >= 0;
   }
 
   public getLockedAnchorPosition(outPos: THREE.Vector3): boolean {
-    if (this.lockedIndex < 0) return false;
-    const a = this.anchors[this.lockedIndex];
+    const active = this.overrideAnchors ?? this.anchors;
+    if (this.lockedIndex < 0 || this.lockedIndex >= active.length) return false;
+    const a = active[this.lockedIndex];
     outPos.set(a.x, a.y, a.z);
     return true;
   }
 
   public getAnchorById(id: string): GrappleAnchor | undefined {
-    for (let i = 0; i < this.anchors.length; i++) {
-      if (this.anchors[i].id === id) return this.anchors[i];
+    const active = this.overrideAnchors ?? this.anchors;
+    for (let i = 0; i < active.length; i++) {
+      if (active[i].id === id) return active[i];
     }
     return undefined;
   }
@@ -282,6 +292,7 @@ export class GrappleSystem {
     grappleTargetPos: THREE.Vector3,
     lockDisabled: boolean
   ): void {
+    const active = this.overrideAnchors ?? this.anchors;
     camera.getWorldDirection(this.camFwd);
     const camX = camera.position.x;
     const camY = camera.position.y;
@@ -291,8 +302,8 @@ export class GrappleSystem {
     let bestIdx = -1;
     let bestScore = Infinity;
 
-    for (let i = 0; i < this.anchors.length; i++) {
-      const a = this.anchors[i];
+    for (let i = 0; i < active.length; i++) {
+      const a = active[i];
       const dx = a.x - playerPos.x;
       const dy = a.y - (playerPos.y + 1.2);
       const dz = a.z - playerPos.z;
@@ -353,7 +364,7 @@ export class GrappleSystem {
 
     // Floating Lock-On Diamond over locked anchor crystal
     if (bestIdx >= 0 && !isGrappling) {
-      const a = this.anchors[bestIdx];
+      const a = active[bestIdx];
       const bob = Math.sin(elapsedTime * 2.5 + bestIdx * 0.9) * 0.22;
       this.lockDiamond.visible = true;
       this.lockDiamond.position.set(a.x, a.y + bob, a.z);

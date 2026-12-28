@@ -110,7 +110,7 @@ export class CombatHUD {
   }
 
   public syncHearts(current: number, max: number, mode: 'none' | 'damage' | 'heal' = 'none'): void {
-    this.maxHearts = Math.max(5, Math.min(8, max));
+    this.maxHearts = Math.max(5, Math.min(9, max));
     while (this.heartEls.length < this.maxHearts) {
       const span = document.createElement('span');
       span.className = 'heart-icon';

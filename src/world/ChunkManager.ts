@@ -174,7 +174,7 @@ const POOL_KINDS: readonly SculptedPoolKind[] = [
  * - Hot-swaps procedural fallbacks for bundled CC0 `.glb` submeshes seamlessly.
  */
 export class ChunkManager {
-  private readonly scene: THREE.Scene;
+  private readonly scene: THREE.Object3D;
   private readonly terrainMaterialStandard: THREE.MeshStandardMaterial;
   private readonly terrainMaterialLambert: THREE.MeshLambertMaterial;
   private readonly terrainCombinedGeom: THREE.BufferGeometry;
@@ -260,7 +260,7 @@ export class ChunkManager {
   private lastCenterCz = Number.NaN;
   private activeGridRadius = CHUNK_GRID_RADIUS;
 
-  constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
+  constructor(scene: THREE.Object3D, textures: ProceduralTextureSet) {
     this.scene = scene;
 
     // WebGL2 DataArrayTexture PBR terrain splatting: layers [0=grass, 1=dirt, 2=sand, 3=cliffRock, 4=snow]

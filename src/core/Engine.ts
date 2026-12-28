@@ -6,6 +6,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createSkyDome } from '../shaders/skyShader';
 import { createWaterPlane, type WaterUniforms } from '../shaders/waterShader';
 import { SkyIBL, PMREM_HEMI_SCALE } from './SkyIBL';
+import { ATMOSPHERE_GRADE_UNIFORMS } from '../shaders/atmosphereGrade';
 
 export const FOG_COLOR = new THREE.Color(0xf7dfba);
 export const FOG_DENSITY = 0.0052;
@@ -90,6 +91,44 @@ export class Engine {
   public lastRawDt = 0.016;
   private iblStateProvider: (() => { timeOfDay: number; stormBlend: number; flashIntensity: number }) | null = null;
   private iblForceNext = true;
+  private chamberFogActive = false;
+  private readonly chamberFogColor = new THREE.Color(0xcfe8f8);
+  private chamberFogDensity = 0.0045;
+
+  public setOpenWorldWaterVisible(visible: boolean): void {
+    this.waterMesh.visible = visible;
+  }
+
+  public isChamberAtmosphereActive(): boolean {
+    return this.chamberFogActive;
+  }
+
+  public setChamberAtmosphere(active: boolean, fogColorHex = 0xcfe8f8, fogDensity = 0.0045): void {
+    this.chamberFogActive = active;
+    this.waterMesh.visible = !active;
+    if (active) {
+      this.chamberFogColor.setHex(fogColorHex);
+      this.chamberFogDensity = fogDensity;
+      this.applyChamberAtmosphereIfActive();
+    } else {
+      this.fog.density = this.baseFogDensity;
+      this.skyIBL.markDirty();
+      this.iblForceNext = true;
+    }
+  }
+
+  public applyChamberAtmosphereIfActive(): void {
+    if (!this.chamberFogActive) return;
+    this.fog.color.copy(this.chamberFogColor);
+    this.fog.density = this.chamberFogDensity;
+    (this.scene.background as THREE.Color).copy(this.chamberFogColor);
+    ATMOSPHERE_GRADE_UNIFORMS.uLinearFogColor.value.copy(this.chamberFogColor);
+  }
+
+  public precompileScene(): void {
+    if (this.contextLost) return;
+    this.renderer.compile(this.scene, this.camera);
+  }
 
   constructor(canvas: HTMLCanvasElement, initialQuality: GraphicsQuality = loadSavedGraphicsQuality()) {
     this.canvas = canvas;

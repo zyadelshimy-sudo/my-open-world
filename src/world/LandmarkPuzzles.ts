@@ -95,7 +95,7 @@ export class LandmarkPuzzles {
   private readonly tmpColor = new THREE.Color();
 
   constructor(
-    scene: THREE.Scene,
+    scene: THREE.Object3D,
     textures: ProceduralTextureSet,
     obeliskTopPos: THREE.Vector3,
     audio: AudioManager

@@ -1,21 +1,10 @@
 import { type GraphicsQuality } from '../core/Engine';
+import { PROGRESS_STORAGE_KEYS } from '../core/SaveManager';
 import { type GliderTrailStyle } from '../player/CharacterMesh';
 import { AudioManager } from '../audio/AudioManager';
 
 const SETTINGS_STORAGE_KEY = 'windcrest_settings_v1';
-const PROGRESS_KEYS = [
-  'windcrest_collected_shards_v1',
-  'windcrest_quests_v1',
-  'windcrest_discovered_biomes_v1',
-  'windcrest_puzzles_v1',
-  'windcrest_cosmetics_v1',
-  'windcrest_aether_essence_v1',
-  'windcrest_campfires_v1',
-  'windcrest_story_v1',
-  'windcrest_upgrades_v1',
-  'windcrest_chests_v1',
-  'windcrest_glide_trials_v1',
-];
+const PROGRESS_KEYS = PROGRESS_STORAGE_KEYS;
 
 export interface SettingsState {
   quality: GraphicsQuality;

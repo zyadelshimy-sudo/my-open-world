@@ -27,7 +27,7 @@ export class WaterEffects {
   private readonly splashLife = new Float32Array(SPLASH_PARTICLES);
   private splashActive = false;
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture) {
     const ringGeom = new THREE.RingGeometry(0.32, 0.44, 18);
     ringGeom.rotateX(-Math.PI / 2);
 

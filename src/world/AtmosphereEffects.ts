@@ -71,7 +71,7 @@ export class AtmosphereEffects {
   private weatherSpeed = 1.0;
   private weatherOpacityBoost = 0.0;
 
-  constructor(scene: THREE.Scene, pollenTexture: THREE.Texture) {
+  constructor(scene: THREE.Object3D, pollenTexture: THREE.Texture) {
     // 1. Drifting stylized low-poly clouds rendered in 1 InstancedMesh draw call
     this.cloudMat = new THREE.MeshStandardMaterial({
       color: 0xf0eadf,

@@ -40,7 +40,7 @@ export class SunShafts {
   private readonly dayGold = new THREE.Color(0xfff0c4);
   private readonly goldenHourAmber = new THREE.Color(0xffc970);
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Object3D) {
     const wtGroundY = getTerrainHeight(LANDMARK_X, LANDMARK_Z);
     const stairFwdX = Math.sin(WATCHTOWER_STAIR_ANGLE);
     const stairFwdZ = Math.cos(WATCHTOWER_STAIR_ANGLE);

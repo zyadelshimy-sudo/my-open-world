@@ -133,7 +133,7 @@ export class WindShards {
 
   private onCollectCallback?: (collected: number, total: number) => void;
 
-  constructor(scene: THREE.Scene, particleTexture: THREE.Texture) {
+  constructor(scene: THREE.Object3D, particleTexture: THREE.Texture) {
     this.loadProgress();
 
     // Precompute grounded positions above terrain (or tower deck / sky island / updraft height)

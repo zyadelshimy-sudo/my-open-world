@@ -55,7 +55,7 @@ export class BiomeLandmarks {
   private readonly ringColor = new THREE.Color();
   private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
 
-  constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
+  constructor(scene: THREE.Object3D, textures: ProceduralTextureSet) {
     const dummy = new THREE.Object3D();
     const bakeMatrix = (px: number, py: number, pz: number, rx = 0, ry = 0, rz = 0): THREE.Matrix4 => {
       dummy.position.set(px, py, pz);

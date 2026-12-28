@@ -263,7 +263,7 @@ export class ParkourTrials {
   private readonly colNextCp = new THREE.Color(0x6ad4ff);
   private readonly colFinishCp = new THREE.Color(0xffe066);
 
-  constructor(scene: THREE.Scene, audio: AudioManager) {
+  constructor(scene: THREE.Object3D, audio: AudioManager) {
     this.audio = audio;
     this.records = {
       watchtower_cliff_run: makeDefaultRecord(),

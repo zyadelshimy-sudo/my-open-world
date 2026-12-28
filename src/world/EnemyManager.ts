@@ -325,7 +325,7 @@ export class EnemyManager {
       color: 0xffffff,
       vertexColors: true,
       roughness: 0.78,
-      metalness: 0.08,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(bodyMat, 1.12);
@@ -813,6 +813,26 @@ export class EnemyManager {
   /**
    * Finds the nearest alive enemy of a given species for Storyline compass waypoints (zero allocations).
    */
+  public collectContactShadows(
+    shadows: { emit: (x: number, y: number, z: number, d: number, s?: number) => void },
+    focusPos: THREE.Vector3
+  ): void {
+    const maxSq = 50 * 50;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.alive) continue;
+      const dx = e.x - focusPos.x;
+      const dz = e.z - focusPos.z;
+      if (dx * dx + dz * dz <= maxSq) {
+        const groundY = e.fixedBaseY !== undefined ? e.fixedBaseY : getTerrainHeight(e.x, e.z);
+        const hAbove = Math.max(0, e.y - groundY);
+        const strength = Math.max(0.28, 0.88 - hAbove * 0.14);
+        const diam = Math.max(0.9, e.radius * 2.65);
+        shadows.emit(e.x, groundY, e.z, diam, strength);
+      }
+    }
+  }
+
   public getNearestAliveOfType(
     type: EnemyType,
     playerPos: THREE.Vector3,

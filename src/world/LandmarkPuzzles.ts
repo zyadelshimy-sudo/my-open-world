@@ -189,7 +189,7 @@ export class LandmarkPuzzles {
       emissive: 0xff9d24,
       emissiveIntensity: 2.6,
       roughness: 0.16,
-      metalness: 0.25,
+      metalness: 0.0,
       flatShading: true,
     });
     const crownGeom = new THREE.OctahedronGeometry(1.15, 0);
@@ -268,7 +268,7 @@ export class LandmarkPuzzles {
       emissive: 0x3ec8f2,
       emissiveIntensity: 1.4,
       roughness: 0.18,
-      metalness: 0.15,
+      metalness: 0.0,
       flatShading: true,
     });
     const chimeGeom = new THREE.OctahedronGeometry(0.62, 0);

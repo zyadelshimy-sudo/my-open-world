@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { createUpdraftMaterial } from '../shaders/updraftShader';
+import { applyHeightFogAndGrade } from '../shaders/atmosphereGrade';
 import {
   FROSTPEAK_X,
   FROSTPEAK_Z,
@@ -69,26 +70,35 @@ export class BiomeLandmarks {
     this.sunBeaconPos.set(SUNSTONE_X, sunY, SUNSTONE_Z);
 
     const sandstoneMat = new THREE.MeshStandardMaterial({
-      color: 0xd48a54,
-      map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.14,
-      roughness: 0.92,
+      color: 0xffffff,
+      map: textures.sunstoneMap,
+      normalMap: textures.sunstoneNormal,
+      aoMap: textures.sunstoneAoRough,
+      aoMapIntensity: 0.82,
+      roughnessMap: textures.sunstoneAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
       flatShading: true,
     });
     const darkSandstoneMat = new THREE.MeshStandardMaterial({
-      color: 0xb35a38,
-      map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.16,
-      roughness: 0.94,
+      color: 0xd8a888,
+      map: textures.sunstoneMap,
+      normalMap: textures.sunstoneNormal,
+      aoMap: textures.sunstoneAoRough,
+      aoMapIntensity: 0.85,
+      roughnessMap: textures.sunstoneAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
       flatShading: true,
     });
+    applyHeightFogAndGrade(sandstoneMat, { groundMoss: true, mossHeight: 2.2 });
+    applyHeightFogAndGrade(darkSandstoneMat, { groundMoss: true, mossHeight: 2.0 });
     const sunStoneMat = new THREE.MeshStandardMaterial({
       color: 0xffcf6e,
       emissive: 0xff9426,
-      emissiveIntensity: 1.9,
+      emissiveIntensity: 1.55,
       roughness: 0.25,
+      metalness: 0.0,
       flatShading: true,
     });
 
@@ -155,18 +165,23 @@ export class BiomeLandmarks {
     this.frostShrinePos.set(FROSTPEAK_X, frostY, FROSTPEAK_Z);
 
     const frostStoneMat = new THREE.MeshStandardMaterial({
-      color: 0xc2d2e0,
-      map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.12,
-      roughness: 0.88,
+      color: 0xb0c2d2,
+      map: textures.cliffMap,
+      normalMap: textures.cliffNormal,
+      aoMap: textures.cliffAoRough,
+      aoMapIntensity: 0.85,
+      roughnessMap: textures.cliffAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
       flatShading: true,
     });
+    applyHeightFogAndGrade(frostStoneMat, { groundMoss: false });
     const iceBeaconMat = new THREE.MeshStandardMaterial({
       color: 0x8ef5ff,
       emissive: 0x2ec8f0,
-      emissiveIntensity: 2.0,
+      emissiveIntensity: 1.65,
       roughness: 0.18,
+      metalness: 0.0,
       flatShading: true,
     });
 

@@ -25,6 +25,10 @@ import { GrappleSystem } from './world/GrappleSystem';
 import { SunShafts } from './world/SunShafts';
 import { SkyIslands } from './world/SkyIslands';
 import { SpiritOwl } from './world/SpiritOwl';
+import { ContactShadows } from './world/ContactShadows';
+import { DistantHorizon } from './world/DistantHorizon';
+import { PMREM_HEMI_SCALE } from './core/SkyIBL';
+import { ATMOSPHERE_GRADE_UNIFORMS } from './shaders/atmosphereGrade';
 import { type BiomeId, getBiomeAt, LANDMARK_X, LANDMARK_Z } from './world/TerrainNoise';
 import { AudioManager } from './audio/AudioManager';
 import { FROST_WAVE_COOLDOWN, PlayerController } from './player/PlayerController';
@@ -101,6 +105,11 @@ document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: 
 
 const textures = createProceduralTextures();
 const engine = new Engine(canvas);
+textures.setMaxAnisotropy(engine.renderer.capabilities.getMaxAnisotropy());
+engine.setContextRestoredCallback(() => textures.restoreAfterContextLoss());
+const contactShadows = new ContactShadows(engine.scene, textures.contactShadowMap);
+const distantHorizon = new DistantHorizon(engine.scene, engine.fog.color);
+distantHorizon.setVisible(engine.getQualityPreset() !== 'performance');
 const chunkManager = new ChunkManager(engine.scene, textures);
 const watchtower = new Watchtower(engine.scene, textures);
 const atmosphere = new AtmosphereEffects(engine.scene, textures.pollenMap);
@@ -583,12 +592,19 @@ let hadGoldenUnlock = questSystem.state.goldenTrail;
 let hadSolarUnlock = landmarkPuzzles.state.solarCrownRaised;
 let hadFrostUnlock = landmarkPuzzles.state.frostWingUnlocked;
 
+engine.setIblStateProvider(() => ({
+  timeOfDay: dayNight.timeOfDay,
+  stormBlend: dayNight.getStormBlend(),
+  flashIntensity: dayNight.getFlashIntensity(),
+}));
+
 const settingsModal = new SettingsModal(audio, {
   onSettingsChanged: (s) => {
     engine.setGraphicsQuality(s.quality);
     chunkManager.setGraphicsQuality(s.quality);
     atmosphere.setGraphicsQuality(s.quality);
-    watchtower.setCastShadow(s.quality === 'high');
+    distantHorizon.setVisible(s.quality !== 'performance');
+    watchtower.setCastShadow(s.quality === 'high' || s.quality === 'cinematic');
     player.realtimeShadowsEnabled = s.quality !== 'performance';
     orbitCamera.sensitivity = s.sensitivity;
     statsBadge.setPresetLabel(s.quality);
@@ -1078,8 +1094,10 @@ async function loadSculptedAssets(): Promise<void> {
   if (chestRes.status === 'fulfilled') {
     treasureChests.applyLoadedModel(chestRes.value);
   }
+  sculptedAssetsReady = true;
 }
 
+let sculptedAssetsReady = false;
 void loadSculptedAssets();
 
 // Pre-allocated scratch objects (zero allocations in animation loop)
@@ -1202,6 +1220,7 @@ engine.start((dt, elapsed) => {
     dayNight.timeOfDay = debugTimeLock;
   }
   dayNight.setStormState(stormBoss.getStormSkyTarget(), stormBoss.getSkyFlashIntensity());
+  const hemiScale = engine.isPmremActive() ? PMREM_HEMI_SCALE : 1.0;
   dayNight.update(
     inPhoto || debugTimeLock !== null ? 0 : dt,
     engine.skyUniforms,
@@ -1211,8 +1230,10 @@ engine.start((dt, elapsed) => {
     engine.sunDirection,
     engine.fog,
     engine.scene.background as THREE.Color,
-    engine.camera.position
+    engine.camera.position,
+    hemiScale
   );
+  engine.renderer.toneMappingExposure = dayNight.getExposure();
   if (debugPose) {
     engine.camera.position.set(debugPose.x, debugPose.y, debugPose.z);
     engine.camera.lookAt(debugPose.lx, debugPose.ly, debugPose.lz);
@@ -1256,6 +1277,7 @@ engine.start((dt, elapsed) => {
     (engine.scene.background as THREE.Color).copy(engine.fog.color);
     engine.waterUniforms.uFogColor.value.copy(engine.fog.color);
   }
+  ATMOSPHERE_GRADE_UNIFORMS.uLinearFogColor.value.copy(engine.fog.color);
 
   if (timeToggleBtn) {
     const showMoon = nf > 0.45;
@@ -1374,7 +1396,27 @@ engine.start((dt, elapsed) => {
 
   // Keep clouds, fireflies/pollen/snow, soaring birds, and water ripples alive on Title Screen & Photo Mode
   atmosphere.setEnvironment(nf, biome, weather.particleSpeed, weather.particleOpacityBoost);
-  atmosphere.update(focusPos, dt, elapsed);
+  atmosphere.update(focusPos, dt, elapsed, player.velocity);
+  distantHorizon.sync(
+    engine.camera.position,
+    engine.fog.color,
+    engine.skyUniforms.uMidSkyColor.value,
+    nf
+  );
+  contactShadows.beginFrame();
+  if (!onTitle && player.contactShadowState.visible) {
+    contactShadows.emit(
+      player.contactShadowState.x,
+      player.contactShadowState.surfaceY,
+      player.contactShadowState.z,
+      player.contactShadowState.diameter,
+      player.contactShadowState.strength
+    );
+  }
+  campNpcs.collectContactShadows(contactShadows, focusPos);
+  treasureChests.collectContactShadows(contactShadows, focusPos);
+  enemyManager.collectContactShadows(contactShadows, focusPos);
+  contactShadows.commit();
   skyWildlife.update(dt, elapsed, engine.fog.color, effectiveFogDensity, nf);
   windShards.update(focusPos, orbitCamera.yaw, dt, elapsed, nf);
   waterEffects.update(dt);
@@ -1496,18 +1538,46 @@ engine.start((dt, elapsed) => {
         engine.sunDirection,
         engine.fog,
         engine.scene.background as THREE.Color,
-        engine.camera.position
+        engine.camera.position,
+        engine.isPmremActive() ? PMREM_HEMI_SCALE : 1.0
       );
+      ATMOSPHERE_GRADE_UNIFORMS.uLinearFogColor.value.copy(engine.fog.color);
+      engine.renderer.toneMappingExposure = dayNight.getExposure();
+      engine.skyIBL.markDirty();
     }
   },
-  setQuality: (q: 'performance' | 'balanced' | 'high') => {
+  setQuality: (q: 'performance' | 'balanced' | 'high' | 'cinematic') => {
     settingsModal.state.quality = q;
     engine.setGraphicsQuality(q);
     chunkManager.setGraphicsQuality(q);
     atmosphere.setGraphicsQuality(q);
-    watchtower.setCastShadow(q === 'high');
+    distantHorizon.setVisible(q !== 'performance');
+    watchtower.setCastShadow(q === 'high' || q === 'cinematic');
     player.realtimeShadowsEnabled = q !== 'performance';
     statsBadge.setPresetLabel(q);
+    dayNight.update(
+      0,
+      engine.skyUniforms,
+      engine.waterUniforms,
+      engine.sunLight,
+      engine.hemiLight,
+      engine.sunDirection,
+      engine.fog,
+      engine.scene.background as THREE.Color,
+      engine.camera.position,
+      engine.isPmremActive() ? PMREM_HEMI_SCALE : 1.0
+    );
+    ATMOSPHERE_GRADE_UNIFORMS.uLinearFogColor.value.copy(engine.fog.color);
+  },
+  getTextureLoadTimeMs: () => textures.loadTimeMs,
+  isAssetsLoaded: () => sculptedAssetsReady,
+  triggerContextLossTest: () => {
+    const gl = engine.renderer.getContext();
+    const ext = gl.getExtension('WEBGL_lose_context');
+    if (!ext) return { supported: false };
+    ext.loseContext();
+    window.setTimeout(() => ext.restoreContext(), 250);
+    return { supported: true };
   },
   setPerfOverlay: (show: boolean) => {
     settingsModal.state.showPerfOverlay = show;
@@ -1533,8 +1603,8 @@ engine.start((dt, elapsed) => {
     engine.camera.position.set(x, y, z);
     engine.camera.lookAt(lx, ly, lz);
     engine.camera.updateMatrixWorld(true);
-    engine.renderer.info.reset();
-    engine.renderer.render(engine.scene, engine.camera);
+    chunkManager.forceCullRefresh(player.position, engine.camera);
+    engine.renderFrame(true);
   },
   clearCameraPose: () => {
     debugPose = null;
@@ -1543,6 +1613,7 @@ engine.start((dt, elapsed) => {
     chunkManager.prewarmAround(x, z);
     player.teleportTo(x, y, z);
     engine.followTarget(player.position);
+    chunkManager.forceCullRefresh(player.position, engine.camera);
   },
   setStamina: (val: number, exhausted = false) => {
     player.stamina = val;
@@ -1560,9 +1631,9 @@ engine.start((dt, elapsed) => {
       engine.camera.lookAt(debugPose.lx, debugPose.ly, debugPose.lz);
       engine.camera.updateMatrixWorld(true);
     }
-    engine.renderer.info.reset();
-    engine.renderer.render(engine.scene, engine.camera);
+    engine.renderFrame(true);
     const byType: Record<string, number> = {};
+    const detailList: string[] = [];
     let visibleMeshes = 0;
     let shadowCasters = 0;
     engine.scene.traverse((obj) => {
@@ -1580,6 +1651,11 @@ engine.start((dt, elapsed) => {
           ? `Instanced:${obj.type}:${(mesh.geometry?.type || 'geom')}`
           : `${obj.type}:${mesh.geometry?.type || 'geom'}`;
         byType[key] = (byType[key] || 0) + 1;
+        if (detailList.length < 90) {
+          const im = obj as THREE.InstancedMesh;
+          const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+          detailList.push(`${obj.name || key}[${mat?.type || '?'}]${im.isInstancedMesh ? 'x' + im.count : ''}${mesh.castShadow ? '*S' : ''}`);
+        }
       }
     });
     return {
@@ -1593,7 +1669,11 @@ engine.start((dt, elapsed) => {
       activeChunks: chunkManager.getActiveChunkCount(),
       visibleMeshes,
       shadowCasters,
+      texturesLoadMs: textures.loadTimeMs,
+      hasEnv: engine.scene.environment !== null,
+      exposure: engine.renderer.toneMappingExposure,
       byType,
+      detailList,
       timeOfDay: dayNight.timeOfDay,
     };
   },

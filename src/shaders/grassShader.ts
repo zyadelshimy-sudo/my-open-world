@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ATMOSPHERE_GRADE_UNIFORMS, LINEAR_GRADE_FUNC_GLSL } from './atmosphereGrade';
 
 export interface GrassUniforms {
   uTime: { value: number };
@@ -10,13 +11,19 @@ export interface GrassUniforms {
   uFogDensity: { value: number };
   uNightFactor: { value: number };
   uWindStrength: { value: number };
+  uFogBaseY: { value: number };
+  uFogHeightFalloff: { value: number };
+  uHeightFogStrength: { value: number };
+  uGradeShadowTint: { value: THREE.Color };
+  uGradeHighlightTint: { value: THREE.Color };
+  uGradeStrength: { value: number };
 }
 
 /**
  * Lush Breath-of-the-Wild style instanced wind-swept grass material.
  * Features smooth traveling hillside wind waves, sun-tipped golden highlights,
  * moonlit night adaptation, responsive uPlayerPos/uPlayerRadius interactive bending
- * (boots, dodge-rolls, and Wind-Hoverboard wake), and horizon-matched exponential fog.
+ * (boots, dodge-rolls, and Wind-Hoverboard wake), and horizon-matched height fog.
  */
 export function createGrassMaterial(
   sunDirection: THREE.Vector3,
@@ -36,6 +43,12 @@ export function createGrassMaterial(
     uFogDensity: { value: fogDensity },
     uNightFactor: { value: 0 },
     uWindStrength: { value: 1.0 },
+    uFogBaseY: ATMOSPHERE_GRADE_UNIFORMS.uFogBaseY,
+    uFogHeightFalloff: ATMOSPHERE_GRADE_UNIFORMS.uFogHeightFalloff,
+    uHeightFogStrength: ATMOSPHERE_GRADE_UNIFORMS.uHeightFogStrength,
+    uGradeShadowTint: ATMOSPHERE_GRADE_UNIFORMS.uGradeShadowTint,
+    uGradeHighlightTint: ATMOSPHERE_GRADE_UNIFORMS.uGradeHighlightTint,
+    uGradeStrength: ATMOSPHERE_GRADE_UNIFORMS.uGradeStrength,
   };
 
   const material = new THREE.ShaderMaterial({
@@ -51,6 +64,7 @@ export function createGrassMaterial(
       varying vec3 vColor;
       varying float vFogDepth;
       varying float vWindWave;
+      varying float vWorldY;
 
       void main() {
         vHeight = clamp(position.y / 0.92, 0.0, 1.0);
@@ -78,7 +92,6 @@ export function createGrassMaterial(
 
         worldPos.x += swayX;
         worldPos.z += swayZ;
-        // Slight vertical droop when bent strongly by wind gusts
         worldPos.y -= abs(swayX) * 0.16;
 
         // Interactive parting & bending around explorer boots, dodge-rolls, and hoverboard cushion
@@ -101,6 +114,7 @@ export function createGrassMaterial(
           }
         }
 
+        vWorldY = worldPos.y;
         vec4 mvPosition = viewMatrix * worldPos;
         vFogDepth = -mvPosition.z;
         gl_Position = projectionMatrix * mvPosition;
@@ -112,31 +126,36 @@ export function createGrassMaterial(
       uniform vec3 uFogColor;
       uniform float uFogDensity;
       uniform float uNightFactor;
+      uniform float uFogBaseY;
+      uniform float uFogHeightFalloff;
+      uniform float uHeightFogStrength;
+      ${LINEAR_GRADE_FUNC_GLSL}
 
       varying float vHeight;
       varying vec3 vColor;
       varying float vFogDepth;
       varying float vWindWave;
+      varying float vWorldY;
 
       void main() {
-        // Rich grounded emerald roots -> luminous sun-tipped golden-green blades
         float sunLift = clamp(uSunDir.y * 1.15 + 0.35, 0.35, 1.1);
-        vec3 rootTint = vColor * mix(vec3(0.46, 0.54, 0.42), vec3(0.18, 0.28, 0.38), uNightFactor * 0.85);
-        vec3 sunTipTint = vColor * vec3(1.16, 1.24, 0.82) * mix(vec3(1.0), uSunColor, 0.38) * sunLift;
-        // Traveling wind-wave bright sheen sweeping across sunlit hillsides
-        sunTipTint += vec3(0.14, 0.15, 0.04) * vWindWave * (1.0 - uNightFactor * 0.78);
+        vec3 rootTint = vColor * mix(vec3(0.42, 0.50, 0.38), vec3(0.16, 0.26, 0.36), uNightFactor * 0.85);
+        vec3 sunTipTint = vColor * vec3(1.12, 1.20, 0.80) * mix(vec3(1.0), uSunColor, 0.38) * sunLift;
+        sunTipTint += vec3(0.12, 0.13, 0.04) * vWindWave * (1.0 - uNightFactor * 0.78);
 
-        // Cool silver-emerald moonlit tips at night so grass stays readable, never pitch black
         vec3 nightTipTint = vColor * vec3(0.40, 0.62, 0.78) + vec3(0.05, 0.10, 0.18) * vWindWave;
         vec3 tipTint = mix(sunTipTint, nightTipTint, uNightFactor * 0.84);
 
         vec3 col = mix(rootTint, tipTint, smoothstep(0.0, 0.92, vHeight));
 
-        // Exponential squared fog matching scene THREE.FogExp2
-        float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
+        float baseFog = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
+        float heightAtten = exp(-max(0.0, vWorldY - uFogBaseY) * uFogHeightFalloff);
+        float fogFactor = baseFog * mix(1.0, heightAtten, uHeightFogStrength);
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(applyWindcrestGrade(col), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

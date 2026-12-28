@@ -19,6 +19,7 @@
   <body>
     <div id="app">
       <canvas id="game-canvas" aria-label="3D Open World"></canvas>
+      <div id="cinematic-vignette" aria-hidden="true"></div>
 
       <!-- Top-Left Stack: Health Hearts + Wind Shards & Aether Essence + Active Quest Pill -->
       <div id="top-left-stack">
@@ -317,10 +318,11 @@
 
           <div class="settings-group">
             <span class="settings-label">Graphics Quality</span>
-            <div class="settings-segmented" role="group" aria-label="Graphics Quality">
+            <div class="settings-segmented settings-segmented--quality" role="group" aria-label="Graphics Quality">
               <button type="button" class="seg-btn" data-quality="performance">Performance</button>
               <button type="button" class="seg-btn is-active" data-quality="balanced">Balanced</button>
               <button type="button" class="seg-btn" data-quality="high">High</button>
+              <button type="button" class="seg-btn" data-quality="cinematic">Cinematic</button>
             </div>
           </div>
 

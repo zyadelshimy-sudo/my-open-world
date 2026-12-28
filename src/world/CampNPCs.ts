@@ -478,7 +478,7 @@ export class CampNPCs {
       color: 0xffffff,
       vertexColors: true,
       roughness: 0.84,
-      metalness: 0.12,
+      metalness: 0.0,
       flatShading: true,
     });
     const wtMergedGeom = mergeColoredCampParts(wtStaticParts)!;
@@ -863,7 +863,7 @@ export class CampNPCs {
                 mat.color.setHex(cfg.clothHex);
               }
               mat.roughness = 0.78;
-              mat.metalness = 0.05;
+              mat.metalness = 0.0;
               mat.envMapIntensity = 0.45;
               applyFresnelRim(mat, 0.85);
               mat.needsUpdate = true;
@@ -1018,6 +1018,21 @@ export class CampNPCs {
 
   public getClearZones(): ReadonlyArray<{ x: number; z: number; radius: number }> {
     return this.clearZones;
+  }
+
+  public collectContactShadows(
+    shadows: { emit: (x: number, y: number, z: number, d: number, s?: number) => void },
+    focusPos: THREE.Vector3
+  ): void {
+    const maxSq = 48 * 48;
+    for (let i = 0; i < this.npcs.length; i++) {
+      const p = this.npcs[i].position;
+      const dx = p.x - focusPos.x;
+      const dz = p.z - focusPos.z;
+      if (dx * dx + dz * dz <= maxSq) {
+        shadows.emit(p.x, p.y, p.z, 1.25, 0.85);
+      }
+    }
   }
 
   public isNearForge(playerPos: THREE.Vector3, maxDist = 4.8): boolean {

@@ -237,7 +237,7 @@ export class TreasureChests {
     const fallbackGoldMat = new THREE.MeshStandardMaterial({
       color: 0xe6b64c,
       roughness: 0.38,
-      metalness: 0.35,
+      metalness: 1.0,
       flatShading: true,
     });
 
@@ -349,7 +349,7 @@ export class TreasureChests {
     const mat = rawMat.clone();
     if (mat instanceof THREE.MeshStandardMaterial) {
       mat.roughness = Math.max(0.45, mat.roughness);
-      mat.metalness = Math.min(0.25, mat.metalness);
+      mat.metalness = mat.metalness >= 0.5 ? 1.0 : 0.0;
       mat.needsUpdate = true;
     }
 
@@ -392,6 +392,21 @@ export class TreasureChests {
     return this.chests
       .filter((c) => c.spot.biome !== 'skybound')
       .map((c) => ({ x: c.spot.x, z: c.spot.z, radius: 3.6 }));
+  }
+
+  public collectContactShadows(
+    shadows: { emit: (x: number, y: number, z: number, d: number, s?: number) => void },
+    focusPos: THREE.Vector3
+  ): void {
+    const maxSq = 44 * 44;
+    for (let i = 0; i < this.chests.length; i++) {
+      const s = this.chests[i].spot;
+      const dx = s.x - focusPos.x;
+      const dz = s.z - focusPos.z;
+      if (dx * dx + dz * dz <= maxSq) {
+        shadows.emit(s.x, s.y, s.z, 1.55, 0.82);
+      }
+    }
   }
 
   /**

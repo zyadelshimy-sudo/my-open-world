@@ -585,7 +585,7 @@ export class SkyIslands {
       color: 0xffffff,
       vertexColors: true,
       roughness: 0.84,
-      metalness: 0.04,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(terrainMat, 0.72);

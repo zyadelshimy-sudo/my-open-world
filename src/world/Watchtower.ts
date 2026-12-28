@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { ProceduralTextureSet } from '../core/ProceduralTextures';
 import { applyFresnelRim } from '../shaders/fresnelRim';
+import { applyHeightFogAndGrade } from '../shaders/atmosphereGrade';
 import { getTerrainHeight, LANDMARK_X, LANDMARK_Z } from './TerrainNoise';
 
 const PLINTH_RADIUS = 5.4;
@@ -138,55 +139,67 @@ export class Watchtower {
       color: 0xffffff,
       vertexColors: true,
       map: textures.stoneMap,
-      bumpMap: textures.stoneBump,
-      bumpScale: 0.15,
-      roughnessMap: textures.stoneRoughness,
-      roughness: 0.91,
-      metalness: 0.02,
+      normalMap: textures.stoneNormal,
+      normalScale: new THREE.Vector2(0.76, 0.76),
+      aoMap: textures.stoneAoRough,
+      aoMapIntensity: 0.68,
+      roughnessMap: textures.stoneAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
     });
 
     const woodMat = new THREE.MeshStandardMaterial({
       color: 0x9b6d49,
       map: textures.woodMap,
-      bumpMap: textures.woodBump,
-      bumpScale: 0.06,
-      roughness: 0.88,
-      metalness: 0.02,
+      normalMap: textures.woodNormal,
+      aoMap: textures.woodAoRough,
+      aoMapIntensity: 0.78,
+      roughnessMap: textures.woodAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
     });
 
     const roofMat = new THREE.MeshStandardMaterial({
-      color: 0xc95e3d,
+      color: 0xd97452,
       map: textures.roofMap,
-      bumpMap: textures.roofBump,
-      bumpScale: 0.12,
-      roughness: 0.82,
-      metalness: 0.04,
+      normalMap: textures.roofNormal,
+      aoMap: textures.roofAoRough,
+      aoMapIntensity: 0.82,
+      roughnessMap: textures.roofAoRough,
+      roughness: 1.0,
+      metalness: 0.0,
       flatShading: true,
     });
 
-    applyFresnelRim(stoneMainMat, 0.7);
-    applyFresnelRim(woodMat, 0.55);
-    applyFresnelRim(roofMat, 0.82);
+    applyFresnelRim(stoneMainMat, 0.55);
+    applyFresnelRim(woodMat, 0.45);
+    applyFresnelRim(roofMat, 0.65);
+    applyHeightFogAndGrade(stoneMainMat, { groundMoss: true, mossHeight: 3.6 });
+    applyHeightFogAndGrade(woodMat, { groundMoss: false });
+    applyHeightFogAndGrade(roofMat, { groundMoss: false });
 
     const bannerMat = new THREE.MeshStandardMaterial({
-      color: 0xd45638,
-      roughness: 0.78,
+      color: 0xc94a30,
+      roughness: 0.82,
+      metalness: 0.0,
       side: THREE.DoubleSide,
     });
+    applyHeightFogAndGrade(bannerMat, { groundMoss: false });
 
     this.lanternGlowMat = new THREE.MeshStandardMaterial({
       color: 0xffd27a,
       emissive: 0xffa63d,
-      emissiveIntensity: 1.9,
+      emissiveIntensity: 1.45,
       roughness: 0.3,
+      metalness: 0.0,
     });
 
     const crystalMat = new THREE.MeshStandardMaterial({
       color: this.beaconActivated ? 0xffe478 : 0x5ef7e6,
       emissive: this.beaconActivated ? 0xffb830 : 0x1fc4bc,
-      emissiveIntensity: this.beaconActivated ? 2.1 : 1.4,
+      emissiveIntensity: this.beaconActivated ? 1.85 : 1.38,
       roughness: 0.2,
-      metalness: 0.1,
+      metalness: 0.0,
       flatShading: true,
     });
 
@@ -521,9 +534,9 @@ export class Watchtower {
     spiralRingC.dispose();
 
     this.elevatorSpiralMat = new THREE.MeshBasicMaterial({
-      color: 0x5ef8ff,
+      color: 0x3ecbe0,
       transparent: true,
-      opacity: 0.44,
+      opacity: 0.26,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
@@ -537,9 +550,9 @@ export class Watchtower {
     this.beaconOrbMat = new THREE.MeshStandardMaterial({
       color: this.beaconActivated ? 0xffe885 : 0x72fff4,
       emissive: this.beaconActivated ? 0xffb830 : 0x26ded2,
-      emissiveIntensity: this.beaconActivated ? 2.4 : 1.7,
+      emissiveIntensity: this.beaconActivated ? 1.85 : 1.45,
       roughness: 0.2,
-      metalness: 0.1,
+      metalness: 0.0,
       flatShading: true,
     });
     this.beaconOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.44, 0), this.beaconOrbMat);
@@ -551,7 +564,7 @@ export class Watchtower {
     this.beaconSkyBeamMat = new THREE.MeshBasicMaterial({
       color: 0xffd866,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.22,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
@@ -824,11 +837,10 @@ export class Watchtower {
     this.crystal.position.y = this.beaconSpireBaseY + 1.2 + Math.sin(elapsedTime * 1.8) * 0.35;
     this.pennant.rotation.y = -0.5 + Math.sin(elapsedTime * 2.6) * 0.24;
     this.lanternGlowMat.emissiveIntensity =
-      1.75 + nightFactor * 1.85 + Math.sin(elapsedTime * 4.2) * 0.22;
+      1.42 + nightFactor * 0.92 + Math.sin(elapsedTime * 4.2) * 0.16;
     const cMat = this.crystal.material as THREE.MeshStandardMaterial;
-    cMat.emissiveIntensity = (this.beaconActivated ? 2.1 : 1.4) + nightFactor * 1.65;
+    cMat.emissiveIntensity = (this.beaconActivated ? 1.85 : 1.38) + nightFactor * 0.85;
 
-    // Swirling cyan Wind Elevator inside doorway (brightens & speeds up when explorer steps on landing)
     if (this.elevatorSpiral.visible) {
       const targetHl = atElevator ? 1 : 0;
       this.elevatorHighlight += (targetHl - this.elevatorHighlight) * 0.14;
@@ -836,10 +848,9 @@ export class Watchtower {
       const pulse = 1 + Math.sin(elapsedTime * 4.6) * 0.05 + this.elevatorHighlight * 0.12;
       this.elevatorSpiral.scale.set(pulse, 1 + this.elevatorHighlight * 0.14, pulse);
       this.elevatorSpiralMat.opacity =
-        0.34 + this.elevatorHighlight * 0.36 + nightFactor * 0.12 + Math.sin(elapsedTime * 5.2) * 0.06;
+        0.22 + this.elevatorHighlight * 0.24 + nightFactor * 0.08 + Math.sin(elapsedTime * 5.2) * 0.04;
     }
 
-    // Summit Beacon Pedestal Orb animation (culled while player is far below balcony railing)
     const showBeaconOrb = distSq <= 44 * 44 || playerPos.y >= this.groundY + 11.0;
     this.beaconOrb.visible = showBeaconOrb;
     if (showBeaconOrb) {
@@ -847,7 +858,7 @@ export class Watchtower {
       this.beaconOrb.rotation.x = Math.sin(elapsedTime * 1.4) * 0.22;
       this.beaconOrb.position.y = WATCHTOWER_BALCONY_TOP_OFFSET + 1.96 + Math.sin(elapsedTime * 2.6) * 0.12;
       this.beaconOrbMat.emissiveIntensity =
-        (this.beaconActivated ? 2.4 : 1.65) + nightFactor * 1.1 + Math.sin(elapsedTime * 3.8) * 0.28;
+        (this.beaconActivated ? 1.85 : 1.45) + nightFactor * 0.75 + Math.sin(elapsedTime * 3.8) * 0.18;
     }
 
     if (this.stormSealAwakened) {

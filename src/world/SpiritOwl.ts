@@ -95,7 +95,7 @@ export class SpiritOwl {
       emissive: 0x3ce8f5,
       emissiveIntensity: 1.05,
       roughness: 0.28,
-      metalness: 0.08,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(owlMat, 1.25);

@@ -303,7 +303,7 @@ export class StormGuardianBoss {
       color: 0xffffff,
       vertexColors: true,
       roughness: 0.56,
-      metalness: 0.28,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(this.bodyMat, 1.15);

@@ -176,6 +176,6 @@ export class SunShafts {
       1 - Math.min(Math.abs(timeOfDay - 0.64), Math.abs(timeOfDay - 0.26)) / 0.22
     );
     this.uniforms.uColor.value.copy(this.dayGold).lerp(this.goldenHourAmber, goldenWarmth);
-    this.uniforms.uOpacity.value = dayFactor * (0.095 + goldenWarmth * 0.032);
+    this.uniforms.uOpacity.value = dayFactor * (0.042 + goldenWarmth * 0.025);
   }
 }

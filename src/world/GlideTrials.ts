@@ -273,7 +273,7 @@ export class GlideTrials {
       emissive: 0xd49a28,
       emissiveIntensity: 0.72,
       roughness: 0.35,
-      metalness: 0.45,
+      metalness: 1.0,
       flatShading: true,
     });
     this.gateArchMesh = new THREE.InstancedMesh(gateArchG, gateArchMat, this.courses.length);

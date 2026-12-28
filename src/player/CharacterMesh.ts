@@ -341,7 +341,7 @@ export class CharacterMesh {
       emissive: 0x38e8df,
       emissiveIntensity: 1.55,
       roughness: 0.18,
-      metalness: 0.35,
+      metalness: 1.0,
       flatShading: true,
     });
     this.windBladeMesh = new THREE.Mesh(mergedBlade, this.windBladeMat);
@@ -394,7 +394,7 @@ export class CharacterMesh {
       emissive: 0xffa629,
       emissiveIntensity: 1.55,
       roughness: 0.22,
-      metalness: 0.42,
+      metalness: 1.0,
       flatShading: true,
     });
     this.sunBowMesh = new THREE.Mesh(mergedBow, this.sunBowMat);
@@ -448,7 +448,7 @@ export class CharacterMesh {
       emissive: 0x42c8ff,
       emissiveIntensity: 1.7,
       roughness: 0.16,
-      metalness: 0.32,
+      metalness: 0.0,
       flatShading: true,
     });
     this.frostStaffMesh = new THREE.Mesh(mergedStaff, this.frostStaffMat);
@@ -592,7 +592,7 @@ export class CharacterMesh {
       emissive: 0x165e6b,
       emissiveIntensity: 0.32,
       roughness: 0.34,
-      metalness: 0.28,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(hbDeckMat, 1.0);
@@ -722,7 +722,7 @@ export class CharacterMesh {
         const applyMattePbr = (m: THREE.Material): void => {
           if (m instanceof THREE.MeshStandardMaterial) {
             m.roughness = 0.78;
-            m.metalness = 0.05;
+            m.metalness = 0.0;
             m.envMapIntensity = 0.45;
             applyFresnelRim(m, 0.85);
             m.needsUpdate = true;

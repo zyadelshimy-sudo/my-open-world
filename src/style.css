@@ -1544,6 +1544,18 @@ body,
   gap: 6px;
 }
 
+.settings-segmented--quality {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+#cinematic-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(ellipse at center, transparent 60%, rgba(8, 18, 28, 0.22) 100%);
+}
+
 .seg-btn {
   min-height: 38px;
   padding: 6px 8px;

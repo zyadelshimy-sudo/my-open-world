@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { freezeStaticObject } from '../core/GeometryMerge';
+import { type GraphicsQuality } from '../core/Engine';
+
+/** Named GPU particle constants */
+export const PARTICLE_COUNT_FULL = 140;
+export const PARTICLE_COUNT_PERF = 70;
+export const PARTICLE_BOX_X = 44.0;
+export const PARTICLE_BOX_Y = 14.0;
+export const PARTICLE_BOX_Z = 44.0;
+export const PARTICLE_LEAN_STRENGTH = 0.22;
 
 interface CloudCluster {
   x: number;
@@ -21,8 +29,9 @@ interface PuffOffset {
 }
 
 /**
- * Lightweight drifting low-poly stylized clouds and floating golden-hour pollen particles.
- * Total cost: just 2 draw calls across the entire world (1 InstancedMesh + 1 Points), zero per-frame allocations.
+ * Lightweight drifting low-poly stylized clouds and GPU vertex-shader ambient particles
+ * (dust motes, sand wisps, Frostpeak snowflakes) inside a camera-wrapped box that leans
+ * with player velocity. Zero CPU particle uploads per frame; 2 draw calls total.
  */
 export class AtmosphereEffects {
   private readonly cloudInstanced: THREE.InstancedMesh;
@@ -31,29 +40,44 @@ export class AtmosphereEffects {
   private readonly dummy = new THREE.Object3D();
 
   private readonly cloudMat: THREE.MeshStandardMaterial;
-  private readonly pollenPoints: THREE.Points;
-  private readonly pollenMat: THREE.PointsMaterial;
-  private readonly pollenCount = 140;
-  private activePollenCount = 105;
-  private readonly pollenBaseOffsets: Float32Array;
-  private readonly pollenPhases: Float32Array;
+  private readonly particlePoints: THREE.Points;
+  private readonly particleMat: THREE.ShaderMaterial;
+  private readonly particleUniforms: {
+    uTime: { value: number };
+    uCameraPos: { value: THREE.Vector3 };
+    uPlayerVel: { value: THREE.Vector3 };
+    uBoxSize: { value: THREE.Vector3 };
+    uColor: { value: THREE.Color };
+    uSize: { value: number };
+    uOpacity: { value: number };
+    uMode: { value: number }; // 0=pollen/firefly/sky, 1=desert wisp, 2=snow
+    uSpeed: { value: number };
+    uLeanStrength: { value: number };
+    uMap: { value: THREE.Texture };
+  };
+
+  private activeParticleCount = PARTICLE_COUNT_FULL;
   private readonly dayPollenColor = new THREE.Color(0xffe8a6);
   private readonly nightFireflyColor = new THREE.Color(0xc8ff68);
-  private readonly snowColor = new THREE.Color(0xeef6ff);
-  private readonly desertDustColor = new THREE.Color(0xf2ba82);
-  private readonly dayCloudColor = new THREE.Color(0xfff8eb);
+  private readonly snowColor = new THREE.Color(0xdcebf7);
+  private readonly desertDustColor = new THREE.Color(0xe6b078);
+  private readonly skyMoteColor = new THREE.Color(0xa6fff6);
+  private readonly dayCloudColor = new THREE.Color(0xf0eadf);
   private readonly nightCloudColor = new THREE.Color(0x283555);
   private nightFactor = 0;
   private isFrost = false;
   private isDesert = false;
+  private isSky = false;
+  private weatherSpeed = 1.0;
+  private weatherOpacityBoost = 0.0;
 
   constructor(scene: THREE.Scene, pollenTexture: THREE.Texture) {
     // 1. Drifting stylized low-poly clouds rendered in 1 InstancedMesh draw call
     this.cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xfff8eb,
+      color: 0xf0eadf,
       emissive: 0xffe4b8,
-      emissiveIntensity: 0.22,
-      roughness: 0.92,
+      emissiveIntensity: 0.16,
+      roughness: 0.94,
       metalness: 0.0,
       flatShading: true,
       fog: false,
@@ -97,48 +121,118 @@ export class AtmosphereEffects {
     this.cloudInstanced.frustumCulled = false;
     scene.add(this.cloudInstanced);
 
-    // 2. Floating sunlit pollen motes -> fireflies at night -> snowflakes in Frostpeak
-    const positions = new Float32Array(this.pollenCount * 3);
-    this.pollenBaseOffsets = new Float32Array(this.pollenCount * 3);
-    this.pollenPhases = new Float32Array(this.pollenCount);
+    // 2. GPU vertex-shader ambient particles in a camera-wrapped box (zero CPU uploads)
+    const offsets = new Float32Array(PARTICLE_COUNT_FULL * 3);
+    const seeds = new Float32Array(PARTICLE_COUNT_FULL);
+    const basePositions = new Float32Array(PARTICLE_COUNT_FULL * 3);
 
-    for (let i = 0; i < this.pollenCount; i++) {
-      const ox = (Math.random() - 0.5) * 46;
-      const oy = 0.6 + Math.random() * 9.5;
-      const oz = (Math.random() - 0.5) * 46;
-      this.pollenBaseOffsets[i * 3] = ox;
-      this.pollenBaseOffsets[i * 3 + 1] = oy;
-      this.pollenBaseOffsets[i * 3 + 2] = oz;
-      this.pollenPhases[i] = Math.random() * Math.PI * 2;
-
-      positions[i * 3] = ox;
-      positions[i * 3 + 1] = oy;
-      positions[i * 3 + 2] = oz;
+    for (let i = 0; i < PARTICLE_COUNT_FULL; i++) {
+      offsets[i * 3] = Math.random() * PARTICLE_BOX_X;
+      offsets[i * 3 + 1] = Math.random() * PARTICLE_BOX_Y;
+      offsets[i * 3 + 2] = Math.random() * PARTICLE_BOX_Z;
+      seeds[i] = Math.random() * Math.PI * 2;
     }
 
-    const pollenGeom = new THREE.BufferGeometry();
-    pollenGeom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const pGeom = new THREE.BufferGeometry();
+    pGeom.setAttribute('position', new THREE.BufferAttribute(basePositions, 3));
+    pGeom.setAttribute('aOffset', new THREE.BufferAttribute(offsets, 3));
+    pGeom.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
 
-    this.pollenMat = new THREE.PointsMaterial({
-      map: pollenTexture,
-      color: 0xffe8a6,
-      size: 0.28,
+    this.particleUniforms = {
+      uTime: { value: 0 },
+      uCameraPos: { value: new THREE.Vector3() },
+      uPlayerVel: { value: new THREE.Vector3() },
+      uBoxSize: { value: new THREE.Vector3(PARTICLE_BOX_X, PARTICLE_BOX_Y, PARTICLE_BOX_Z) },
+      uColor: { value: this.dayPollenColor.clone() },
+      uSize: { value: 18.0 },
+      uOpacity: { value: 0.68 },
+      uMode: { value: 0 },
+      uSpeed: { value: 1.0 },
+      uLeanStrength: { value: PARTICLE_LEAN_STRENGTH },
+      uMap: { value: pollenTexture },
+    };
+
+    this.particleMat = new THREE.ShaderMaterial({
+      uniforms: this.particleUniforms as unknown as Record<string, THREE.IUniform>,
       transparent: true,
-      opacity: 0.72,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        attribute vec3 aOffset;
+        attribute float aSeed;
+
+        uniform float uTime;
+        uniform vec3 uCameraPos;
+        uniform vec3 uPlayerVel;
+        uniform vec3 uBoxSize;
+        uniform float uSize;
+        uniform float uMode;
+        uniform float uSpeed;
+        uniform float uLeanStrength;
+
+        varying float vAlpha;
+
+        void main() {
+          vec3 drift = vec3(0.0);
+          float t = uTime * uSpeed;
+
+          if (uMode > 1.5) {
+            // Frostpeak falling snow
+            drift.x = sin(t * 0.85 + aSeed) * 2.4 - t * 0.65;
+            drift.y = -t * 2.15;
+            drift.z = cos(t * 0.72 + aSeed * 1.3) * 1.9;
+          } else if (uMode > 0.5) {
+            // Sunstone horizontal sand wisps
+            drift.x = t * 3.1;
+            drift.y = sin(t * 0.9 + aSeed) * 0.65;
+            drift.z = cos(t * 0.52 + aSeed * 0.9) * 1.7 + t * 0.7;
+          } else {
+            // Emerald dust motes / fireflies / sky motes
+            drift.x = sin(t * 0.45 + aSeed) * 2.1 + t * 0.25;
+            drift.y = cos(t * 0.62 + aSeed * 1.4) * 0.85 + t * 0.14;
+            drift.z = cos(t * 0.38 + aSeed * 0.8) * 1.9;
+          }
+
+          // Camera-wrapped box modulo so particles never run out or teleport visibly
+          vec3 rel = mod(aOffset + drift - uCameraPos, uBoxSize) - uBoxSize * 0.5;
+          // Lean subtly with player velocity relative to air stream
+          float heightNorm = clamp((rel.y + uBoxSize.y * 0.5) / uBoxSize.y, 0.0, 1.0);
+          rel.xz -= clamp(uPlayerVel.xz, vec2(-18.0), vec2(18.0)) * uLeanStrength * heightNorm;
+
+          vec3 worldPos = uCameraPos + rel;
+          vec4 mvPosition = viewMatrix * vec4(worldPos, 1.0);
+          float dist = max(1.0, -mvPosition.z);
+
+          // Soft fade near box edges to eliminate wrap pop
+          vec3 edge = abs(rel) / (uBoxSize * 0.5);
+          float boxFade = (1.0 - smoothstep(0.75, 1.0, max(edge.x, edge.z)))
+                        * (1.0 - smoothstep(0.75, 1.0, edge.y));
+          vAlpha = boxFade * (0.65 + 0.35 * sin(uTime * 1.8 + aSeed * 3.0));
+
+          gl_PointSize = clamp(uSize * (12.0 / dist), 1.5, 18.0);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying float vAlpha;
+
+        void main() {
+          vec4 tex = texture2D(uMap, gl_PointCoord);
+          float a = tex.a * vAlpha * uOpacity;
+          if (a < 0.02) discard;
+          gl_FragColor = vec4(uColor * tex.rgb, a);
+        }
+      `,
     });
 
-    this.pollenPoints = new THREE.Points(pollenGeom, this.pollenMat);
-    this.pollenPoints.frustumCulled = false;
-    freezeStaticObject(this.pollenPoints);
-    scene.add(this.pollenPoints);
+    this.particlePoints = new THREE.Points(pGeom, this.particleMat);
+    this.particlePoints.frustumCulled = false;
+    this.particlePoints.renderOrder = 3;
+    scene.add(this.particlePoints);
   }
-
-  private isSky = false;
-  private readonly skyMoteColor = new THREE.Color(0xa6fff6);
-  private weatherSpeed = 1.0;
-  private weatherOpacityBoost = 0.0;
 
   public setEnvironment(
     nightFactor: number,
@@ -154,39 +248,47 @@ export class AtmosphereEffects {
     this.weatherOpacityBoost = weatherOpacityBoost;
 
     this.cloudMat.color.copy(this.dayCloudColor).lerp(this.nightCloudColor, nightFactor * 0.88);
-    this.cloudMat.emissiveIntensity = 0.22 * (1 - nightFactor * 0.85);
+    this.cloudMat.emissiveIntensity = 0.16 * (1 - nightFactor * 0.85);
 
     if (this.isFrost) {
-      this.pollenMat.color.copy(this.snowColor);
-      this.pollenMat.size = 0.34 + weatherOpacityBoost * 0.24;
+      this.particleUniforms.uColor.value.copy(this.snowColor);
+      this.particleUniforms.uSize.value = 18.0 + weatherOpacityBoost * 10.0;
+      this.particleUniforms.uMode.value = 2.0;
     } else if (this.isSky) {
-      this.pollenMat.color.copy(this.skyMoteColor).lerp(this.dayPollenColor, 0.25);
-      this.pollenMat.size = 0.34 + nightFactor * 0.14;
+      this.particleUniforms.uColor.value.copy(this.skyMoteColor).lerp(this.dayPollenColor, 0.25);
+      this.particleUniforms.uSize.value = 16.0 + nightFactor * 6.0;
+      this.particleUniforms.uMode.value = 0.0;
     } else if (this.isDesert) {
-      this.pollenMat.color.copy(this.desertDustColor).lerp(this.nightFireflyColor, nightFactor * 0.5);
-      this.pollenMat.size = 0.26 + nightFactor * 0.12 + weatherOpacityBoost * 0.14;
+      this.particleUniforms.uColor.value.copy(this.desertDustColor).lerp(this.nightFireflyColor, nightFactor * 0.45);
+      this.particleUniforms.uSize.value = 14.0 + weatherOpacityBoost * 8.0;
+      this.particleUniforms.uMode.value = 1.0;
     } else {
-      this.pollenMat.color.copy(this.dayPollenColor).lerp(this.nightFireflyColor, nightFactor);
-      this.pollenMat.size = 0.28 + nightFactor * 0.16 + weatherOpacityBoost * 0.12;
+      this.particleUniforms.uColor.value.copy(this.dayPollenColor).lerp(this.nightFireflyColor, nightFactor);
+      this.particleUniforms.uSize.value = 14.0 + nightFactor * 7.0 + weatherOpacityBoost * 6.0;
+      this.particleUniforms.uMode.value = 0.0;
     }
+    this.particleUniforms.uSpeed.value = this.weatherSpeed;
   }
 
-  public setGraphicsQuality(quality: 'performance' | 'balanced' | 'high'): void {
-    this.activePollenCount =
-      quality === 'performance' ? 60 : quality === 'balanced' ? 105 : this.pollenCount;
-    this.pollenPoints.geometry.setDrawRange(0, this.activePollenCount);
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    this.activeParticleCount =
+      quality === 'performance' ? PARTICLE_COUNT_PERF : PARTICLE_COUNT_FULL;
+    this.particlePoints.geometry.setDrawRange(0, this.activeParticleCount);
   }
 
-  public update(playerPos: THREE.Vector3, dt: number, elapsedTime: number): void {
-    this.cloudInstanced.position.set(playerPos.x, 0, playerPos.z);
+  public update(
+    focusPos: THREE.Vector3,
+    dt: number,
+    elapsedTime: number,
+    playerVel?: THREE.Vector3
+  ): void {
+    this.cloudInstanced.position.set(focusPos.x, 0, focusPos.z);
 
     const cloudWindMult = 0.7 + this.weatherSpeed * 0.35;
     for (let i = 0; i < this.clusters.length; i++) {
       const c = this.clusters[i];
       c.x += c.speed * cloudWindMult * dt;
-      if (c.x > 195) {
-        c.x = -195;
-      }
+      if (c.x > 195) c.x = -195;
 
       const cosR = Math.cos(c.rotY);
       const sinR = Math.sin(c.rotY);
@@ -207,42 +309,17 @@ export class AtmosphereEffects {
     this.cloudInstanced.instanceMatrix.needsUpdate = true;
 
     const baseOpacity = this.isFrost
-      ? 0.84
+      ? 0.80
       : this.nightFactor > 0.25
-        ? 0.65 + this.nightFactor * 0.28 * (0.65 + 0.35 * Math.sin(elapsedTime * 2.8))
-        : 0.68;
-    this.pollenMat.opacity = Math.min(0.95, baseOpacity + this.weatherOpacityBoost);
-
-    const yScale = this.isFrost ? 1.15 : 1 - this.nightFactor * 0.45;
-    const driftSpeed = this.weatherSpeed;
-    const posAttr = this.pollenPoints.geometry.attributes.position as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-    const count = this.activePollenCount;
-    for (let i = 0; i < count; i++) {
-      const idx = i * 3;
-      const ph = this.pollenPhases[i];
-      const baseX = this.pollenBaseOffsets[idx];
-      const baseY = this.pollenBaseOffsets[idx + 1] * yScale;
-      const baseZ = this.pollenBaseOffsets[idx + 2];
-
-      if (this.isFrost) {
-        // Gentle-to-brisk downward drifting snowflakes
-        const fall = (elapsedTime * (1.85 * driftSpeed) + ph * 3.0) % 10.5;
-        arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.85 * driftSpeed + ph) * (2.6 * driftSpeed);
-        arr[idx + 1] = playerPos.y + 10.0 - fall;
-        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.72 + ph * 1.2) * 2.2;
-      } else if (this.isDesert) {
-        // Warm horizontal desert breeze blowing across dunes
-        const windShift = ((elapsedTime * 2.4 * driftSpeed + ph * 7.0) % 44) - 22;
-        arr[idx] = playerPos.x + ((baseX + windShift + 23) % 46) - 23;
-        arr[idx + 1] = playerPos.y + baseY * 0.85 + Math.sin(elapsedTime * 0.9 + ph) * 0.7;
-        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.5 + ph * 0.9) * 1.8;
-      } else {
-        arr[idx] = playerPos.x + baseX + Math.sin(elapsedTime * 0.45 * driftSpeed + ph) * (2.2 * driftSpeed);
-        arr[idx + 1] = playerPos.y + baseY + Math.cos(elapsedTime * 0.65 + ph * 1.3) * 0.9;
-        arr[idx + 2] = playerPos.z + baseZ + Math.cos(elapsedTime * 0.38 * driftSpeed + ph * 0.8) * 2.0;
-      }
+        ? 0.62 + this.nightFactor * 0.24
+        : 0.62;
+    this.particleUniforms.uOpacity.value = Math.min(0.92, baseOpacity + this.weatherOpacityBoost);
+    this.particleUniforms.uTime.value = elapsedTime;
+    this.particleUniforms.uCameraPos.value.set(focusPos.x, focusPos.y + 3.2, focusPos.z);
+    if (playerVel) {
+      this.particleUniforms.uPlayerVel.value.copy(playerVel);
+    } else {
+      this.particleUniforms.uPlayerVel.value.set(0, 0, 0);
     }
-    posAttr.needsUpdate = true;
   }
 }

@@ -148,7 +148,7 @@ export class PlayerController {
   public upgradeGlideSpeedMultiplier = 1.0;
   public isRespawning = false;
 
-  private readonly velocity = new THREE.Vector3();
+  public readonly velocity = new THREE.Vector3();
   private facingYaw = Math.PI - 0.34;
   private animPhase = 0;
   private dashTimer = 0;
@@ -243,6 +243,14 @@ export class PlayerController {
     dirX: 0,
     dirZ: 1,
   };
+  public readonly contactShadowState = {
+    visible: true,
+    x: 0,
+    surfaceY: 0,
+    z: 0,
+    diameter: 1.25,
+    strength: 0.72,
+  };
   private combatCallbacks: PlayerCombatCallbacks | null = null;
 
   constructor(scene: THREE.Scene, contactShadowTexture: THREE.Texture) {
@@ -253,9 +261,11 @@ export class PlayerController {
     this.position.set(SPAWN_X, startY, SPAWN_Z);
     this.mesh.root.position.copy(this.position);
     this.mesh.root.rotation.y = this.facingYaw;
-    this.mesh.contactShadow.position.set(SPAWN_X, startY + 0.06, SPAWN_Z);
+    this.mesh.contactShadow.visible = false;
+    this.contactShadowState.x = SPAWN_X;
+    this.contactShadowState.surfaceY = startY;
+    this.contactShadowState.z = SPAWN_Z;
     scene.add(this.mesh.root);
-    scene.add(this.mesh.contactShadow);
     scene.add(this.mesh.plungeShockwave);
   }
 
@@ -2162,14 +2172,15 @@ export class PlayerController {
     const shadowSurfaceY = this.isMounted ? Math.max(baseSurfaceY, WATER_LEVEL) : floorY;
     const heightAboveFloor = Math.max(0, this.position.y - shadowSurfaceY);
     const showContactShadow = !this.realtimeShadowsEnabled || !this.isGrounded || this.isMounted;
-    this.mesh.contactShadow.visible = showContactShadow;
-    if (showContactShadow) {
-      const shadowScale = clamp(1.0 - heightAboveFloor * 0.08, 0.35, 1.0);
-      this.mesh.contactShadow.position.set(this.position.x, shadowSurfaceY + 0.055, this.position.z);
-      this.mesh.contactShadow.scale.set(shadowScale, 1, shadowScale);
-      (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
-        clamp(0.72 - heightAboveFloor * 0.075, 0.08, 0.72);
-    }
+    this.contactShadowState.visible = showContactShadow || this.isGrounded;
+    const shadowScale = clamp(1.0 - heightAboveFloor * 0.08, 0.35, 1.0);
+    this.contactShadowState.x = this.position.x;
+    this.contactShadowState.surfaceY = shadowSurfaceY;
+    this.contactShadowState.z = this.position.z;
+    this.contactShadowState.diameter = 1.25 * shadowScale;
+    this.contactShadowState.strength = showContactShadow
+      ? clamp(0.95 - heightAboveFloor * 0.09, 0.22, 0.95)
+      : 0.45;
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     let yawDiff = 0;

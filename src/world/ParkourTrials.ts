@@ -567,7 +567,7 @@ export class ParkourTrials {
       color: 0xffffff,
       vertexColors: true,
       roughness: 0.84,
-      metalness: 0.06,
+      metalness: 0.0,
       flatShading: true,
     });
     applyFresnelRim(mat, 0.9);

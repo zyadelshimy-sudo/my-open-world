@@ -335,7 +335,8 @@ export class SettingsModal {
       if (
         parsed.quality === 'performance' ||
         parsed.quality === 'balanced' ||
-        parsed.quality === 'high'
+        parsed.quality === 'high' ||
+        parsed.quality === 'cinematic'
       ) {
         this.state.quality = parsed.quality;
       }

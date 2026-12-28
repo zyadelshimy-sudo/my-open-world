@@ -23,6 +23,7 @@ import {
   type ShrineSaveState,
 } from './ShrineTypes';
 import { SkywardGaleShrine } from './SkywardGaleShrine';
+import { RefractedLightShrine } from './RefractedLightShrine';
 
 export const PORTAL_FOOTPRINT_RADIUS = 6.0;
 export const PORTAL_MIN_ELEVATION = WATER_LEVEL + 2.5;
@@ -417,6 +418,12 @@ export class ShrineManager {
       onFallRespawn: (x, y, z, yaw) => {
         this.callbacks.onCheckpointRespawn(x, y, z, yaw);
       },
+    }));
+
+    this.registerChamberBuilder('refracted_light', () => new RefractedLightShrine(this.textures, this.audio, {
+      alreadyCleared: this.saveState.shrines.refracted_light.relicClaimed,
+      onClaimRelic: () => this.claimShrineReward('refracted_light'),
+      onRequestExit: () => void this.exitShrine(),
     }));
 
     this.enterBtn?.addEventListener('click', (e) => {

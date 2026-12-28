@@ -95,4 +95,108 @@ assert(d3toA1 <= GRAPPLE_MAX_RANGE, `Stage 4 CP3 -> Anchor 1 (${d3toA1.toFixed(2
 assert(dA1toA2 <= GRAPPLE_MAX_RANGE, `Stage 4 Anchor 1 -> Anchor 2 (${dA1toA2.toFixed(2)}m) <= GRAPPLE_MAX_RANGE (${GRAPPLE_MAX_RANGE}m)`);
 assert(dA2toSanctumEdge <= GRAPPLE_MAX_RANGE && dA2toSanctumEdge < glideHorizontalReach(38.5 - 35.5 + 1.5), `Stage 4 Anchor 2 -> Sanctum edge (${dA2toSanctumEdge.toFixed(2)}m) easily reachable`);
 
-console.log('\nAll Phase 3 Skyward Gale checks PASSED.');
+console.log('\n--- Phase 4: Refracted Light 8×8×8 = 512 Optics & Wall Occlusion ---');
+const RL_BEAM_Y = 22.4;
+const RL_EMITTER = { x: -14.0, z: -6.0, dx: 1, dz: 0 };
+const RL_MIRRORS = [{ x: -6.0, z: -6.0 }, { x: -6.0, z: 8.0 }, { x: 8.0, z: 8.0 }];
+const RL_RELAY = { x: 0.0, z: 8.0, r: 1.05 };
+const RL_SANCTUM = { x: 8.0, z: -6.0, r: 1.15 };
+const RL_WALLS = [
+  { minX: -1.0, maxX: 1.0, minY: 20.0, maxY: 27.0, minZ: -10.0, maxZ: 2.0 },
+  { minX: -16.8, maxX: -15.8, minY: 20.0, maxY: 28.0, minZ: -16.8, maxZ: 16.8 },
+  { minX: 15.8, maxX: 16.8, minY: 20.0, maxY: 28.0, minZ: -16.8, maxZ: 16.8 },
+  { minX: -16.8, maxX: 16.8, minY: 20.0, maxY: 28.0, minZ: -16.8, maxZ: -15.8 },
+  { minX: -16.8, maxX: 16.8, minY: 20.0, maxY: 28.0, minZ: 15.8, maxZ: 16.8 },
+];
+
+function segBlocked(ax, ay, az, bx, by, bz) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  for (const w of RL_WALLS) {
+    let tMin = 0, tMax = 1;
+    for (const [o, d, lo, hi] of [[ax, dx, w.minX, w.maxX], [ay, dy, w.minY, w.maxY], [az, dz, w.minZ, w.maxZ]]) {
+      if (Math.abs(d) < 1e-6) { if (o < lo || o > hi) { tMin = 2; break; } }
+      else {
+        let t1 = (lo - o) / d, t2 = (hi - o) / d;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tMin = Math.max(tMin, t1); tMax = Math.min(tMax, t2);
+        if (tMin > tMax) break;
+      }
+    }
+    if (tMin <= tMax && tMax >= 0 && tMin <= 1) return true;
+  }
+  return false;
+}
+function rCircleT(ox, oz, dx, dz, cx, cz, r) {
+  const fx = cx - ox, fz = cz - oz, proj = fx * dx + fz * dz;
+  if (proj <= 0.1) return Infinity;
+  const perpSq = fx * fx + fz * fz - proj * proj;
+  if (perpSq > r * r) return Infinity;
+  const t = proj - Math.sqrt(Math.max(0, r * r - perpSq));
+  return t > 0.1 ? t : proj;
+}
+function rWallsT(ox, oz, dx, dz) {
+  let best = 48;
+  for (const w of RL_WALLS) {
+    if (RL_BEAM_Y < w.minY || RL_BEAM_Y > w.maxY) continue;
+    let tMin = 0, tMax = best;
+    for (const [o, d, lo, hi] of [[ox, dx, w.minX, w.maxX], [oz, dz, w.minZ, w.maxZ]]) {
+      if (Math.abs(d) < 1e-6) { if (o < lo || o > hi) { tMin = best + 1; break; } }
+      else {
+        let t1 = (lo - o) / d, t2 = (hi - o) / d;
+        if (t1 > t2) [t1, t2] = [t2, t1];
+        tMin = Math.max(tMin, t1); tMax = Math.min(tMax, t2);
+        if (tMin > tMax) break;
+      }
+    }
+    if (tMin <= tMax && tMin > 0.1 && tMin < best) best = tMin;
+  }
+  return best;
+}
+function evalOptics(a0, a1, a2) {
+  const ang = [a0, a1, a2];
+  let ox = RL_EMITTER.x, oz = RL_EMITTER.z, dx = RL_EMITTER.dx, dz = RL_EMITTER.dz, last = -1;
+  let relayLit = false, sanctumLit = false;
+  for (let b = 0; b < 5; b++) {
+    const wallT = rWallsT(ox, oz, dx, dz);
+    const relayT = rCircleT(ox, oz, dx, dz, RL_RELAY.x, RL_RELAY.z, RL_RELAY.r);
+    const sancT = rCircleT(ox, oz, dx, dz, RL_SANCTUM.x, RL_SANCTUM.z, RL_SANCTUM.r);
+    let mT = Infinity, mIdx = -1;
+    for (let i = 0; i < 3; i++) {
+      if (i === last) continue;
+      const t = rCircleT(ox, oz, dx, dz, RL_MIRRORS[i].x, RL_MIRRORS[i].z, 0.85);
+      if (t < mT) { mT = t; mIdx = i; }
+    }
+    if (relayT < Math.min(wallT, mT, sancT)) relayLit = true;
+    if (sancT < Math.min(wallT, mT)) { sanctumLit = true; break; }
+    if (mIdx >= 0 && mT < wallT) {
+      const m = RL_MIRRORS[mIdx];
+      const th = ang[mIdx] * (Math.PI / 4);
+      const nx = Math.cos(th), nz = Math.sin(th);
+      const dot = dx * nx + dz * nz;
+      if (dot >= -0.15) break;
+      const rx = dx - 2 * dot * nx, rz = dz - 2 * dot * nz;
+      const len = Math.hypot(rx, rz) || 1;
+      ox = m.x; oz = m.z; dx = rx / len; dz = rz / len; last = mIdx;
+    } else break;
+  }
+  return { relayLit, sanctumLit };
+}
+
+const solutions = [];
+for (let a0 = 0; a0 < 8; a0++) {
+  for (let a1 = 0; a1 < 8; a1++) {
+    for (let a2 = 0; a2 < 8; a2++) {
+      const res = evalOptics(a0, a1, a2);
+      if (res.relayLit && res.sanctumLit) solutions.push([a0, a1, a2]);
+    }
+  }
+}
+const startRes = evalOptics(0, 2, 6);
+assert(!startRes.relayLit && !startRes.sanctumLit, `Start state [0,2,6] is NOT solved (relay=${startRes.relayLit}, sanctum=${startRes.sanctumLit})`);
+assert(solutions.length > 0, `Exhaustive 512-state search found ${solutions.length} solution(s): ${JSON.stringify(solutions)}`);
+assert(solutions.some(s => s[0] === 3 && s[1] === 7 && s[2] === 5), `Expected solution [3,7,5] verified valid`);
+assert(segBlocked(-10, 22, -4, 10, 25.8, -4), `Central sandstone divider wall blocks cross-chamber shot`);
+assert(!segBlocked(-10, 21.3, -6, -10, 25.8, -13), `Clear line of sight to Switch A is unobstructed`);
+assert(!segBlocked(10, 21.3, -6, 10, 25.8, -13), `Clear line of sight to Switch B is unobstructed`);
+
+console.log('\nAll Phase 3 & Phase 4 Shrine checks PASSED.');

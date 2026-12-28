@@ -202,10 +202,10 @@ export function evaluateRefractedLightOptics(angles: readonly [number, number, n
   let sanctumLit = false;
   const hitMirrors: number[] = [];
 
-  let ox = REFRACTED_LIGHT_EMITTER.x;
-  let oz = REFRACTED_LIGHT_EMITTER.z;
-  let dx = REFRACTED_LIGHT_EMITTER.dirX;
-  let dz = REFRACTED_LIGHT_EMITTER.dirZ;
+  let ox: number = REFRACTED_LIGHT_EMITTER.x;
+  let oz: number = REFRACTED_LIGHT_EMITTER.z;
+  let dx: number = REFRACTED_LIGHT_EMITTER.dirX;
+  let dz: number = REFRACTED_LIGHT_EMITTER.dirZ;
   let lastMirrorIdx = -1;
 
   for (let bounce = 0; bounce < 5; bounce++) {

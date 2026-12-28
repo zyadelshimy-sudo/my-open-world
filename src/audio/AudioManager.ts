@@ -1960,4 +1960,78 @@ export class AudioManager {
       osc.stop(start + 0.24);
     }
   }
+
+  /**
+   * Low resonant stone-on-stone grinding sound when rotating a Shrine mirror pedestal by 45°.
+   */
+  public playStoneScrape(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(220, now);
+    filter.frequency.linearRampToValueAtTime(160, now + 0.24);
+    filter.Q.setValueAtTime(2.6, now);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.24, now + 0.03);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    src.connect(filter).connect(ng).connect(this.masterGain);
+    src.start(now, Math.random() * 0.8, 0.28);
+
+    const thud = this.ctx.createOscillator();
+    const tg = this.ctx.createGain();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(98, now + 0.16);
+    thud.frequency.exponentialRampToValueAtTime(52, now + 0.28);
+    tg.gain.setValueAtTime(0.001, now + 0.16);
+    tg.gain.linearRampToValueAtTime(0.16, now + 0.17);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    thud.connect(tg).connect(this.masterGain);
+    thud.start(now + 0.16);
+    thud.stop(now + 0.32);
+  }
+
+  /**
+   * Warm harmonic solar chime when a solar beam locks into a Shrine receiver.
+   */
+  public playSolarBeamLock(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const chord = [523.25, 659.25, 1046.5];
+    for (let i = 0; i < chord.length; i++) {
+      const start = now + i * 0.04;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(chord[i], start);
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.12, start + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.55);
+      osc.connect(g).connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.58);
+    }
+  }
+
+  /**
+   * Crisp metallic-crystal ding when a Sun Bow arrow strikes an elevated Sun Switch.
+   */
+  public playSwitchHit(): void {
+    if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(1320, now + 0.12);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.2, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.38);
+  }
 }

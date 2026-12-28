@@ -89,6 +89,8 @@ export class Engine {
     this.renderer.shadowMap.enabled = !isPerformanceInit;
     // Smooth PCFShadowMap (1024x1024) on Balanced & High for crisp, block-free character shadows
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Count every pass (shadow + main + post) accurately by resetting info once per frame
+    this.renderer.info.autoReset = false;
 
     this.scene = new THREE.Scene();
     this.scene.background = FOG_COLOR.clone();
@@ -312,6 +314,7 @@ export class Engine {
       this.waterUniforms.uTime.value = this.elapsedTime;
 
       onFrame(dt, this.elapsedTime);
+      this.renderer.info.reset();
       this.renderer.render(this.scene, this.camera);
     };
     this.rafId = requestAnimationFrame(tick);

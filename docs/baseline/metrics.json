@@ -1,0 +1,75 @@
+{
+  "version": "1.2.0-baseline",
+  "viewport": "1280x720",
+  "dpr": 1,
+  "timeOfDay": 0.64,
+  "cameraPoseWatchtowerHero": {
+    "pos": [46, 22.3, -46],
+    "lookAt": [32, 21.3, -68]
+  },
+  "threeVersion": "0.172.0",
+  "watchtowerPerformance": {
+    "calls": 59,
+    "triangles": 72811,
+    "points": 166,
+    "geometries": 81,
+    "textures": 22,
+    "activeChunks": 9,
+    "visibleMeshes": 60,
+    "shadowCasters": 1
+  },
+  "watchtowerBalanced": {
+    "calls": 69,
+    "triangles": 119688,
+    "points": 211,
+    "geometries": 78,
+    "textures": 22,
+    "activeChunks": 25,
+    "visibleMeshes": 79,
+    "shadowCasters": 1,
+    "byType": {
+      "Mesh:SphereGeometry": 1,
+      "Mesh:PlaneGeometry": 28,
+      "Instanced:Mesh:BufferGeometry": 18,
+      "Instanced:Mesh:CylinderGeometry": 4,
+      "Mesh:BufferGeometry": 12,
+      "Mesh:ConeGeometry": 1,
+      "Mesh:OctahedronGeometry": 2,
+      "Instanced:Mesh:IcosahedronGeometry": 1,
+      "Points:BufferGeometry": 3,
+      "Instanced:Mesh:OctahedronGeometry": 2,
+      "SkinnedMesh:BufferGeometry": 2,
+      "Mesh:BoxGeometry": 1,
+      "Sprite:BufferGeometry": 1,
+      "Instanced:Mesh:RingGeometry": 2,
+      "Instanced:Mesh:TorusGeometry": 1
+    }
+  },
+  "watchtowerHigh": {
+    "calls": 76,
+    "triangles": 165610,
+    "points": 246,
+    "geometries": 82,
+    "textures": 22,
+    "activeChunks": 25,
+    "visibleMeshes": 79,
+    "shadowCasters": 8
+  },
+  "explorerSpawnBalanced": {
+    "calls": 48,
+    "triangles": 52720,
+    "points": 147,
+    "geometries": 82,
+    "textures": 22,
+    "activeChunks": 25,
+    "visibleMeshes": 64,
+    "shadowCasters": 1
+  },
+  "portraitStaminaOverlap360x800": {
+    "ring": { "top": 640, "bottom": 688, "left": 156, "right": 204 },
+    "staff": { "top": 660, "bottom": 708, "left": 150, "right": 198 },
+    "gust": { "top": 650, "bottom": 706, "left": 210, "right": 266 },
+    "overlapPxStaff": 28,
+    "overlapPxGust": 38
+  }
+}

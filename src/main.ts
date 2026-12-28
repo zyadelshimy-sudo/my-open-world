@@ -1094,6 +1094,9 @@ const getParkourGatePos = (
   out: THREE.Vector3
 ): boolean => parkourTrials.getGatePosition(id, out);
 
+let debugPose: { x: number; y: number; z: number; lx: number; ly: number; lz: number } | null = null;
+let debugTimeLock: number | null = null;
+
 engine.start((dt, elapsed) => {
   const onTitle = titleScreen.isActive();
   const inFlyIn = orbitCamera.isFlyInActive();
@@ -1181,9 +1184,12 @@ engine.start((dt, elapsed) => {
   }
 
   // Feed Storm Guardian twilight storm tint & lightning sky flashes into DayNightCycle (zero PointLights)
+  if (debugTimeLock !== null) {
+    dayNight.timeOfDay = debugTimeLock;
+  }
   dayNight.setStormState(stormBoss.getStormSkyTarget(), stormBoss.getSkyFlashIntensity());
   dayNight.update(
-    inPhoto ? dt * 0.15 : dt,
+    inPhoto || debugTimeLock !== null ? 0 : dt,
     engine.skyUniforms,
     engine.waterUniforms,
     engine.sunLight,
@@ -1193,6 +1199,11 @@ engine.start((dt, elapsed) => {
     engine.scene.background as THREE.Color,
     engine.camera.position
   );
+  if (debugPose) {
+    engine.camera.position.set(debugPose.x, debugPose.y, debugPose.z);
+    engine.camera.lookAt(debugPose.lx, debugPose.ly, debugPose.lz);
+    engine.camera.updateMatrixWorld(true);
+  }
   const nf = dayNight.nightFactor;
 
   // Detect player biome (including 4th Skybound Archipelago biome) for discovery banner, fog tint, weather, and soundtrack
@@ -1449,3 +1460,108 @@ engine.start((dt, elapsed) => {
     statsBadge.update(engine.renderer, chunkManager.getActiveChunkCount(), dt);
   }
 });
+
+(window as unknown as Record<string, unknown>).__WINDCREST_DEBUG__ = {
+  dismissTitle: () => {
+    if (titleScreen.isActive()) {
+      titleScreen.hide(true);
+      dayNight.setTitleScreenLock(false);
+    }
+  },
+  setTimeOfDay: (t: number | null) => {
+    debugTimeLock = t;
+    if (t !== null) {
+      dayNight.setTitleScreenLock(false);
+      dayNight.timeOfDay = t;
+      dayNight.update(
+        0,
+        engine.skyUniforms,
+        engine.waterUniforms,
+        engine.sunLight,
+        engine.hemiLight,
+        engine.sunDirection,
+        engine.fog,
+        engine.scene.background as THREE.Color,
+        engine.camera.position
+      );
+    }
+  },
+  setQuality: (q: 'performance' | 'balanced' | 'high') => {
+    settingsModal.state.quality = q;
+    engine.setGraphicsQuality(q);
+    chunkManager.setGraphicsQuality(q);
+    atmosphere.setGraphicsQuality(q);
+    watchtower.setCastShadow(q === 'high');
+    player.realtimeShadowsEnabled = q !== 'performance';
+  },
+  setCameraPose: (x: number, y: number, z: number, lx: number, ly: number, lz: number) => {
+    debugPose = { x, y, z, lx, ly, lz };
+    engine.camera.position.set(x, y, z);
+    engine.camera.lookAt(lx, ly, lz);
+    engine.camera.updateMatrixWorld(true);
+    engine.renderer.info.reset();
+    engine.renderer.render(engine.scene, engine.camera);
+  },
+  clearCameraPose: () => {
+    debugPose = null;
+  },
+  setPlayerPos: (x: number, y: number, z: number) => {
+    chunkManager.prewarmAround(x, z);
+    player.teleportTo(x, y, z);
+    engine.followTarget(player.position);
+  },
+  setStamina: (val: number, exhausted = false) => {
+    player.stamina = val;
+    player.isExhausted = exhausted;
+    staminaRing.update(val, exhausted);
+  },
+  getWatchtowerPos: () => ({
+    x: LANDMARK_X,
+    y: watchtower.worldPosition.y,
+    z: LANDMARK_Z,
+  }),
+  renderAndGetStats: () => {
+    if (debugPose) {
+      engine.camera.position.set(debugPose.x, debugPose.y, debugPose.z);
+      engine.camera.lookAt(debugPose.lx, debugPose.ly, debugPose.lz);
+      engine.camera.updateMatrixWorld(true);
+    }
+    engine.renderer.info.reset();
+    engine.renderer.render(engine.scene, engine.camera);
+    const byType: Record<string, number> = {};
+    let visibleMeshes = 0;
+    let shadowCasters = 0;
+    engine.scene.traverse((obj) => {
+      if (!obj.visible) return;
+      let p: THREE.Object3D | null = obj.parent;
+      while (p) {
+        if (!p.visible) return;
+        p = p.parent;
+      }
+      const mesh = obj as THREE.Mesh;
+      if (mesh.isMesh || (obj as THREE.Points).isPoints || (obj as THREE.Sprite).isSprite) {
+        visibleMeshes++;
+        if (mesh.castShadow) shadowCasters++;
+        const key = (obj as THREE.InstancedMesh).isInstancedMesh
+          ? `Instanced:${obj.type}:${(mesh.geometry?.type || 'geom')}`
+          : `${obj.type}:${mesh.geometry?.type || 'geom'}`;
+        byType[key] = (byType[key] || 0) + 1;
+      }
+    });
+    return {
+      calls: engine.renderer.info.render.calls,
+      triangles: engine.renderer.info.render.triangles,
+      lines: engine.renderer.info.render.lines,
+      points: engine.renderer.info.render.points,
+      geometries: engine.renderer.info.memory.geometries,
+      textures: engine.renderer.info.memory.textures,
+      programs: engine.renderer.info.programs?.length ?? 0,
+      activeChunks: chunkManager.getActiveChunkCount(),
+      visibleMeshes,
+      shadowCasters,
+      byType,
+      timeOfDay: dayNight.timeOfDay,
+    };
+  },
+};
+

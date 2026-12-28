@@ -24,6 +24,7 @@ import {
 } from './ShrineTypes';
 import { SkywardGaleShrine } from './SkywardGaleShrine';
 import { RefractedLightShrine } from './RefractedLightShrine';
+import { EndlessFrostShrine } from './EndlessFrostShrine';
 
 export const PORTAL_FOOTPRINT_RADIUS = 6.0;
 export const PORTAL_MIN_ELEVATION = WATER_LEVEL + 2.5;
@@ -137,6 +138,10 @@ export interface ShrineManagerCallbacks {
   onEssenceReward: (amount: number) => void;
   onToast: (title: string, subtitle: string, isFrost?: boolean) => void;
   onFlushSave: () => void;
+  onDamagePlayer: (amount: number, srcX: number, srcZ: number) => void;
+  onHitStop: (seconds: number, shake: number) => void;
+  getMeleeDamageMultiplier: () => number;
+  getWindBladeRangeBonus: () => number;
 }
 
 function makeDefaultSave(): ShrineSaveState {
@@ -423,6 +428,17 @@ export class ShrineManager {
     this.registerChamberBuilder('refracted_light', () => new RefractedLightShrine(this.textures, this.audio, {
       alreadyCleared: this.saveState.shrines.refracted_light.relicClaimed,
       onClaimRelic: () => this.claimShrineReward('refracted_light'),
+      onRequestExit: () => void this.exitShrine(),
+    }));
+
+    this.registerChamberBuilder('endless_frost', () => new EndlessFrostShrine(this.textures, this.audio, {
+      alreadyCleared: this.saveState.shrines.endless_frost.relicClaimed,
+      hasBladeFrostChill: () => this.saveState.shrines.endless_frost.relicClaimed,
+      getMeleeDamageMultiplier: () => this.callbacks.getMeleeDamageMultiplier(),
+      getWindBladeRangeBonus: () => this.callbacks.getWindBladeRangeBonus(),
+      onDamagePlayer: (amount, srcX, srcZ) => this.callbacks.onDamagePlayer(amount, srcX, srcZ),
+      onHitStop: (seconds, shake) => this.callbacks.onHitStop(seconds, shake),
+      onClaimRelic: () => this.claimShrineReward('endless_frost'),
       onRequestExit: () => void this.exitShrine(),
     }));
 

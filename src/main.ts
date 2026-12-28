@@ -287,6 +287,15 @@ shrineManager = new ShrineManager(
     onFlushSave: () => {
       saveManager.flushActiveSlot();
     },
+    onDamagePlayer: (amount, srcX, srcZ) => {
+      player.takeDamage(amount, srcX, srcZ, audio);
+    },
+    onHitStop: (seconds, shake) => {
+      if (seconds > hitStopTimer) hitStopTimer = seconds;
+      if (shake > 0) orbitCamera.addShake(shake);
+    },
+    getMeleeDamageMultiplier: () => upgradeManager.getMeleeDamageMultiplier(),
+    getWindBladeRangeBonus: () => upgradeManager.getTier('windBlade') * 0.25,
   }
 );
 shrineManager.setPlayerPosRef(player.position);

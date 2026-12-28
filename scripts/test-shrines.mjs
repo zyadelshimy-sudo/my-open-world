@@ -199,4 +199,113 @@ assert(segBlocked(-10, 22, -4, 10, 25.8, -4), `Central sandstone divider wall bl
 assert(!segBlocked(-10, 21.3, -6, -10, 25.8, -13), `Clear line of sight to Switch A is unobstructed`);
 assert(!segBlocked(10, 21.3, -6, 10, 25.8, -13), `Clear line of sight to Switch B is unobstructed`);
 
-console.log('\nAll Phase 3 & Phase 4 Shrine checks PASSED.');
+console.log('\n--- Phase 5: Endless Frost Arena Bounds, Spawns & Wave State Machine ---');
+const EF_ARENA_RADIUS = 22.0;
+const EF_PEDESTAL_RADIUS = 1.85;
+const EF_PILLARS = [
+  { x: -9.5, z: -9.5, radius: 1.65 },
+  { x: 9.5, z: -9.5, radius: 1.65 },
+  { x: -9.5, z: 9.5, radius: 1.65 },
+  { x: 9.5, z: 9.5, radius: 1.65 },
+];
+const EF_WAVES = [
+  {
+    name: 'Wave 1 (Frost Stalkers)',
+    spawns: [
+      { kind: 'stalker', hp: 75, x: 0, z: -15.0, radius: 0.9 },
+      { kind: 'stalker', hp: 75, x: -13.0, z: -10.0, radius: 0.9 },
+      { kind: 'stalker', hp: 75, x: 13.0, z: -10.0, radius: 0.9 },
+    ],
+  },
+  {
+    name: 'Wave 2 (Glacial Wisps & Stalkers)',
+    spawns: [
+      { kind: 'wisp', hp: 90, x: -13.0, z: 10.0, radius: 0.95 },
+      { kind: 'wisp', hp: 90, x: 13.0, z: 10.0, radius: 0.95 },
+      { kind: 'stalker', hp: 85, x: -6.0, z: -15.5, radius: 0.9 },
+      { kind: 'stalker', hp: 85, x: 6.0, z: -15.5, radius: 0.9 },
+    ],
+  },
+  {
+    name: 'Wave 3 (Twin Elite Frost Guardians)',
+    spawns: [
+      { kind: 'guardian', hp: 220, x: -8.0, z: -14.5, radius: 1.45 },
+      { kind: 'guardian', hp: 220, x: 8.0, z: -14.5, radius: 1.45 },
+    ],
+  },
+];
+
+function efClamp(pos, radius) {
+  const maxR = EF_ARENA_RADIUS - radius - 0.5;
+  const r = Math.hypot(pos.x, pos.z);
+  if (r > maxR && r > 0.001) {
+    pos.x = (pos.x / r) * maxR;
+    pos.z = (pos.z / r) * maxR;
+  }
+  const pedMin = EF_PEDESTAL_RADIUS + radius;
+  const pr = Math.hypot(pos.x, pos.z);
+  if (pr < pedMin) {
+    if (pr < 0.001) pos.z = pedMin;
+    else { pos.x = (pos.x / pr) * pedMin; pos.z = (pos.z / pr) * pedMin; }
+  }
+  for (const p of EF_PILLARS) {
+    const dx = pos.x - p.x, dz = pos.z - p.z;
+    const minD = p.radius + radius;
+    const d = Math.hypot(dx, dz);
+    if (d < minD) {
+      if (d < 0.001) pos.z = p.z + minD;
+      else { pos.x = p.x + (dx / d) * minD; pos.z = p.z + (dz / d) * minD; }
+    }
+  }
+}
+
+for (let w = 0; w < EF_WAVES.length; w++) {
+  for (let s = 0; s < EF_WAVES[w].spawns.length; s++) {
+    const sp = EF_WAVES[w].spawns[s];
+    const radial = Math.hypot(sp.x, sp.z);
+    const maxAllowed = EF_ARENA_RADIUS - sp.radius - 0.5;
+    assert(radial <= maxAllowed, `${EF_WAVES[w].name} #${s} radial ${radial.toFixed(2)}m <= ${maxAllowed.toFixed(2)}m`);
+    const pedDist = Math.hypot(sp.x, sp.z);
+    assert(pedDist > EF_PEDESTAL_RADIUS + sp.radius + 0.5, `${EF_WAVES[w].name} #${s} clears pedestal (${pedDist.toFixed(2)}m)`);
+    for (let p = 0; p < EF_PILLARS.length; p++) {
+      const pil = EF_PILLARS[p];
+      const pd = Math.hypot(sp.x - pil.x, sp.z - pil.z);
+      assert(pd > pil.radius + sp.radius + 0.5, `${EF_WAVES[w].name} #${s} clears pillar ${p} (${pd.toFixed(2)}m)`);
+    }
+  }
+}
+
+const oob = { x: 40, z: -25 };
+efClamp(oob, 1.45);
+assert(Math.hypot(oob.x, oob.z) <= EF_ARENA_RADIUS - 1.45 - 0.5 + 1e-6, `clampPointInArena pulls OOB guardian inside (${Math.hypot(oob.x, oob.z).toFixed(2)}m)`);
+
+const inPillar = { x: -9.5, z: -9.5 };
+efClamp(inPillar, 0.9);
+assert(Math.hypot(inPillar.x - (-9.5), inPillar.z - (-9.5)) >= 1.65 + 0.9 - 1e-6, `clampPointInArena pushes out of pillar`);
+
+const inPed = { x: 0, z: 0 };
+efClamp(inPed, 0.9);
+assert(Math.hypot(inPed.x, inPed.z) >= EF_PEDESTAL_RADIUS + 0.9 - 1e-6, `clampPointInArena pushes out of central pedestal`);
+
+// Wave progression state machine invariant: never advances while alive > 0, victory fires ONCE
+let wIdx = 0, alive = EF_WAVES[0].spawns.length, victoryCount = 0, victoryTriggered = false;
+const stepWave = () => {
+  if (!victoryTriggered && alive === 0) {
+    if (wIdx < EF_WAVES.length - 1) { wIdx++; alive = EF_WAVES[wIdx].spawns.length; }
+    else { victoryTriggered = true; victoryCount++; }
+  }
+};
+alive = 1; stepWave();
+assert(wIdx === 0 && !victoryTriggered, `Wave does not advance while aliveCount=1`);
+alive = 0; stepWave();
+assert(wIdx === 1 && alive === 4, `Wave 1 -> Wave 2 (4 enemies)`);
+alive = 1; stepWave();
+assert(wIdx === 1 && !victoryTriggered, `Wave 2 does not advance while aliveCount=1`);
+alive = 0; stepWave();
+assert(wIdx === 2 && alive === 2, `Wave 2 -> Wave 3 (Twin Guardians)`);
+alive = 0; stepWave();
+stepWave();
+stepWave();
+assert(victoryTriggered && victoryCount === 1, `Victory fires exactly once (count=${victoryCount})`);
+
+console.log('\nAll Phase 3, Phase 4 & Phase 5 Shrine checks PASSED.');

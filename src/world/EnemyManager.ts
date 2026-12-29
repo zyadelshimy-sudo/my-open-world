@@ -1474,6 +1474,27 @@ export class EnemyManager {
   }
 
   /**
+   * Spawns terrain-matched dust puffs on footsteps, takeoff, and landing (reuses existing particle pool, +0 draw calls).
+   */
+  public spawnSurfaceDust(
+    origin: THREE.Vector3,
+    surface: 'grass' | 'dirt' | 'sand' | 'stone' | 'snow' | 'water',
+    count = 8
+  ): void {
+    if (surface === 'snow') {
+      this.spawnParticles(origin.x, origin.y + 0.14, origin.z, count, 0.92, 0.96, 1.0, 2.8);
+    } else if (surface === 'sand') {
+      this.spawnParticles(origin.x, origin.y + 0.14, origin.z, count, 0.92, 0.78, 0.54, 2.9);
+    } else if (surface === 'dirt') {
+      this.spawnParticles(origin.x, origin.y + 0.14, origin.z, count, 0.72, 0.58, 0.42, 2.6);
+    } else if (surface === 'stone') {
+      this.spawnParticles(origin.x, origin.y + 0.14, origin.z, count, 0.78, 0.80, 0.82, 2.5);
+    } else if (surface === 'grass') {
+      this.spawnParticles(origin.x, origin.y + 0.14, origin.z, count, 0.72, 0.78, 0.56, 2.4);
+    }
+  }
+
+  /**
    * Spawns trailing dust & amber sparks during a Downhill Slope Slide, Wall-Run, or Bridge Grind.
    */
   public spawnSlideSparks(origin: THREE.Vector3): void {

@@ -4,6 +4,8 @@ import { FRESNEL_RIM_UNIFORMS } from './fresnelRim';
 export interface CloakUniforms {
   uTime: { value: number };
   uFlow: { value: number };
+  uWind: { value: number };
+  uVertVel: { value: number };
   uTrailPitch: { value: number };
   uTurnSway: { value: number };
   uPrimaryColor: { value: THREE.Color };
@@ -21,14 +23,14 @@ export interface CloakShaderHandle {
 }
 
 /**
- * Stylized multi-segment Wind-Cloak / Scarf attached to the explorer's shoulders.
- * Uses a single lightweight GPU vertex wave shader (1 draw call, ~120 triangles, zero allocations)
- * that matches the current Glider Wing color tier and ripples/trails dynamically with
- * speed, gliding, grappling, wall-running, and hoverboard boosts.
+ * Narrower, mid-thigh flowing Wind-Cloak attached to the explorer's upper back (`chestCloakSocket`).
+ * Uses a single lightweight GPU vertex wave shader (1 draw call, 192 triangles, zero allocations)
+ * that matches the current Glider Wing color tier and sways dynamically with ambient wind,
+ * running/gliding/hoverboard speed, vertical velocity, and turn inertia without hiding the body.
  */
 export function createWindCloak(): CloakShaderHandle {
-  const segX = 6;
-  const segY = 10;
+  const segX = 8;
+  const segY = 12;
   const cols = segX + 1;
   const rows = segY + 1;
 
@@ -37,37 +39,36 @@ export function createWindCloak(): CloakShaderHandle {
   const normals = new Float32Array(cols * rows * 3);
   const indices: number[] = [];
 
+  // Narrower silhouette & mid-thigh drape (0.62m long from collar y≈1.42 down to hem y≈0.80)
+  const baseLen = 0.62;
   for (let iy = 0; iy < rows; iy++) {
-    const v = iy / segY; // 0 = shoulder collar, 1 = flowing hem tip
-    // Taper gently across shoulders -> mid flare -> stylized swallowtail scarf tip
-    const halfW = v < 0.22
-      ? 0.25 + v * 0.35
+    const v = iy / segY; // 0 = upper-back collar pin, 1 = flowing hem tip
+    const halfW = v < 0.25
+      ? 0.11 + v * 0.16
       : v < 0.72
-        ? 0.327 + (v - 0.22) * 0.14
-        : 0.397 - (v - 0.72) * 0.56;
+        ? 0.15 + (v - 0.25) * 0.068
+        : 0.182 - (v - 0.72) * 0.17;
 
-    // Stylized slight V-notch at the bottom hem center
-    const baseLen = 1.04;
     for (let ix = 0; ix < cols; ix++) {
       const u = ix / segX; // 0..1 left to right
       const s = u * 2 - 1; // -1..1
       const idx = iy * cols + ix;
 
-      // Wrap collar slightly forward around the shoulders at top (v near 0)
-      const collarWrapZ = (1 - Math.min(1, v * 3.5)) * (0.09 - Math.abs(s) * 0.09);
-      const notchLift = v > 0.78 ? (1 - Math.abs(s)) * (v - 0.78) * 0.42 : 0;
-      const drapeArch = -Math.abs(s) * 0.04 * (1 - v);
+      // Subtle rounded drape hugging the pack edges so nothing juts out stiffly
+      const curveBack = (1 - s * s) * (0.025 + v * 0.02);
+      const notchLift = v > 0.80 ? (1 - Math.abs(s)) * (v - 0.80) * 0.26 : 0;
+      const sideLift = -Math.abs(s) * 0.02 * (1 - v);
 
       positions[idx * 3] = s * halfW;
-      positions[idx * 3 + 1] = -v * baseLen + notchLift + drapeArch;
-      positions[idx * 3 + 2] = -0.06 - v * 0.14 + collarWrapZ;
+      positions[idx * 3 + 1] = -v * baseLen + notchLift + sideLift;
+      positions[idx * 3 + 2] = -0.015 - v * 0.045 - curveBack;
 
       uvs[idx * 2] = u;
       uvs[idx * 2 + 1] = v;
 
-      normals[idx * 3] = s * 0.18;
-      normals[idx * 3 + 1] = 0.12;
-      normals[idx * 3 + 2] = -0.97;
+      normals[idx * 3] = s * 0.28;
+      normals[idx * 3 + 1] = 0.08;
+      normals[idx * 3 + 2] = -0.95;
     }
   }
 
@@ -91,7 +92,9 @@ export function createWindCloak(): CloakShaderHandle {
   const uniforms: CloakUniforms = {
     uTime: { value: 0 },
     uFlow: { value: 0.22 },
-    uTrailPitch: { value: 0.18 },
+    uWind: { value: 1.0 },
+    uVertVel: { value: 0.0 },
+    uTrailPitch: { value: 0.14 },
     uTurnSway: { value: 0 },
     uPrimaryColor: { value: new THREE.Color(0x961a18) },
     uTrimColor: { value: new THREE.Color(0xe8d8b8) },
@@ -107,6 +110,8 @@ export function createWindCloak(): CloakShaderHandle {
     vertexShader: /* glsl */ `
       uniform float uTime;
       uniform float uFlow;
+      uniform float uWind;
+      uniform float uVertVel;
       uniform float uTrailPitch;
       uniform float uTurnSway;
 
@@ -117,14 +122,17 @@ export function createWindCloak(): CloakShaderHandle {
 
       void main() {
         vUv = uv;
-        float v = uv.y; // 0 = pinned at shoulders, 1 = free hem
+        float v = uv.y; // 0 = pinned at shoulders/pack, 1 = free hem
         float flex = v * v;
+        float windFactor = clamp(uWind, 0.5, 2.5);
 
         vec3 p = position;
 
-        // Smooth angular trailing behind shoulders based on speed, gliding, grappling, boost
+        // Smooth angular trailing behind shoulders based on speed, gliding, grappling, boost & falling lift
         float len = max(0.001, -p.y);
-        float pitch = uTrailPitch * smoothstep(0.06, 0.92, v);
+        float fallLift = clamp(-uVertVel * 0.055, -0.18, 0.62);
+        float breezeLift = (windFactor - 0.85) * 0.14 + sin(uTime * 1.4) * 0.05 * windFactor;
+        float pitch = clamp(uTrailPitch + fallLift + breezeLift, -0.05, 1.42) * smoothstep(0.05, 0.96, v);
         float sinP = sin(pitch);
         float cosP = cos(pitch);
         float baseZ = p.z;
@@ -132,15 +140,17 @@ export function createWindCloak(): CloakShaderHandle {
         p.z = baseZ - len * sinP;
 
         // Multi-frequency traveling wind cloth ripples flowing collar -> hem
-        float waveSpeed = 4.6 + uFlow * 7.2;
-        float waveA = sin(v * 7.8 - uTime * waveSpeed + uv.x * 2.4);
-        float waveB = cos(v * 13.5 - uTime * (waveSpeed * 1.45) - uv.x * 4.2);
-        float amp = (0.032 + uFlow * 0.095) * flex;
+        float waveSpeed = 3.8 + uFlow * 6.8 + windFactor * 1.4;
+        float waveA = sin(v * 8.4 - uTime * waveSpeed + uv.x * 3.1);
+        float waveB = cos(v * 14.5 - uTime * (waveSpeed * 1.48) - uv.x * 4.8);
+        float amp = (0.022 + uFlow * 0.068 + (windFactor - 0.8) * 0.022) * flex;
 
         p.z += (waveA * 0.72 + waveB * 0.28) * amp;
-        p.y += (waveA * 0.28) * amp * sinP;
-        // Side-to-side flutter & turn/wall-run inertia sway
-        p.x += (sin(v * 6.2 - uTime * (waveSpeed * 0.85)) * 0.045 * uFlow + uTurnSway * 0.58) * flex;
+        p.y += (waveA * 0.26) * amp * sinP;
+        // Organic side-to-side breeze flutter & turn/wall-run inertia sway
+        float gustSide = sin(uTime * 1.9 + v * 3.6) * 0.028 * windFactor;
+        float flutter = sin(v * 6.8 - uTime * (waveSpeed * 0.82)) * (0.026 + 0.032 * uFlow);
+        p.x += (gustSide + flutter + uTurnSway * 0.42) * flex;
 
         vRipple = waveA * 0.5 + 0.5;
 
@@ -164,19 +174,18 @@ export function createWindCloak(): CloakShaderHandle {
       varying float vRipple;
 
       void main() {
-        // Stylized woven scarf band & glowing trim border along hem and side edges
-        float hemBand = smoothstep(0.80, 0.85, vUv.y);
-        float runeStripe = smoothstep(0.67, 0.70, vUv.y) * (1.0 - smoothstep(0.73, 0.76, vUv.y));
-        float edgeTrim = smoothstep(0.41, 0.47, abs(vUv.x - 0.5));
-        float trimMask = clamp(max(hemBand, max(runeStripe * 0.85, edgeTrim * 0.65)), 0.0, 1.0);
+        // Slimmer woven hem band & delicate edge piping
+        float hemBand = smoothstep(0.84, 0.89, vUv.y);
+        float runeStripe = smoothstep(0.70, 0.73, vUv.y) * (1.0 - smoothstep(0.75, 0.78, vUv.y));
+        float edgeTrim = smoothstep(0.43, 0.48, abs(vUv.x - 0.5));
+        float trimMask = clamp(max(hemBand, max(runeStripe * 0.75, edgeTrim * 0.55)), 0.0, 1.0);
 
         vec3 baseCol = mix(uPrimaryColor, uTrimColor, trimMask);
 
-        // Soft top-down sky illumination + subtle cloth fold shading
         vec3 n = normalize(gl_FrontFacing ? vNormalView : -vNormalView);
         vec3 vDir = normalize(vViewPos);
         float topShade = 0.76 + 0.24 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-        float foldShade = 0.88 + 0.14 * vRipple;
+        float foldShade = 0.86 + 0.16 * vRipple;
         float fresnel = pow(1.0 - clamp(abs(dot(n, vDir)), 0.0, 1.0), 2.4);
 
         vec3 col = baseCol * topShade * foldShade;

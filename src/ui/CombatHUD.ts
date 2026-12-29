@@ -175,16 +175,26 @@ export class CombatHUD {
     }, 3200);
   }
 
+  private respawnFadeTimer = 0;
+  private respawnSwapTimer = 0;
+  private respawnClearTimer = 0;
+
   public triggerRespawnSequence(campName: string, onRespawn: () => void): void {
-    this.fadeEl.classList.add('is-active');
-    window.setTimeout(() => {
-      onRespawn();
-      this.syncHearts(this.maxHearts, this.maxHearts, 'heal');
-      this.showBannerToast('Restored at Campfire', campName, false);
-      window.setTimeout(() => {
-        this.fadeEl.classList.remove('is-active');
-      }, 220);
-    }, 340);
+    window.clearTimeout(this.respawnFadeTimer);
+    window.clearTimeout(this.respawnSwapTimer);
+    window.clearTimeout(this.respawnClearTimer);
+    // Let the explorer's Death clip play visibly before fading out
+    this.respawnFadeTimer = window.setTimeout(() => {
+      this.fadeEl.classList.add('is-active');
+      this.respawnSwapTimer = window.setTimeout(() => {
+        onRespawn();
+        this.syncHearts(this.maxHearts, this.maxHearts, 'heal');
+        this.showBannerToast('Restored at Campfire', campName, false);
+        this.respawnClearTimer = window.setTimeout(() => {
+          this.fadeEl.classList.remove('is-active');
+        }, 240);
+      }, 340);
+    }, 1050);
   }
 
   public getLastHealth(): number {

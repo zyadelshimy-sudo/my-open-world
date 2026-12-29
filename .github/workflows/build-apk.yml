@@ -45,7 +45,17 @@ jobs:
           fi
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
-          echo "Detected Windcrest v${VERSION_NAME} (versionCode ${VERSION_CODE})"
+          if echo "$VERSION_NAME" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-p[0-9]+$'; then
+            BASE_VER="${VERSION_NAME%-p*}"
+            PART_NUM="${VERSION_NAME##*-p}"
+            PRERELEASE_TAG="v${BASE_VER}-part${PART_NUM}"
+          else
+            PRERELEASE_TAG="v${VERSION_NAME}-test"
+          fi
+          PRERELEASE_APK="Windcrest-${PRERELEASE_TAG}.apk"
+          echo "prerelease_tag=$PRERELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease_apk=$PRERELEASE_APK" >> "$GITHUB_OUTPUT"
+          echo "Detected Windcrest v${VERSION_NAME} (versionCode ${VERSION_CODE}), pre-release tag ${PRERELEASE_TAG}"
 
       - name: Install dependencies & build web bundle
         run: npm ci && npm run build
@@ -138,29 +148,29 @@ jobs:
 
       - name: Package versioned pre-release test APK
         if: github.ref != 'refs/heads/main'
-        run: cp android/app/build/outputs/apk/release/app-release.apk "Windcrest-v${{ steps.version.outputs.name }}-test.apk"
+        run: cp android/app/build/outputs/apk/release/app-release.apk "${{ steps.version.outputs.prerelease_apk }}"
 
       - name: Upload pre-release APK workflow artifact
         if: github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: Windcrest-v${{ steps.version.outputs.name }}-test-apk
-          path: Windcrest-v${{ steps.version.outputs.name }}-test.apk
+          name: ${{ steps.version.outputs.prerelease_tag }}-apk
+          path: ${{ steps.version.outputs.prerelease_apk }}
           retention-days: 30
 
       - name: Publish versioned GitHub Pre-Release
         if: github.ref != 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.version.outputs.name }}-test
+          tag_name: ${{ steps.version.outputs.prerelease_tag }}
           target_commitish: ${{ github.sha }}
-          name: Windcrest v${{ steps.version.outputs.name }} Pre-Release Test APK
+          name: Windcrest ${{ steps.version.outputs.prerelease_tag }} Pre-Release Test APK
           body: |
             Pre-release non-debuggable Android test build of **Windcrest v${{ steps.version.outputs.name }}** (`versionCode ${{ steps.version.outputs.code }}`, `${{ github.ref_name }}` @ `${{ github.sha }}`).
 
-            Signing mode: `${{ env.SIGNING_MODE }}`. When built with the fallback persistent `CN=Windcrest Debug` keystore, this installs cleanly over v1.3.0 preserving all saves. If you later switch to a separate Play Store release keystore via GitHub Secrets, export your Save Code from Settings first before doing a one-time uninstall.
+            Signing mode: `${{ env.SIGNING_MODE }}`. When built with the fallback persistent `CN=Windcrest Debug` keystore, this installs cleanly over v1.3.x preserving all saves. If you later switch to a separate Play Store release keystore via GitHub Secrets, export your Save Code from Settings first before doing a one-time uninstall.
 
-            Download `Windcrest-v${{ steps.version.outputs.name }}-test.apk` below to test on Android. Does not modify `main` or `Windcrest-latest.apk`.
-          files: Windcrest-v${{ steps.version.outputs.name }}-test.apk
+            Download `${{ steps.version.outputs.prerelease_apk }}` below to test on Android. Does not modify `main` or `Windcrest-latest.apk`.
+          files: ${{ steps.version.outputs.prerelease_apk }}
           prerelease: true
           make_latest: false

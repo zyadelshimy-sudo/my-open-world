@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeUntexturedSkinnedMeshes, type SubMeshPart } from '../core/AssetLoader';
+import { buildNpcDetailParts } from '../player/CharacterDetails';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { applyFresnelRim } from '../shaders/fresnelRim';
 import {
@@ -838,14 +839,17 @@ export class CampNPCs {
       primaryHex: number;
       accentHex: number;
       clothHex: number;
+      hairHex: number;
+      skinHex: number;
+      bootHex: number;
       phaseOffset: number;
     }> = [
-      // Warden Elowen: deep teal & gold cloak/tunic
-      { id: 'elowen', primaryHex: 0x1b6d75, accentHex: 0xe6b84c, clothHex: 0xeae2ce, phaseOffset: 0.0 },
-      // Scout Rowan: warm forest green & rust scarf/tunic
-      { id: 'rowan', primaryHex: 0x3b6e44, accentHex: 0xc85535, clothHex: 0xeae2ce, phaseOffset: 1.4 },
-      // Archivist Sol: warm sandstone & indigo desert scholar robes
-      { id: 'sol', primaryHex: 0x2f3e75, accentHex: 0xd48548, clothHex: 0xf2dfc0, phaseOffset: 2.7 },
+      // Warden Elowen: deep teal & gold armor, silver-blonde hair, fair warm skin
+      { id: 'elowen', primaryHex: 0x1b6d75, accentHex: 0xe6b84c, clothHex: 0xeae2ce, hairHex: 0xd9cbb3, skinHex: 0xefc096, bootHex: 0x453224, phaseOffset: 0.0 },
+      // Scout Rowan: forest green & rust ranger gear, warm auburn hair, tanned skin
+      { id: 'rowan', primaryHex: 0x3b6e44, accentHex: 0xc85535, clothHex: 0xe5d8be, hairHex: 0x6e4128, skinHex: 0xdfa67a, bootHex: 0x563922, phaseOffset: 1.4 },
+      // Archivist Sol: indigo & warm sandstone desert scholar robes, rich bronze skin
+      { id: 'sol', primaryHex: 0x2f3e75, accentHex: 0xd48548, clothHex: 0xf2dfc0, hairHex: 0x362720, skinHex: 0xcf9162, bootHex: 0x4f3526, phaseOffset: 2.7 },
     ];
 
     for (const cfg of configs) {
@@ -871,12 +875,22 @@ export class CampNPCs {
         tintColor: (name, color) => {
           if (name.includes('lightgreen') || name.includes('green')) {
             color.setHex(cfg.primaryHex);
-          } else if (name.includes('gold') || name.includes('brown2')) {
+          } else if (name.includes('gold')) {
             color.setHex(cfg.accentHex);
+          } else if (name.includes('brown2') || name.includes('brown_02')) {
+            color.setHex(cfg.bootHex);
+          } else if (name === 'brown') {
+            // Built-in Adventurer_Head baked eyes/brows prim: blend to skin so custom sculpted eyes render cleanly
+            color.setHex(cfg.skinHex);
+          } else if (name.includes('hair')) {
+            color.setHex(cfg.hairHex);
+          } else if (name.includes('skin')) {
+            color.setHex(cfg.skinHex);
           } else if (name.includes('white')) {
             color.setHex(cfg.clothHex);
           }
         },
+        extraSkinnedParts: buildNpcDetailParts(cfg.id),
       });
 
       if (!mergedNpc) {

@@ -1,0 +1,26 @@
+{
+  "performance": {
+    "calls": 45,
+    "triangles": 114126,
+    "shadowCasters": 1,
+    "geometries": 69
+  },
+  "balanced": {
+    "calls": 47,
+    "triangles": 123438,
+    "shadowCasters": 1,
+    "geometries": 69
+  },
+  "high": {
+    "calls": 50,
+    "triangles": 131606,
+    "shadowCasters": 3,
+    "geometries": 69
+  },
+  "cinematic": {
+    "calls": 64,
+    "triangles": 131620,
+    "shadowCasters": 3,
+    "geometries": 70
+  }
+}

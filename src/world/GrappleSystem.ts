@@ -290,7 +290,8 @@ export class GrappleSystem {
     elapsedTime: number,
     isGrappling: boolean,
     grappleTargetPos: THREE.Vector3,
-    lockDisabled: boolean
+    lockDisabled: boolean,
+    tetherStartPos?: THREE.Vector3
   ): void {
     const active = this.overrideAnchors ?? this.anchors;
     camera.getWorldDirection(this.camFwd);
@@ -378,9 +379,9 @@ export class GrappleSystem {
 
     // Glowing Cyan Energy Tether Beam during active grapple slingshot
     if (isGrappling) {
-      const startX = playerPos.x;
-      const startY = playerPos.y + 1.28;
-      const startZ = playerPos.z;
+      const startX = tetherStartPos ? tetherStartPos.x : playerPos.x;
+      const startY = tetherStartPos ? tetherStartPos.y : playerPos.y + 1.28;
+      const startZ = tetherStartPos ? tetherStartPos.z : playerPos.z;
       this.tmpDiff.set(
         grappleTargetPos.x - startX,
         grappleTargetPos.y - startY,

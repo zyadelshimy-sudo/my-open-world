@@ -1,7 +1,17 @@
 import * as THREE from 'three';
 import { clamp, damp, lerpAngle } from '../core/MathUtils';
 import { InputManager } from '../controls/InputManager';
-import { getTerrainHeight, LANDMARK_X, LANDMARK_Z, SPAWN_X, SPAWN_Z, WATER_LEVEL } from '../world/TerrainNoise';
+import {
+  getBiomeAt,
+  getTerrainHeight,
+  getTerrainSlope,
+  getTrailFactor,
+  LANDMARK_X,
+  LANDMARK_Z,
+  SPAWN_X,
+  SPAWN_Z,
+  WATER_LEVEL,
+} from '../world/TerrainNoise';
 import { Watchtower } from '../world/Watchtower';
 import { ChunkManager, type ClimbHitInfo } from '../world/ChunkManager';
 import { CampNPCs } from '../world/CampNPCs';
@@ -13,6 +23,7 @@ import { WaterEffects } from '../world/WaterEffects';
 import { AudioManager, type SurfaceType } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
 import { CharacterMesh, type WeaponId } from './CharacterMesh';
+import { createDefaultAnimInput, type CharacterAnimInput, type PlayerAnimState } from './PlayerAnimator';
 import { type ShrinePhysicsEnv } from '../shrines/ShrineTypes';
 
 export const WEAPON_STORAGE_KEY = 'windcrest_active_weapon_v1';
@@ -89,6 +100,7 @@ export interface PlayerCombatCallbacks {
     dirZ: number
   ) => void;
   onDodgeDust: (origin: THREE.Vector3) => void;
+  onSurfaceDust?: (origin: THREE.Vector3, surface: SurfaceType, count: number) => void;
   onSlideSparks?: (origin: THREE.Vector3) => void;
   onWindBurst?: (origin: THREE.Vector3, count?: number) => void;
   onGoldenBurst?: (origin: THREE.Vector3) => void;
@@ -152,6 +164,17 @@ export class PlayerController {
   public grappleSpeedMultiplier = 1.0;
   public bowChargeSpeedMultiplier = 1.0;
   public isRespawning = false;
+  public isDead = false;
+  public showcaseOverride: {
+    state: PlayerAnimState;
+    weapon: WeaponId;
+    bowCharge: number;
+    turnBank: number;
+    deathTime: number;
+    forceWeaponDrawn?: boolean;
+  } | null = null;
+  private sprintDustToggle = false;
+  private readonly animInput: CharacterAnimInput = createDefaultAnimInput();
 
   public readonly velocity = new THREE.Vector3();
   private facingYaw = Math.PI - 0.34;
@@ -481,15 +504,18 @@ export class PlayerController {
       this.isGrounded = false;
     }
 
-    this.mesh.triggerHurtAnim();
+    if (this.health <= 0) {
+      this.isDead = true;
+      this.isRespawning = true;
+      this.hurtIframeTimer = 0; // Keep solid visible during Death animation
+      this.mesh.triggerDeathAnim();
+      this.combatCallbacks?.onPlayerDefeated();
+    } else {
+      this.mesh.triggerHurtAnim();
+    }
     audio.playPlayerHurt();
     nativeBridge.hapticHeavy();
     this.combatCallbacks?.onPlayerDamaged(this.health, this.maxHealth);
-
-    if (this.health <= 0) {
-      this.isRespawning = true;
-      this.combatCallbacks?.onPlayerDefeated();
-    }
     return true;
   }
 
@@ -524,7 +550,9 @@ export class PlayerController {
     this.stamina = 1.0;
     this.isExhausted = false;
     this.isRespawning = false;
+    this.isDead = false;
     this.dodgeIframeTimer = 0;
+    this.mesh.resetDeathState();
     this.mesh.root.position.copy(this.position);
     this.mesh.contactShadow.position.set(x, y + 0.055, z);
   }
@@ -535,6 +563,7 @@ export class PlayerController {
     this.hurtIframeTimer = 1.5;
     this.dodgeIframeTimer = 0;
     this.isRespawning = false;
+    this.isDead = false;
   }
 
   public refillStamina(amount: number): void {
@@ -635,6 +664,9 @@ export class PlayerController {
     this.airTime = 0;
     this.jumpHoldAirTimer = 0;
     this.hasDoubleJumped = false;
+    this.mesh.triggerJumpTakeoff(false);
+    const jumpSurf = this.detectSurfaceType(this.position.x, this.position.z, getTerrainHeight(this.position.x, this.position.z), false, false, false);
+    this.combatCallbacks?.onSurfaceDust?.(this.position, jumpSurf, 4);
     if (isSlideJump) {
       this.mesh.triggerWindVaultEffect();
       this.combatCallbacks?.onWindBurst?.(this.position, 8);
@@ -656,10 +688,34 @@ export class PlayerController {
       this.velocity.x = Math.max(Math.abs(this.velocity.x), 7.2) * dirX;
       this.velocity.z = Math.max(Math.abs(this.velocity.z), 7.2) * dirZ;
     }
+    this.mesh.triggerJumpTakeoff(true);
     this.mesh.triggerWindVaultEffect();
     this.combatCallbacks?.onWindBurst?.(this.position, 14);
     audio.playWindVault();
     nativeBridge.hapticLight();
+  }
+
+  private detectSurfaceType(
+    x: number,
+    z: number,
+    terrainY: number,
+    overWater: boolean,
+    onStone: boolean,
+    inShrine: boolean
+  ): SurfaceType {
+    if (inShrine || onStone) return 'stone';
+    if (overWater) return 'water';
+    const biome = getBiomeAt(x, z);
+    if (biome === 'frostpeak') {
+      return getTerrainSlope(x, z) > 0.62 ? 'stone' : 'snow';
+    }
+    if (biome === 'sunstone') {
+      return getTerrainSlope(x, z) > 0.58 ? 'stone' : 'sand';
+    }
+    if (terrainY < WATER_LEVEL + 2.4) return 'sand';
+    if (getTrailFactor(x, z) > 0.35) return 'dirt';
+    if (getTerrainSlope(x, z) > 0.58) return 'stone';
+    return 'grass';
   }
 
   private beginMantle(targetX: number, targetY: number, targetZ: number, audio: AudioManager): void {
@@ -925,7 +981,8 @@ export class PlayerController {
       radius: number,
       outHit: ClimbHitInfo
     ) => boolean,
-    shrineEnv?: ShrinePhysicsEnv
+    shrineEnv?: ShrinePhysicsEnv,
+    windStrength = 1.0
   ): void {
     const jumpPressed = input.consumeJump();
     const glideDashPressed = input.consumeGlideOrDash();
@@ -938,6 +995,23 @@ export class PlayerController {
     const directWeapon = input.consumeDirectWeapon();
     const activeWallRunFinder = shrineEnv ? shrineEnv.findWallRunWall : findExtraWallRun;
 
+    // Deterministic animation showcase hook (used only by screenshot/verification script)
+    if (this.showcaseOverride) {
+      this.mesh.root.position.copy(this.position);
+      this.mesh.root.rotation.y = this.facingYaw;
+      this.mesh.applyShowcaseOverride(
+        this.showcaseOverride.state,
+        this.showcaseOverride.weapon,
+        dt,
+        elapsedTime,
+        this.showcaseOverride.bowCharge,
+        this.showcaseOverride.turnBank,
+        this.showcaseOverride.deathTime,
+        this.showcaseOverride.forceWeaponDrawn
+      );
+      return;
+    }
+
     if (shrineEnv && this.isMounted) {
       this.isMounted = false;
       this.isHoverBoosting = false;
@@ -947,7 +1021,24 @@ export class PlayerController {
 
     if (this.isRespawning) {
       audio.updateHoverboardHum(false, 0, false, false);
-      this.mesh.updateAnimation(0, true, false, false, 0, dt, this.animPhase, elapsedTime, false, false, false);
+      // Settle smoothly onto floor while playing full Death animation
+      const dFloor = shrineEnv
+        ? shrineEnv.getFloorHeight(this.position.x, this.position.z, this.position.y)
+        : Math.max(getTerrainHeight(this.position.x, this.position.z), WATER_LEVEL - 0.5);
+      if (this.position.y > dFloor + 0.04) {
+        this.velocity.y += GRAVITY * dt;
+        this.position.y = Math.max(dFloor, this.position.y + this.velocity.y * dt);
+        this.mesh.root.position.copy(this.position);
+      }
+      const ai = this.animInput;
+      ai.horizSpeed = 0; ai.velY = 0; ai.isGrounded = true; ai.isGliding = false;
+      ai.isDashing = false; ai.isSliding = false; ai.isClimbing = false; ai.isMantling = false;
+      ai.isMounted = false; ai.isHoverBoosting = false; ai.isBridgeGrinding = false;
+      ai.boardPitch = 0; ai.airSpinProgress = 0; ai.isGrappling = false; ai.wallRunSide = 0;
+      ai.isAttacking = false; ai.isDiveAttacking = false; ai.isBowDrawing = false;
+      ai.bowChargeRatio = 0; ai.isHurtIframe = false; ai.isDead = this.isDead;
+      ai.turnBank = 0; ai.windStrength = windStrength; ai.elapsedTime = elapsedTime;
+      this.mesh.updateAnimation(ai, dt);
       return;
     }
 
@@ -980,7 +1071,15 @@ export class PlayerController {
       this.mesh.root.rotation.y = this.facingYaw + rawT * Math.PI * 2;
       this.mesh.contactShadow.position.set(this.position.x, this.elevatorEnd.y + 0.055, this.position.z);
       (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.16;
-      this.mesh.updateAnimation(6.0, false, false, false, 0, dt, this.animPhase, elapsedTime, false, false, false);
+      const ai = this.animInput;
+      ai.horizSpeed = 6.0; ai.velY = 8.0; ai.isGrounded = false; ai.isGliding = false;
+      ai.isDashing = false; ai.isSliding = false; ai.isClimbing = false; ai.isMantling = false;
+      ai.isMounted = false; ai.isHoverBoosting = false; ai.isBridgeGrinding = false;
+      ai.boardPitch = 0; ai.airSpinProgress = 0; ai.isGrappling = false; ai.wallRunSide = 0;
+      ai.isAttacking = false; ai.isDiveAttacking = false; ai.isBowDrawing = false;
+      ai.bowChargeRatio = 0; ai.isHurtIframe = false; ai.isDead = false;
+      ai.turnBank = 0; ai.windStrength = windStrength; ai.elapsedTime = elapsedTime;
+      this.mesh.updateAnimation(ai, dt);
 
       if (rawT >= 1) {
         this.isOnElevator = false;
@@ -1150,30 +1249,15 @@ export class PlayerController {
         nativeBridge.hapticLight();
       }
 
-      this.mesh.updateAnimation(
-        24.0,
-        false,
-        false,
-        false,
-        0,
-        dt,
-        this.animPhase,
-        elapsedTime,
-        false,
-        this.hurtIframeTimer > 0,
-        false,
-        false,
-        false,
-        false,
-        0,
-        false,
-        false,
-        0,
-        this.isGrappling,
-        0,
-        0,
-        false
-      );
+      const ai = this.animInput;
+      ai.horizSpeed = 24.0; ai.velY = 2.0; ai.isGrounded = false; ai.isGliding = false;
+      ai.isDashing = false; ai.isSliding = false; ai.isClimbing = false; ai.isMantling = false;
+      ai.climbPhase = 0; ai.isMounted = false; ai.isHoverBoosting = false; ai.isBridgeGrinding = false;
+      ai.boardPitch = 0; ai.airSpinProgress = 0; ai.isGrappling = this.isGrappling; ai.wallRunSide = 0;
+      ai.isAttacking = false; ai.isDiveAttacking = false; ai.isBowDrawing = false;
+      ai.bowChargeRatio = 0; ai.isHurtIframe = this.hurtIframeTimer > 0; ai.isDead = false;
+      ai.turnBank = 0; ai.windStrength = windStrength; ai.elapsedTime = elapsedTime;
+      this.mesh.updateAnimation(ai, dt);
       this.wasGrounded = false;
       this.wasGliding = false;
       return;
@@ -1191,7 +1275,15 @@ export class PlayerController {
       this.mesh.root.position.copy(this.position);
       this.mesh.root.rotation.y = this.facingYaw;
       this.mesh.contactShadow.position.set(this.position.x, this.mantleEnd.y + 0.055, this.position.z);
-      this.mesh.updateAnimation(4.0, false, false, false, 0, dt, this.animPhase, elapsedTime, false, false, false, false, false, true);
+      const ai = this.animInput;
+      ai.horizSpeed = 4.0; ai.velY = 4.0; ai.isGrounded = false; ai.isGliding = false;
+      ai.isDashing = false; ai.isSliding = false; ai.isClimbing = false; ai.isMantling = true;
+      ai.climbPhase = 0; ai.isMounted = false; ai.isHoverBoosting = false; ai.isBridgeGrinding = false;
+      ai.boardPitch = 0; ai.airSpinProgress = 0; ai.isGrappling = false; ai.wallRunSide = 0;
+      ai.isAttacking = false; ai.isDiveAttacking = false; ai.isBowDrawing = false;
+      ai.bowChargeRatio = 0; ai.isHurtIframe = false; ai.isDead = false;
+      ai.turnBank = 0; ai.windStrength = windStrength; ai.elapsedTime = elapsedTime;
+      this.mesh.updateAnimation(ai, dt);
 
       if (t >= 1) {
         this.isMantling = false;
@@ -1380,30 +1472,15 @@ export class PlayerController {
         } else {
           this.contactShadowState.visible = false;
         }
-        this.mesh.updateAnimation(
-          WALL_RUN_SPEED,
-          false,
-          false,
-          false,
-          0,
-          dt,
-          this.animPhase,
-          elapsedTime,
-          false,
-          this.hurtIframeTimer > 0,
-          false,
-          false,
-          false,
-          false,
-          0,
-          false,
-          false,
-          0,
-          false,
-          this.wallRunSide,
-          0,
-          false
-        );
+        const ai = this.animInput;
+        ai.horizSpeed = WALL_RUN_SPEED; ai.velY = this.velocity.y; ai.isGrounded = false; ai.isGliding = false;
+        ai.isDashing = false; ai.isSliding = false; ai.isClimbing = false; ai.isMantling = false;
+        ai.climbPhase = 0; ai.isMounted = false; ai.isHoverBoosting = false; ai.isBridgeGrinding = false;
+        ai.boardPitch = 0; ai.airSpinProgress = 0; ai.isGrappling = false; ai.wallRunSide = this.wallRunSide;
+        ai.isAttacking = false; ai.isDiveAttacking = false; ai.isBowDrawing = false;
+        ai.bowChargeRatio = 0; ai.isHurtIframe = this.hurtIframeTimer > 0; ai.isDead = false;
+        ai.turnBank = 0; ai.windStrength = windStrength; ai.elapsedTime = elapsedTime;
+        this.mesh.updateAnimation(ai, dt);
         this.wasGrounded = this.isGrounded;
         this.wasGliding = false;
         return;
@@ -1455,6 +1532,11 @@ export class PlayerController {
         const movingOnWall = Math.abs(climbMove) + Math.abs(shimmy);
         if (movingOnWall > 0.1) {
           this.climbPhase += dt * 7.8 * Math.min(1.4, movingOnWall);
+          this.stepTimer += dt;
+          if (this.stepTimer >= 0.34) {
+            this.stepTimer = 0;
+            audio.playFootstep('stone', false);
+          }
           this.stamina = Math.max(0, this.stamina - 0.20 * this.staminaDrainMultiplier * dt);
           this.staminaRegenDelay = this.staminaRegenDelayBase;
           if (this.stamina <= 0.001) this.isExhausted = true;
@@ -1501,23 +1583,15 @@ export class PlayerController {
       this.mesh.contactShadow.position.set(this.position.x, gFloor + 0.055, this.position.z);
       (this.mesh.contactShadow.material as THREE.MeshBasicMaterial).opacity =
         clamp(0.62 - Math.max(0, this.position.y - gFloor) * 0.08, 0.08, 0.62);
-      this.mesh.updateAnimation(
-        0,
-        false,
-        false,
-        false,
-        0,
-        dt,
-        this.animPhase,
-        elapsedTime,
-        false,
-        this.hurtIframeTimer > 0,
-        false,
-        false,
-        true,
-        false,
-        this.climbPhase
-      );
+      const ai = this.animInput;
+      ai.horizSpeed = 0; ai.velY = 0; ai.isGrounded = false; ai.isGliding = false;
+      ai.isDashing = false; ai.isSliding = false; ai.isClimbing = true; ai.isMantling = false;
+      ai.climbPhase = this.climbPhase; ai.isMounted = false; ai.isHoverBoosting = false; ai.isBridgeGrinding = false;
+      ai.boardPitch = 0; ai.airSpinProgress = 0; ai.isGrappling = false; ai.wallRunSide = 0;
+      ai.isAttacking = false; ai.isDiveAttacking = false; ai.isBowDrawing = false;
+      ai.bowChargeRatio = 0; ai.isHurtIframe = this.hurtIframeTimer > 0; ai.isDead = false;
+      ai.turnBank = 0; ai.windStrength = windStrength; ai.elapsedTime = elapsedTime;
+      this.mesh.updateAnimation(ai, dt);
       return;
     }
 
@@ -2008,23 +2082,31 @@ export class PlayerController {
     const targetVx = targetSpeed > 0 ? dirX * targetSpeed : 0;
     const targetVz = targetSpeed > 0 ? dirZ * targetSpeed : 0;
 
+    const dotMove = this.velocity.x * dirX + this.velocity.z * dirZ;
+    const isReversing = moveMag > 0.25 && dotMove < 0.25 * Math.hypot(this.velocity.x, this.velocity.z);
     const accel = this.isMounted
       ? this.isBridgeGrinding
         ? 11.0
         : this.isHoverBoosting
-          ? 8.5
+          ? 8.8
           : moveMag > 0.05
-            ? 5.8
-            : 2.8
+            ? 6.4
+            : 3.2
       : this.isSliding
         ? 4.2
         : isAttacking
-          ? 7.5
+          ? 7.8
           : this.isGrounded
-            ? 13
+            ? moveMag > 0.05
+              ? isReversing
+                ? 17.2
+                : 14.8
+              : 17.5
             : this.isGliding
-              ? 4.5
-              : 6.4;
+              ? 4.8
+              : moveMag > 0.05
+                ? 7.2
+                : 1.6;
     this.velocity.x = damp(this.velocity.x, targetVx, accel, dt);
     this.velocity.z = damp(this.velocity.z, targetVz, accel, dt);
 
@@ -2239,9 +2321,11 @@ export class PlayerController {
       }
     }
 
-    // Landing feedback + subtle camera landing dip
-    if (this.isGrounded && !this.wasGrounded && prevFallSpeed > 2.2) {
+    // Landing feedback + squash + surface-matched dust & SFX + subtle camera landing dip
+    if (this.isGrounded && !this.wasGrounded && prevFallSpeed > 1.8) {
+      const impact = clamp((prevFallSpeed - 1.5) / 14.0, 0.25, 1.0);
       const dipStrength = clamp((prevFallSpeed - 2.0) / 28.0, 0.12, 0.38);
+      this.mesh.triggerLandingSquash(impact);
       this.combatCallbacks?.onLandingDip?.(dipStrength);
       nativeBridge.hapticMedium();
       if (overWater) {
@@ -2250,6 +2334,18 @@ export class PlayerController {
         audio.playWaterSplash(strength);
       } else if (this.isMounted) {
         this.combatCallbacks?.onWindBurst?.(this.position, 8);
+      } else {
+        const landSurf = this.detectSurfaceType(
+          this.position.x,
+          this.position.z,
+          terrainY,
+          overWater,
+          onStone,
+          Boolean(shrineEnv)
+        );
+        const puffCount = Math.round(6 + impact * 8);
+        this.combatCallbacks?.onSurfaceDust?.(this.position, landSurf, puffCount);
+        audio.playLand(landSurf, impact);
       }
     }
 
@@ -2271,33 +2367,37 @@ export class PlayerController {
     }
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    let yawDiff = 0;
+    let yawRate = 0;
     if (horizSpeed > 0.35 && !isAttacking) {
       const targetFacing = Math.atan2(this.velocity.x, this.velocity.z);
       const prevYaw = this.facingYaw;
       const turnRate = this.isMounted
         ? this.isBridgeGrinding
           ? 14.0
-          : 8.2
+          : 8.6
         : this.isGliding
-          ? 5.5
+          ? 6.0
           : this.isSliding
-            ? 6.8
-            : 12.5;
+            ? 7.2
+            : wantsSprint
+              ? 13.5
+              : 16.0;
       this.facingYaw = lerpAngle(this.facingYaw, targetFacing, 1 - Math.exp(-turnRate * dt));
-      yawDiff = ((this.facingYaw - prevYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      let yawDiff = ((this.facingYaw - prevYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
       if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      // Frame-rate independent angular velocity for lean/carving bank!
+      yawRate = clamp(yawDiff / Math.max(dt, 0.004), -12, 12);
     }
 
     // Smooth lean-into-turns & terrain-aligned board pitch while carving!
     const speedFactor = clamp(horizSpeed / SPRINT_SPEED, 0, 1.2);
     const targetBank = this.isMounted
-      ? clamp(-yawDiff * 15.5, -0.42, 0.42)
+      ? clamp(-yawRate * 0.085, -0.44, 0.44)
       : this.isGliding
-        ? clamp(-yawDiff * 14, -0.34, 0.34)
+        ? clamp(-yawRate * 0.075, -0.34, 0.34)
         : this.isSliding
-          ? clamp(-yawDiff * 11, -0.26, 0.26)
-          : clamp(-yawDiff * 8.5 * speedFactor, -0.2, 0.2);
+          ? clamp(-yawRate * 0.06, -0.26, 0.26)
+          : clamp(-yawRate * 0.045 * speedFactor, -0.20, 0.20);
     this.turnBank = damp(this.turnBank, targetBank, 9.5, dt);
 
     const targetBoardPitch = this.isMounted
@@ -2315,7 +2415,7 @@ export class PlayerController {
       this.isBridgeGrinding
     );
 
-    // Wind-Hoverboard water wake ripples, bridge-grind energy sparks, dust trails OR footstep audio
+    // Wind-Hoverboard water wake ripples, bridge-grind energy sparks, dust trails OR terrain footstep audio
     if (this.isMounted) {
       if (this.isBridgeGrinding) {
         this.hoverTrailTimer += dt;
@@ -2349,18 +2449,25 @@ export class PlayerController {
         }
       }
     } else if (this.isGrounded && horizSpeed > 0.6 && !this.isDashing && !this.isSliding) {
-      const stepInterval = wantsSprint ? 0.28 : 0.43;
+      const stepInterval = wantsSprint ? 0.27 : 0.42;
       this.stepTimer += dt;
       if (this.stepTimer >= stepInterval) {
         this.stepTimer = 0;
-        const surface: SurfaceType = overWater
-          ? 'water'
-          : onStone
-            ? 'stone'
-            : terrainY < WATER_LEVEL + 2.4
-              ? 'sand'
-              : 'grass';
+        const surface = this.detectSurfaceType(
+          this.position.x,
+          this.position.z,
+          terrainY,
+          overWater,
+          onStone,
+          Boolean(shrineEnv)
+        );
         audio.playFootstep(surface, wantsSprint);
+        if (wantsSprint && !overWater) {
+          this.sprintDustToggle = !this.sprintDustToggle;
+          if (this.sprintDustToggle) {
+            this.combatCallbacks?.onSurfaceDust?.(this.position, surface, 3);
+          }
+        }
       }
 
       if (overWater) {
@@ -2383,30 +2490,33 @@ export class PlayerController {
       this.animPhase += dt * (6.5 + clamp(horizSpeed / SPRINT_SPEED, 0, 1.2) * 6.0);
     }
 
-    this.mesh.updateAnimation(
-      horizSpeed,
-      this.isGrounded,
-      this.isGliding,
-      this.isDashing,
-      this.turnBank,
-      dt,
-      this.animPhase,
-      elapsedTime,
-      isAttacking,
-      this.hurtIframeTimer > 0,
-      this.isDiveAttacking,
-      this.isSliding,
-      false,
-      false,
-      this.climbPhase,
-      this.isMounted,
-      this.isHoverBoosting,
-      this.boardPitch,
-      false,
-      0,
-      airSpinProgress,
-      this.isBridgeGrinding
-    );
+    const ai = this.animInput;
+    ai.horizSpeed = horizSpeed;
+    ai.velY = this.velocity.y;
+    ai.isGrounded = this.isGrounded;
+    ai.isGliding = this.isGliding;
+    ai.isDashing = this.isDashing;
+    ai.isSliding = this.isSliding;
+    ai.isClimbing = false;
+    ai.isMantling = false;
+    ai.climbPhase = this.climbPhase;
+    ai.isMounted = this.isMounted;
+    ai.isHoverBoosting = this.isHoverBoosting;
+    ai.isBridgeGrinding = this.isBridgeGrinding;
+    ai.boardPitch = this.boardPitch;
+    ai.airSpinProgress = airSpinProgress;
+    ai.isGrappling = false;
+    ai.wallRunSide = 0;
+    ai.isAttacking = isAttacking;
+    ai.isDiveAttacking = this.isDiveAttacking;
+    ai.isBowDrawing = this.isBowDrawing;
+    ai.bowChargeRatio = this.bowChargeRatio;
+    ai.isHurtIframe = this.hurtIframeTimer > 0 && !this.isDead;
+    ai.isDead = this.isDead;
+    ai.turnBank = this.turnBank;
+    ai.windStrength = windStrength;
+    ai.elapsedTime = elapsedTime;
+    this.mesh.updateAnimation(ai, dt);
 
     this.wasGrounded = this.isGrounded;
     this.wasGliding = this.isGliding;

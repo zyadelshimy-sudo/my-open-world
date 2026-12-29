@@ -3,6 +3,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyFresnelRim } from '../shaders/fresnelRim';
+import { buildDetailGeometryForSkeleton, type SkinnedDetailPart } from '../player/CharacterDetails';
 
 export interface SubMeshPart {
   geometry: THREE.BufferGeometry;
@@ -38,6 +39,39 @@ class AssetLoader {
         (err) => reject(err)
       );
     });
+  }
+
+  public async loadExtraAnimationClips(filename: string): Promise<THREE.AnimationClip[]> {
+    try {
+      const res = await fetch(this.resolveModelUrl(filename));
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        clips?: Array<{
+          name: string;
+          duration: number;
+          times: number[];
+          tracks: Array<{ name: string; type: 'vec3' | 'quat'; values: number[] }>;
+        }>;
+      };
+      if (!Array.isArray(data.clips)) return [];
+      const clips: THREE.AnimationClip[] = [];
+      for (let i = 0; i < data.clips.length; i++) {
+        const c = data.clips[i];
+        const tracks: THREE.KeyframeTrack[] = [];
+        for (let t = 0; t < c.tracks.length; t++) {
+          const tr = c.tracks[t];
+          if (tr.type === 'vec3') {
+            tracks.push(new THREE.VectorKeyframeTrack(tr.name, c.times, tr.values));
+          } else {
+            tracks.push(new THREE.QuaternionKeyframeTrack(tr.name, c.times, tr.values));
+          }
+        }
+        clips.push(new THREE.AnimationClip(c.name, c.duration, tracks));
+      }
+      return clips;
+    } catch {
+      return [];
+    }
   }
 }
 
@@ -202,6 +236,8 @@ export function mergeUntexturedSkinnedMeshes(
     frustumCulled: boolean;
     rimStrength?: number;
     tintColor?: (matName: string, color: THREE.Color) => void;
+    enhanceVertexColor?: (matName: string, x: number, y: number, z: number, color: THREE.Color) => void;
+    extraSkinnedParts?: SkinnedDetailPart[];
   }
 ): THREE.SkinnedMesh | null {
   const candidates: THREE.SkinnedMesh[] = [];
@@ -270,19 +306,34 @@ export function mergeUntexturedSkinnedMeshes(
       options.tintColor((mat.name || '').toLowerCase(), tmpColor);
     }
 
+    const matName = (mat.name || '').toLowerCase();
     for (let v = 0; v < vertCount; v++) {
       const p3 = v * 3;
-      posArr[p3] = posAttr.getX(v);
-      posArr[p3 + 1] = posAttr.getY(v);
-      posArr[p3 + 2] = posAttr.getZ(v);
+      const vx = posAttr.getX(v);
+      const vy = posAttr.getY(v);
+      const vz = posAttr.getZ(v);
+      posArr[p3] = vx;
+      posArr[p3 + 1] = vy;
+      posArr[p3 + 2] = vz;
 
       normArr[p3] = normAttr.getX(v);
       normArr[p3 + 1] = normAttr.getY(v);
       normArr[p3 + 2] = normAttr.getZ(v);
 
-      colArr[p3] = tmpColor.r;
-      colArr[p3 + 1] = tmpColor.g;
-      colArr[p3 + 2] = tmpColor.b;
+      if (options.enhanceVertexColor) {
+        const prevR = tmpColor.r;
+        const prevG = tmpColor.g;
+        const prevB = tmpColor.b;
+        options.enhanceVertexColor(matName, vx * 100, vz * 100, -vy * 100, tmpColor);
+        colArr[p3] = tmpColor.r;
+        colArr[p3 + 1] = tmpColor.g;
+        colArr[p3 + 2] = tmpColor.b;
+        tmpColor.setRGB(prevR, prevG, prevB);
+      } else {
+        colArr[p3] = tmpColor.r;
+        colArr[p3 + 1] = tmpColor.g;
+        colArr[p3 + 2] = tmpColor.b;
+      }
 
       const p4 = v * 4;
       idxArr[p4] = skinIdxAttr.getX(v);
@@ -303,6 +354,13 @@ export function mergeUntexturedSkinnedMeshes(
     out.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wtArr, 4));
     prepared.push(out);
     g.dispose();
+  }
+
+  if (options.extraSkinnedParts && options.extraSkinnedParts.length > 0) {
+    const extraGeom = buildDetailGeometryForSkeleton(options.extraSkinnedParts, first.skeleton, true);
+    if (extraGeom) {
+      prepared.push(extraGeom);
+    }
   }
 
   const mergedGeom = mergeGeometries(prepared, false);

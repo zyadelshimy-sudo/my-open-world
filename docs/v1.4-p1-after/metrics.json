@@ -1,0 +1,44 @@
+{
+  "performance": {
+    "calls": 48,
+    "triangles": 118860,
+    "shadowCasters": 1,
+    "geometries": 71
+  },
+  "balanced": {
+    "calls": 50,
+    "triangles": 128172,
+    "shadowCasters": 1,
+    "geometries": 71
+  },
+  "high": {
+    "calls": 53,
+    "triangles": 136340,
+    "shadowCasters": 3,
+    "geometries": 72
+  },
+  "cinematic": {
+    "calls": 67,
+    "triangles": 136354,
+    "shadowCasters": 3,
+    "geometries": 73
+  },
+  "characterAudit": {
+    "bonesFound": 24,
+    "missingBones": [],
+    "skinnedDrawCalls": 2,
+    "playerSkinnedTriangles": 8806,
+    "playerTotalTriangles": 9278,
+    "activeAnimState": "idle",
+    "visibleWeapons": [
+      "blade",
+      "bow"
+    ],
+    "weaponParents": {
+      "blade": "ChestBack",
+      "bow": "ChestBack",
+      "staff": "ChestBack"
+    },
+    "hasExtraUalClips": true
+  }
+}

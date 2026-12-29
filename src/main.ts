@@ -550,6 +550,8 @@ const resolveDynamicCollisions = (pos: THREE.Vector3, radius: number): void => {
 };
 
 const tmpCpBurstPos = new THREE.Vector3();
+const tmpGrappleHandPos = new THREE.Vector3();
+let shrineRestartPending = false;
 
 player.setCombatCallbacks({
   getSoftLockTarget: (pos, fwdX, fwdZ, outPos, maxRange) => {
@@ -634,6 +636,9 @@ player.setCombatCallbacks({
   onDodgeDust: (origin) => {
     if (!shrineManager.isInShrine()) enemyManager.spawnDodgeDust(origin);
   },
+  onSurfaceDust: (origin, surface, count) => {
+    if (!shrineManager.isInShrine()) enemyManager.spawnSurfaceDust(origin, surface, count);
+  },
   onSlideSparks: (origin) => {
     if (!shrineManager.isInShrine()) enemyManager.spawnSlideSparks(origin);
   },
@@ -653,8 +658,13 @@ player.setCombatCallbacks({
   },
   onPlayerDefeated: () => {
     if (shrineManager.isInShrine()) {
+      if (shrineRestartPending) return;
+      shrineRestartPending = true;
       combatHud.showBannerToast('Challenge Failed', 'Restarting Shrine...', true);
-      void shrineManager.restartActiveShrine();
+      window.setTimeout(() => {
+        shrineRestartPending = false;
+        void shrineManager.restartActiveShrine();
+      }, 950);
       return;
     }
     stormBoss.abortFight();
@@ -1307,6 +1317,7 @@ async function loadSculptedAssets(): Promise<void> {
     campfireRes,
     crateRes,
     chestRes,
+    ualClipsRes,
   ] = await Promise.allSettled([
     assetLoader.loadGLB('adventurer.glb'),
     assetLoader.loadGLB('pine.glb'),
@@ -1323,11 +1334,13 @@ async function loadSculptedAssets(): Promise<void> {
     assetLoader.loadGLB('campfire.glb'),
     assetLoader.loadGLB('crate.glb'),
     assetLoader.loadGLB('chest.glb'),
+    assetLoader.loadExtraAnimationClips('adventurer_ual_clips.json'),
   ]);
 
   if (adventurerRes.status === 'fulfilled') {
+    const extraClips = ualClipsRes.status === 'fulfilled' ? ualClipsRes.value : [];
     campNpcs.applyLoadedModel(adventurerRes.value.scene, adventurerRes.value.animations);
-    player.mesh.applyLoadedModel(adventurerRes.value.scene, adventurerRes.value.animations);
+    player.mesh.applyLoadedModel(adventurerRes.value.scene, adventurerRes.value.animations, extraClips);
   } else {
     console.warn('Using fallback explorer mesh:', adventurerRes.reason);
   }
@@ -1498,7 +1511,8 @@ engine.start((dt, elapsed) => {
         resolveDynamicCollisions,
         bossUpdraftLift,
         activeChamberNow ? undefined : parkourTrials.findWallRunWall,
-        activeChamberNow?.physicsEnv
+        activeChamberNow?.physicsEnv,
+        activeChamberNow ? 0.85 : weather.windStrength
       );
       if (!activeChamberNow) {
         storyManager.update(player.position, watchtower.worldPosition.y);
@@ -1582,9 +1596,10 @@ engine.start((dt, elapsed) => {
       player.position,
       engine.camera,
       elapsed,
-      player.isGrappling,
+      player.isGrappling || player.showcaseOverride?.state === 'grapple',
       player.grappleTarget,
-      simPaused || inPhoto || player.isRespawning
+      simPaused || inPhoto || player.isRespawning,
+      player.mesh.getGrappleHandWorldPos(tmpGrappleHandPos)
     );
 
     contactShadows.beginFrame();
@@ -1681,9 +1696,10 @@ engine.start((dt, elapsed) => {
       player.position,
       engine.camera,
       elapsed,
-      player.isGrappling,
+      player.isGrappling || player.showcaseOverride?.state === 'grapple',
       player.grappleTarget,
-      simPaused || onTitle || inPhoto || player.isRespawning || player.isOnElevator
+      simPaused || onTitle || inPhoto || player.isRespawning || player.isOnElevator,
+      player.mesh.getGrappleHandWorldPos(tmpGrappleHandPos)
     );
     landmarkPuzzles.update(player.position, dt, elapsed, nf, simPaused);
     treasureChests.update(player.position, dt, elapsed, simPaused || player.isRespawning || stormBoss.isActive());
@@ -2117,6 +2133,57 @@ engine.start((dt, elapsed) => {
     maybeShowControlsHint();
   },
   dismissControlsHintTest: () => dismissControlsHint(),
+  setShowcasePose: (
+    state: import('./player/PlayerAnimator').PlayerAnimState,
+    opts?: {
+      weapon?: 'blade' | 'bow' | 'staff';
+      bowCharge?: number;
+      turnBank?: number;
+      deathTime?: number;
+      forceWeaponDrawn?: boolean;
+      grappleOffset?: [number, number, number];
+    }
+  ) => {
+    player.showcaseOverride = {
+      state,
+      weapon: opts?.weapon ?? 'blade',
+      bowCharge: opts?.bowCharge ?? 0.85,
+      turnBank: opts?.turnBank ?? 0,
+      deathTime: opts?.deathTime ?? 1.05,
+      forceWeaponDrawn: opts?.forceWeaponDrawn,
+    };
+    if (state === 'grapple') {
+      const ox = opts?.grappleOffset?.[0] ?? 4.8;
+      const oy = opts?.grappleOffset?.[1] ?? 5.6;
+      const oz = opts?.grappleOffset?.[2] ?? 0;
+      player.grappleTarget.set(player.position.x + ox, player.position.y + oy, player.position.z + oz);
+    }
+    player.mesh.applyShowcaseOverride(
+      state,
+      player.showcaseOverride.weapon,
+      1 / 60,
+      performance.now() * 0.001,
+      player.showcaseOverride.bowCharge,
+      player.showcaseOverride.turnBank,
+      player.showcaseOverride.deathTime,
+      player.showcaseOverride.forceWeaponDrawn
+    );
+  },
+  clearShowcasePose: () => {
+    player.showcaseOverride = null;
+    player.mesh.resetDeathState();
+  },
+  getCharacterAudit: () => player.mesh.getCharacterAudit(),
+  configureRetargetedClips: (opts: { jump?: boolean; spell?: boolean; slide?: boolean; climbUp?: boolean }) =>
+    player.mesh.configureRetargetedClips(opts),
+  getNpcPositions: () =>
+    campNpcs.npcs.map((n) => ({
+      id: n.id,
+      name: n.name,
+      x: n.position.x,
+      y: n.position.y,
+      z: n.position.z,
+    })),
 };
 
 

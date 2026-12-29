@@ -184,7 +184,7 @@ export class StatsBadge {
   public buildReportText(): string {
     const ctx = this.contextProvider?.();
     const lines = [
-      'Windcrest v1.3.1 Performance Report',
+      'Windcrest v1.4.0-p1 Performance Report',
       `Preset: ${ctx?.preset ?? this.lastPreset}`,
       `Avg FPS: ${this.lastAvgFps}`,
       `Worst FPS (10s): ${this.lastWorstFps}`,

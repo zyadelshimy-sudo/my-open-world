@@ -1,4 +1,4 @@
-export type SurfaceType = 'grass' | 'sand' | 'stone' | 'water';
+export type SurfaceType = 'grass' | 'dirt' | 'sand' | 'stone' | 'snow' | 'water';
 export type MusicMood = 'emerald' | 'sunstone' | 'frostpeak' | 'skybound' | 'boss';
 
 const PAD_CHORDS: Record<MusicMood, ReadonlyArray<readonly [number, number]>> = {
@@ -540,13 +540,74 @@ export class AudioManager {
       return;
     }
 
-    // Soft muffled grass/dirt thud
+    if (surface === 'snow') {
+      // Crisp powdery crunch + subtle muffled boot compression
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1900 + Math.random() * 480, now);
+      filter.Q.value = 1.4;
+      gain.gain.setValueAtTime(vol * 0.92, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.125);
+      src.connect(filter).connect(gain).connect(this.masterGain);
+      src.start(now, Math.random() * 1.5, 0.14);
+      return;
+    }
+
+    if (surface === 'dirt') {
+      // Firm earthy pat with soft mid-low grit
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(580 + Math.random() * 160, now);
+      filter.Q.value = 0.9;
+      gain.gain.setValueAtTime(vol * 1.0, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+      src.connect(filter).connect(gain).connect(this.masterGain);
+      src.start(now, Math.random() * 1.5, 0.095);
+      return;
+    }
+
+    // Soft muffled grass thud
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(320 + Math.random() * 100, now);
     gain.gain.setValueAtTime(vol * 0.95, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     src.connect(filter).connect(gain).connect(this.masterGain);
     src.start(now, Math.random() * 1.5, 0.09);
+  }
+
+  public playLand(surface: SurfaceType, impactStrength: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const s = Math.max(0.25, Math.min(1.0, impactStrength));
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    if (surface === 'snow') {
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1450, now);
+      filter.Q.value = 0.9;
+      gain.gain.setValueAtTime(0.18 * s, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    } else if (surface === 'stone') {
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(980, now);
+      filter.Q.value = 2.0;
+      gain.gain.setValueAtTime(0.20 * s, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    } else if (surface === 'sand' || surface === 'dirt') {
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(620, now);
+      filter.Q.value = 0.8;
+      gain.gain.setValueAtTime(0.19 * s, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    } else {
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(340, now);
+      gain.gain.setValueAtTime(0.21 * s, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    }
+    src.connect(filter).connect(gain).connect(this.masterGain);
+    src.start(now, Math.random() * 1.2, 0.22);
   }
 
   public playJump(): void {

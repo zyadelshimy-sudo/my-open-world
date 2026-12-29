@@ -74,7 +74,7 @@ const MEDAL_REWARDS = {
   gold: 60,
 } as const;
 
-const GATE_CULL_DIST_SQ = 64 * 64;
+const GATE_CULL_DIST_SQ = 52 * 52;
 const RING_PASS_RADIUS = 4.35;
 const RING_PARTICLE_POOL = 48;
 const MAX_RINGS_PER_COURSE = 10;

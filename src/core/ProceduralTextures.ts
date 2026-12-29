@@ -8,7 +8,7 @@ import * as THREE from 'three';
 export const GROUND_ARRAY_SIZE = 256;
 export const HERO_PBR_SIZE = 512;
 export const SECONDARY_PBR_SIZE = 256;
-export const MAX_TERRAIN_ANISOTROPY = 4;
+export const MAX_TERRAIN_ANISOTROPY = 8;
 export const MAX_LINEAR_ALBEDO = 0.80;
 export const MAX_SNOW_LINEAR_ALBEDO = 0.78;
 
@@ -29,6 +29,18 @@ export interface ProceduralTextureSet {
   sunstoneMap: THREE.DataTexture;
   sunstoneNormal: THREE.DataTexture;
   sunstoneAoRough: THREE.DataTexture;
+
+  marbleMap: THREE.DataTexture;
+  marbleNormal: THREE.DataTexture;
+  marbleAoRough: THREE.DataTexture;
+
+  sandstoneMap: THREE.DataTexture;
+  sandstoneNormal: THREE.DataTexture;
+  sandstoneAoRough: THREE.DataTexture;
+
+  iceMap: THREE.DataTexture;
+  iceNormal: THREE.DataTexture;
+  iceAoRough: THREE.DataTexture;
 
   cliffMap: THREE.DataTexture;
   cliffNormal: THREE.DataTexture;
@@ -273,19 +285,19 @@ function buildGrassLayer(): RawPbrLayer {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const macro = periodicFbm(u, v, 4, 3, 101);
-      const clump = periodicFbm(u, v, 10, 2, 202);
-      const blade = periodicNoise(u * 1.0 + v * 0.25, v * 2.0, 26, 303);
-      const fine = periodicNoise(u, v, 48, 404);
-      const hv = Math.max(0, Math.min(1, 0.25 + macro * 0.22 + clump * 0.24 + blade * 0.20 + fine * 0.09));
+      const macro = periodicFbm(u, v, 3, 2, 101);
+      const clump = periodicFbm(u, v, 6, 2, 202);
+      const blade = periodicNoise(u + v * 0.18, v * 2.2, 28, 303);
+      const fine = periodicNoise(u, v, 32, 404);
+      const hv = Math.max(0, Math.min(1, 0.34 + macro * 0.24 + clump * 0.20 + blade * 0.15 + fine * 0.07));
       const i = y * size + x;
       h[i] = hv;
 
-      // Rich emerald-olive meadow turf (linear RGB <= 0.42 so sunlit grass looks natural under ACES)
-      const dryMix = smoothstepJS(0.56, 0.86, macro);
-      const r = (0.09 + hv * 0.08 + dryMix * 0.055);
-      const g = (0.20 + hv * 0.17 + dryMix * 0.02);
-      const b = (0.055 + hv * 0.035 + dryMix * 0.01);
+      // Fresh sunlit meadow turf (no dark muddy blotches; capped cleanly below bloom)
+      const dryMix = smoothstepJS(0.62, 0.92, macro);
+      const r = 0.17 + hv * 0.11 + dryMix * 0.03;
+      const g = 0.39 + hv * 0.16 + dryMix * 0.02;
+      const b = 0.10 + hv * 0.06;
 
       const p = i * 4;
       albedo[p] = linearToSrgbByte(r);
@@ -293,15 +305,15 @@ function buildGrassLayer(): RawPbrLayer {
       albedo[p + 2] = linearToSrgbByte(b);
       albedo[p + 3] = 255;
 
-      const ao = 0.62 + 0.38 * smoothstepJS(0.28, 0.82, hv);
-      const rough = 0.86 - blade * 0.10 + (1 - ao) * 0.08;
+      const ao = 0.86 + 0.14 * smoothstepJS(0.24, 0.85, hv);
+      const rough = 0.88 - blade * 0.05 + (1 - ao) * 0.05;
       aoRough[p] = byteClamp(ao);
-      aoRough[p + 1] = byteClamp(Math.max(0.68, Math.min(0.96, rough)));
+      aoRough[p + 1] = byteClamp(Math.max(0.76, Math.min(0.96, rough)));
       aoRough[p + 2] = 0;
       aoRough[p + 3] = 255;
     }
   }
-  return { size, albedo, normal: buildNormalFromHeight(h, size, 2.3), aoRough };
+  return { size, albedo, normal: buildNormalFromHeight(h, size, 0.58), aoRough };
 }
 
 /** 2. Seamless Packed Dirt & Pebbles (256x256) */
@@ -315,18 +327,19 @@ function buildDirtLayer(): RawPbrLayer {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const base = periodicFbm(u, v, 4, 3, 511);
-      const clod = periodicFbm(u, v, 10, 2, 613);
-      const gravelRaw = periodicNoise(u, v, 28, 719);
-      const gravel = Math.pow(Math.max(0, gravelRaw * 1.1 - 0.1), 2.0);
-      const grit = periodicNoise(u, v, 56, 823);
-      const hv = Math.max(0, Math.min(1, base * 0.44 + clod * 0.28 + gravel * 0.18 + grit * 0.10));
+      const base = periodicFbm(u, v, 3, 2, 511);
+      const clod = periodicFbm(u, v, 7, 2, 613);
+      const gravelRaw = periodicNoise(u, v, 20, 719);
+      const gravel = Math.pow(Math.max(0, gravelRaw * 1.05 - 0.1), 2.0);
+      const grit = periodicNoise(u, v, 36, 823);
+      const hv = Math.max(0, Math.min(1, 0.16 + base * 0.42 + clod * 0.22 + gravel * 0.12 + grit * 0.08));
       const i = y * size + x;
       h[i] = hv;
 
-      const r = 0.23 + base * 0.14 + clod * 0.06 + gravel * 0.06 + (grit - 0.5) * 0.035;
-      const g = 0.155 + base * 0.10 + clod * 0.04 + gravel * 0.045 + (grit - 0.5) * 0.025;
-      const b = 0.095 + base * 0.055 + clod * 0.025 + gravel * 0.035;
+      // Warm sandy-ochre footpath (never dark wet mud)
+      const r = 0.42 + base * 0.09 + clod * 0.03 + gravel * 0.03;
+      const g = 0.34 + base * 0.07 + clod * 0.03 + gravel * 0.025;
+      const b = 0.22 + base * 0.05 + clod * 0.02 + gravel * 0.015;
 
       const p = i * 4;
       albedo[p] = linearToSrgbByte(r);
@@ -334,15 +347,15 @@ function buildDirtLayer(): RawPbrLayer {
       albedo[p + 2] = linearToSrgbByte(b);
       albedo[p + 3] = 255;
 
-      const ao = 0.68 + 0.32 * smoothstepJS(0.18, 0.85, hv);
-      const rough = 0.94 - gravel * 0.12;
+      const ao = 0.84 + 0.16 * smoothstepJS(0.18, 0.85, hv);
+      const rough = 0.92 - gravel * 0.08;
       aoRough[p] = byteClamp(ao);
-      aoRough[p + 1] = byteClamp(Math.max(0.76, Math.min(0.98, rough)));
+      aoRough[p + 1] = byteClamp(Math.max(0.78, Math.min(0.96, rough)));
       aoRough[p + 2] = 0;
       aoRough[p + 3] = 255;
     }
   }
-  return { size, albedo, normal: buildNormalFromHeight(h, size, 1.65), aoRough };
+  return { size, albedo, normal: buildNormalFromHeight(h, size, 0.58), aoRough };
 }
 
 /** 3. Seamless Wind-Rippled Sand (256x256) */
@@ -356,33 +369,33 @@ function buildSandLayer(): RawPbrLayer {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const warp = periodicFbm(u, v, 3, 2, 811) * 0.85;
-      const ripple = 0.5 + 0.5 * Math.sin((u * 3 + v * 2 + warp) * Math.PI * 2);
-      const dune = periodicFbm(u, v, 4, 3, 907);
-      const grain = periodicNoise(u, v, 48, 991);
-      const sparkle = periodicNoise(u, v, 64, 997);
-      const hv = Math.max(0, Math.min(1, dune * 0.62 + ripple * 0.16 + grain * 0.14 + sparkle * 0.08));
+      const warp = periodicFbm(u, v, 2, 2, 811) * 0.55;
+      const ripple = 0.5 + 0.5 * Math.sin((u * 5 + v * 3 + warp) * Math.PI * 2);
+      const dune = periodicFbm(u, v, 3, 2, 907);
+      const grain = periodicNoise(u, v, 32, 991);
+      const hv = Math.max(0, Math.min(1, ripple * 0.48 + dune * 0.38 + grain * 0.14));
       const i = y * size + x;
       h[i] = hv;
 
-      const r = 0.44 + hv * 0.16;
-      const g = 0.35 + hv * 0.13;
-      const b = 0.21 + hv * 0.09;
+      // Soft smooth golden sand capped <= 0.56 linear so sunlit desert never clips near-white
+      const r = 0.44 + hv * 0.11;
+      const g = 0.36 + hv * 0.10;
+      const b = 0.23 + hv * 0.08;
       const p = i * 4;
-      albedo[p] = linearToSrgbByte(r);
-      albedo[p + 1] = linearToSrgbByte(g);
-      albedo[p + 2] = linearToSrgbByte(b);
+      albedo[p] = linearToSrgbByte(r, 0.56);
+      albedo[p + 1] = linearToSrgbByte(g, 0.56);
+      albedo[p + 2] = linearToSrgbByte(b, 0.56);
       albedo[p + 3] = 255;
 
-      const ao = 0.84 + 0.16 * smoothstepJS(0.18, 0.85, dune);
-      const rough = sparkle > 0.93 ? 0.62 : 0.90 - ripple * 0.04;
+      const ao = 0.88 + 0.12 * smoothstepJS(0.18, 0.85, dune);
+      const rough = 0.90 - ripple * 0.05;
       aoRough[p] = byteClamp(ao);
       aoRough[p + 1] = byteClamp(rough);
       aoRough[p + 2] = 0;
       aoRough[p + 3] = 255;
     }
   }
-  return { size, albedo, normal: buildNormalFromHeight(h, size, 1.05), aoRough };
+  return { size, albedo, normal: buildNormalFromHeight(h, size, 0.42), aoRough };
 }
 
 /** 4. Seamless Stratified Cliff Rock (512x512, downsampled to 256x256 for terrain array) */
@@ -408,8 +421,8 @@ function buildCliffRockLayer(): RawPbrLayer {
       const i = y * size + x;
       h[i] = hv;
 
-      const shade = 0.17 + hv * 0.25 - seam * 0.12;
-      const warm = strata * 0.032 + subStrata * 0.012;
+      const shade = 0.30 + hv * 0.22 - seam * 0.06;
+      const warm = strata * 0.045 + subStrata * 0.012;
       const p = i * 4;
       albedo[p] = linearToSrgbByte(shade + warm);
       albedo[p + 1] = linearToSrgbByte(shade + warm * 0.55);
@@ -424,7 +437,7 @@ function buildCliffRockLayer(): RawPbrLayer {
       aoRough[p + 3] = 255;
     }
   }
-  return { size, albedo, normal: buildNormalFromHeight(h, size, 1.85), aoRough };
+  return { size, albedo, normal: buildNormalFromHeight(h, size, 1.15), aoRough };
 }
 
 /** 5. Seamless Alpine Snow (256x256, strictly clamped <= MAX_SNOW_LINEAR_ALBEDO so it never blooms!) */
@@ -770,6 +783,178 @@ function buildPollenTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** 9. Seamless Veined White-Ivory Marble (256x256, Skyward Gale shrine) */
+function buildMarbleLayer(): RawPbrLayer {
+  const size = SECONDARY_PBR_SIZE;
+  const h = new Float32Array(size * size);
+  const albedo = new Uint8Array(size * size * 4);
+  const aoRough = new Uint8Array(size * size * 4);
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      // Subtle ashlar stone slab bevel framing every 2x2 tile
+      const sx = (u * 2) % 1;
+      const sy = (v * 2) % 1;
+      const seam = smoothstepJS(0.012, 0.04, Math.min(sx, 1 - sx)) * smoothstepJS(0.012, 0.04, Math.min(sy, 1 - sy));
+
+      const warp = periodicFbm(u, v, 3, 3, 7103) * 1.15;
+      const veinField = Math.abs(Math.sin((u * 2.0 + v * 1.0 + warp) * Math.PI * 2));
+      const vein = Math.pow(1.0 - veinField, 7.0);
+      const subVeinField = Math.abs(Math.sin((u * 1.0 - v * 3.0 + warp * 1.4) * Math.PI * 2));
+      const subVein = Math.pow(1.0 - subVeinField, 10.0) * 0.55;
+      const grain = periodicNoise(u, v, 24, 7207);
+
+      const hv = Math.max(0, Math.min(1, 0.18 + seam * (0.72 - vein * 0.12 - subVein * 0.06 + (grain - 0.5) * 0.04)));
+      const i = y * size + x;
+      h[i] = hv;
+
+      // Warm ivory marble capped <= 0.58 linear (never lavender, never clips white)
+      const base = 0.49 + (grain - 0.5) * 0.04;
+      const vMask = Math.min(1, vein + subVein);
+      let r = base * 1.02 * (1 - vMask * 0.28) + 0.36 * (vMask * 0.28);
+      let g = base * 1.00 * (1 - vMask * 0.26) + 0.37 * (vMask * 0.26);
+      let b = base * 0.94 * (1 - vMask * 0.20) + 0.39 * (vMask * 0.20);
+      const seamShade = 0.72 + 0.28 * seam;
+      r *= seamShade; g *= seamShade; b *= seamShade;
+
+      const p = i * 4;
+      albedo[p] = linearToSrgbByte(r, 0.58);
+      albedo[p + 1] = linearToSrgbByte(g, 0.58);
+      albedo[p + 2] = linearToSrgbByte(b, 0.58);
+      albedo[p + 3] = 255;
+
+      const ao = 0.76 + 0.24 * seam;
+      const rough = 0.36 + vMask * 0.10 + (1 - seam) * 0.20 + (grain - 0.5) * 0.04;
+      aoRough[p] = byteClamp(ao);
+      aoRough[p + 1] = byteClamp(Math.max(0.32, Math.min(0.72, rough)));
+      aoRough[p + 2] = 0;
+      aoRough[p + 3] = 255;
+    }
+  }
+  return { size, albedo, normal: buildNormalFromHeight(h, size, 1.15), aoRough };
+}
+
+/** 10. Seamless Carved Golden Sandstone (256x256, Refracted Light shrine) */
+function buildSandstoneLayer(): RawPbrLayer {
+  const size = SECONDARY_PBR_SIZE;
+  const h = new Float32Array(size * size);
+  const albedo = new Uint8Array(size * size * 4);
+  const aoRough = new Uint8Array(size * size * 4);
+  const rows = 2;
+  const cols = 2;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    const rowF = v * rows;
+    const rowIdx = Math.floor(rowF);
+    const rv = rowF - rowIdx;
+    const shift = (rowIdx % 2) * 0.5;
+
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const colF = (u + shift) * cols;
+      const colIdx = Math.floor(colF);
+      const cu = colF - colIdx;
+
+      const dx = Math.min(cu, 1 - cu);
+      const dy = Math.min(rv, 1 - rv);
+      const mask = smoothstepJS(0.008, 0.028, dx) * smoothstepJS(0.008, 0.028, dy);
+      const blockRand = hash2Periodic(colIdx, rowIdx, rows * cols, 8111);
+      const strata = 0.5 + 0.5 * Math.sin((v * 6.0 + periodicFbm(u, v, 3, 2, 8209) * 0.7) * Math.PI * 2);
+      const grain = periodicNoise(u, v, 28, 8317);
+
+      const hv = Math.max(0, Math.min(1, 0.42 + mask * (0.40 + strata * 0.08 + (grain - 0.5) * 0.06 + (blockRand - 0.5) * 0.05)));
+      const i = y * size + x;
+      h[i] = hv;
+
+      // Sunlit golden-cream limestone-sandstone with soft sandy mortar (0.84x stone tone)
+      const tone = 0.50 + (blockRand - 0.5) * 0.05 + (strata - 0.5) * 0.04;
+      const seamMix = 0.84 + 0.16 * mask;
+      const r = tone * 1.12 * seamMix;
+      const g = tone * 0.90 * seamMix;
+      const b = tone * 0.58 * seamMix;
+
+      const p = i * 4;
+      albedo[p] = linearToSrgbByte(r, 0.58);
+      albedo[p + 1] = linearToSrgbByte(g, 0.58);
+      albedo[p + 2] = linearToSrgbByte(b, 0.58);
+      albedo[p + 3] = 255;
+
+      const ao = 0.86 + 0.14 * mask;
+      const rough = 0.78 + (1 - mask) * 0.10 + (grain - 0.5) * 0.05;
+      aoRough[p] = byteClamp(ao);
+      aoRough[p + 1] = byteClamp(Math.max(0.68, Math.min(0.94, rough)));
+      aoRough[p + 2] = 0;
+      aoRough[p + 3] = 255;
+    }
+  }
+  return { size, albedo, normal: buildNormalFromHeight(h, size, 0.62), aoRough };
+}
+
+/** 11. Seamless Faceted Glacial Ice (256x256, Endless Frost shrine — zero horizontal rock stripes) */
+function buildIceLayer(): RawPbrLayer {
+  const size = SECONDARY_PBR_SIZE;
+  const h = new Float32Array(size * size);
+  const albedo = new Uint8Array(size * size * 4);
+  const aoRough = new Uint8Array(size * size * 4);
+
+  // Build 12 periodic Voronoi cell centers for crisp crystalline ice facets
+  const ptsX: number[] = [];
+  const ptsY: number[] = [];
+  for (let k = 0; k < 12; k++) {
+    ptsX.push(hash2Periodic(k, 1, 32, 9103));
+    ptsY.push(hash2Periodic(k, 7, 32, 9209));
+  }
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      let d1 = 9;
+      let d2 = 9;
+      let cellId = 0;
+      for (let k = 0; k < ptsX.length; k++) {
+        let dx = Math.abs(u - ptsX[k]);
+        let dy = Math.abs(v - ptsY[k]);
+        if (dx > 0.5) dx = 1 - dx;
+        if (dy > 0.5) dy = 1 - dy;
+        const dist = Math.hypot(dx, dy);
+        if (dist < d1) { d2 = d1; d1 = dist; cellId = k; }
+        else if (dist < d2) { d2 = dist; }
+      }
+      const edge = d2 - d1;
+      const crack = 1 - smoothstepJS(0.008, 0.032, edge);
+      const facetRand = hash2Periodic(cellId, 3, 16, 9311);
+      const cloud = periodicFbm(u, v, 4, 2, 9419);
+
+      const hv = Math.max(0, Math.min(1, 0.55 + (facetRand - 0.5) * 0.24 + cloud * 0.14 - crack * 0.25));
+      const i = y * size + x;
+      h[i] = hv;
+
+      // Clear blue-cyan glacial crystal with luminous frost edges capped <= 0.60 linear
+      const r = 0.24 + facetRand * 0.12 + cloud * 0.08 + crack * 0.14;
+      const g = 0.39 + facetRand * 0.13 + cloud * 0.08 + crack * 0.10;
+      const b = 0.49 + facetRand * 0.10 + cloud * 0.06 + crack * 0.06;
+
+      const p = i * 4;
+      albedo[p] = linearToSrgbByte(r, 0.60);
+      albedo[p + 1] = linearToSrgbByte(g, 0.60);
+      albedo[p + 2] = linearToSrgbByte(b, 0.60);
+      albedo[p + 3] = 255;
+
+      const ao = 0.80 + 0.20 * (1 - crack * 0.45);
+      const rough = 0.24 + crack * 0.22 + cloud * 0.10;
+      aoRough[p] = byteClamp(ao);
+      aoRough[p + 1] = byteClamp(Math.max(0.20, Math.min(0.55, rough)));
+      aoRough[p + 2] = 0;
+      aoRough[p + 3] = 255;
+    }
+  }
+  return { size, albedo, normal: buildNormalFromHeight(h, size, 1.25), aoRough };
+}
+
 export function createProceduralTextures(): ProceduralTextureSet {
   const t0 = performance.now();
 
@@ -782,11 +967,17 @@ export function createProceduralTextures(): ProceduralTextureSet {
 
   const watchtowerRaw = buildWatchtowerBrickLayer();
   const sunstoneRaw = buildSunstoneRuinsLayer();
+  const marbleRaw = buildMarbleLayer();
+  const sandstoneRaw = buildSandstoneLayer();
+  const iceRaw = buildIceLayer();
   const woodRaw = buildWoodLayer();
   const roofRaw = buildRoofLayer();
 
   const stone = layerToMaps(watchtowerRaw, 3, 3);
   const sunstone = layerToMaps(sunstoneRaw, 2, 2);
+  const marble = layerToMaps(marbleRaw, 1, 1);
+  const sandstone = layerToMaps(sandstoneRaw, 1, 1);
+  const ice = layerToMaps(iceRaw, 1, 1);
   const cliff = layerToMaps(cliffRaw512, 1, 1);
   const wood = layerToMaps(woodRaw, 2, 1);
   const roof = layerToMaps(roofRaw, 4, 2);
@@ -836,6 +1027,15 @@ export function createProceduralTextures(): ProceduralTextureSet {
     sunstone.map,
     sunstone.normalMap,
     sunstone.aoRoughMap,
+    marble.map,
+    marble.normalMap,
+    marble.aoRoughMap,
+    sandstone.map,
+    sandstone.normalMap,
+    sandstone.aoRoughMap,
+    ice.map,
+    ice.normalMap,
+    ice.aoRoughMap,
     cliff.map,
     cliff.normalMap,
     cliff.aoRoughMap,
@@ -881,6 +1081,18 @@ export function createProceduralTextures(): ProceduralTextureSet {
     sunstoneMap: sunstone.map,
     sunstoneNormal: sunstone.normalMap,
     sunstoneAoRough: sunstone.aoRoughMap,
+
+    marbleMap: marble.map,
+    marbleNormal: marble.normalMap,
+    marbleAoRough: marble.aoRoughMap,
+
+    sandstoneMap: sandstone.map,
+    sandstoneNormal: sandstone.normalMap,
+    sandstoneAoRough: sandstone.aoRoughMap,
+
+    iceMap: ice.map,
+    iceNormal: ice.normalMap,
+    iceAoRough: ice.aoRoughMap,
 
     cliffMap: cliff.map,
     cliffNormal: cliff.normalMap,

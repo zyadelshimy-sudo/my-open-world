@@ -106,28 +106,28 @@ export function createSkyDome(sunDirection: THREE.Vector3): {
         float sunAbove = smoothstep(-0.14, 0.09, sunDir.y);
         float sunDot = max(dot(dir, sunDir), 0.0);
         float horizonGlowBand = (1.0 - smoothstep(0.0, 0.34, abs(h))) * pow(sunDot, 2.2) * (1.0 - uNightFactor * 0.75);
-        sky += uSunGlowColor * horizonGlowBand * 0.24;
-        // Broad golden Mie halo + bright inner solar corona
-        sky += uSunGlowColor * pow(sunDot, 4.2) * 0.28 * (0.28 + 0.72 * sunAbove);
-        sky += mix(uSunGlowColor, vec3(1.0, 0.96, 0.86), 0.55) * pow(sunDot, 24.0) * 0.36 * sunAbove;
-        sky += vec3(1.0, 0.98, 0.90) * pow(sunDot, 110.0) * 0.52 * sunAbove;
+        sky += uSunGlowColor * horizonGlowBand * 0.14;
+        // Broad golden Mie halo + soft inner solar corona (kept well below blowout)
+        sky += uSunGlowColor * pow(sunDot, 4.2) * 0.14 * (0.28 + 0.72 * sunAbove);
+        sky += mix(uSunGlowColor, vec3(0.95, 0.89, 0.76), 0.50) * pow(sunDot, 24.0) * 0.18 * sunAbove;
+        sky += vec3(0.96, 0.92, 0.82) * pow(sunDot, 110.0) * 0.26 * sunAbove;
 
         float sunDisc = smoothstep(0.9964, 0.9986, sunDot) * sunAbove;
-        sky = mix(sky, vec3(1.38, 1.32, 1.18), sunDisc);
+        sky = mix(sky, vec3(1.06, 0.99, 0.86), sunDisc);
 
         // Glowing crescent moon with pearlescent lunar aura & halo ring opposite the sun at night
         vec3 moonDir = -sunDir;
         float moonVis = uNightFactor * smoothstep(-0.06, 0.10, moonDir.y);
         if (moonVis > 0.01) {
           float moonDot = max(dot(dir, moonDir), 0.0);
-          sky += vec3(0.45, 0.66, 0.98) * pow(moonDot, 7.5) * 0.24 * moonVis;
-          sky += vec3(0.72, 0.86, 1.0) * pow(moonDot, 36.0) * 0.32 * moonVis;
+          sky += vec3(0.42, 0.62, 0.92) * pow(moonDot, 7.5) * 0.20 * moonVis;
+          sky += vec3(0.68, 0.82, 0.96) * pow(moonDot, 36.0) * 0.26 * moonVis;
           float disc = smoothstep(0.9956, 0.9969, moonDot);
           vec3 biteDir = normalize(moonDir + vec3(0.034, 0.022, 0.0));
           float bite = smoothstep(0.9960, 0.9971, max(dot(dir, biteDir), 0.0));
           float crescent = clamp(disc - bite, 0.0, 1.0) * moonVis;
-          sky += vec3(0.20, 0.30, 0.48) * disc * 0.22 * moonVis;
-          sky = mix(sky, vec3(0.96, 0.98, 1.0), crescent);
+          sky += vec3(0.20, 0.30, 0.48) * disc * 0.20 * moonVis;
+          sky = mix(sky, vec3(0.90, 0.94, 0.98), crescent);
         }
 
         // Soft multi-layered stylized high-altitude clouds
@@ -146,8 +146,8 @@ export function createSkyDome(sunDirection: THREE.Vector3): {
           float c2 = cloudFbm(uv2 + vec2(4.2, -2.7));
           float mask2 = smoothstep(0.58, 0.80, c2) * altFade * 0.48;
 
-          vec3 dayCloud = mix(vec3(0.76, 0.72, 0.66), uSunGlowColor * 0.88, pow(sunDot, 2.2) * 0.55);
-          vec3 cloudShadow = mix(uMidSkyColor * 0.82, uHorizonColor * 0.88, 0.42);
+          vec3 dayCloud = mix(vec3(0.64, 0.62, 0.59), uSunGlowColor * 0.78, pow(sunDot, 2.2) * 0.48);
+          vec3 cloudShadow = mix(uMidSkyColor * 0.80, uHorizonColor * 0.84, 0.42);
           vec3 litCloud1 = mix(cloudShadow, dayCloud, smoothstep(thresh, thresh + 0.26, c1));
           vec3 nightCloud = mix(vec3(0.18, 0.26, 0.44), vec3(0.34, 0.46, 0.68), pow(max(dot(dir, moonDir), 0.0), 4.0) * 0.6);
           vec3 finalCloud = mix(litCloud1, nightCloud, uNightFactor * 0.85);

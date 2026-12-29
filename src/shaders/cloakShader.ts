@@ -93,8 +93,8 @@ export function createWindCloak(): CloakShaderHandle {
     uFlow: { value: 0.22 },
     uTrailPitch: { value: 0.18 },
     uTurnSway: { value: 0 },
-    uPrimaryColor: { value: new THREE.Color(0xd95a38) },
-    uTrimColor: { value: new THREE.Color(0xf7ecd4) },
+    uPrimaryColor: { value: new THREE.Color(0x961a18) },
+    uTrimColor: { value: new THREE.Color(0xe8d8b8) },
     uEmissiveColor: { value: new THREE.Color(0x000000) },
     uEmissiveIntensity: { value: 0.0 },
     uRimColor: FRESNEL_RIM_UNIFORMS.uRimColor,
@@ -184,6 +184,8 @@ export function createWindCloak(): CloakShaderHandle {
         col += uRimColor * fresnel * (0.22 + uRimStrength * 0.75);
 
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

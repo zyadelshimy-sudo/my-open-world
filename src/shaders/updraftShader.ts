@@ -25,7 +25,7 @@ export function createUpdraftMaterial(): UpdraftShaderHandle {
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying float vFresnel;
@@ -54,15 +54,18 @@ export function createUpdraftMaterial(): UpdraftShaderHandle {
         // Soft spiraling upward wind ribbons
         float spiralA = sin(vUv.x * 18.84955 + vUv.y * 8.0 - uTime * 3.8) * 0.5 + 0.5;
         float spiralB = sin(vUv.x * 31.4159 - vUv.y * 5.0 - uTime * 2.6) * 0.5 + 0.5;
-        float streak = mix(0.62, 1.0, spiralA * 0.65 + spiralB * 0.35);
+        float streak = mix(0.45, 1.0, spiralA * 0.65 + spiralB * 0.35);
 
-        // Peak opacity ~0.18 in center (slightly brighter at night for readability)
-        float peakAlpha = 0.18 + uNightFactor * 0.05;
-        float rimBoost = mix(0.75, 1.08, vFresnel);
-        float alpha = vFade * streak * rimBoost * peakAlpha;
+        // Soft airy opacity (~0.24 peak) that never blows out bright skies or clouds behind it
+        float peakAlpha = 0.24 + uNightFactor * 0.04;
+        float rimFade = mix(0.55, 1.0, 1.0 - vFresnel * 0.55);
+        float alpha = vFade * streak * rimFade * peakAlpha;
+        if (alpha < 0.004) discard;
 
-        vec3 baseCol = mix(vec3(0.56, 0.96, 0.98), vec3(0.84, 0.99, 1.0), spiralA * 0.5 + vFresnel * 0.4);
+        vec3 baseCol = mix(vec3(0.38, 0.72, 0.80), vec3(0.62, 0.84, 0.88), spiralA * 0.5 + vFresnel * 0.3);
         gl_FragColor = vec4(baseCol, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

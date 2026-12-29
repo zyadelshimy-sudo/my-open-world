@@ -5,10 +5,10 @@ import { FRESNEL_RIM_UNIFORMS } from '../shaders/fresnelRim';
 
 const CYCLE_DURATION_SECONDS = 240; // ~4 minutes per full day-night cycle
 
-export const MIDDAY_EXPOSURE = 1.04;
-export const GOLDEN_EXPOSURE = 1.06;
-export const TWILIGHT_EXPOSURE = 1.18;
-export const NIGHT_EXPOSURE = 1.26;
+export const MIDDAY_EXPOSURE = 0.94;
+export const GOLDEN_EXPOSURE = 0.97;
+export const TWILIGHT_EXPOSURE = 1.14;
+export const NIGHT_EXPOSURE = 1.24;
 
 interface TimeKeyframe {
   t: number; // [0..1]: 0=midnight, 0.25=dawn, 0.5=midday, 0.64=golden hour, 0.78=twilight, 1=midnight
@@ -48,52 +48,52 @@ const KEYFRAMES: readonly TimeKeyframe[] = [
   {
     // Dawn (Rose-Apricot Morning)
     t: 0.24,
-    nadir: new THREE.Color(0x9c887f),
-    horizon: new THREE.Color(0xf2ae82),
-    midSky: new THREE.Color(0x599ed8),
-    zenith: new THREE.Color(0x1f4f9e),
-    sunGlow: new THREE.Color(0xffae66),
-    sunColor: new THREE.Color(0xffd094),
-    sunIntensity: 2.05,
-    hemiSky: new THREE.Color(0x94c4f0),
-    hemiGround: new THREE.Color(0xba906e),
-    hemiIntensity: 1.38,
+    nadir: new THREE.Color(0x948078),
+    horizon: new THREE.Color(0xe6a57a),
+    midSky: new THREE.Color(0x5597d0),
+    zenith: new THREE.Color(0x1d4b96),
+    sunGlow: new THREE.Color(0xf2a45e),
+    sunColor: new THREE.Color(0xf8c88c),
+    sunIntensity: 1.85,
+    hemiSky: new THREE.Color(0x8cbbe8),
+    hemiGround: new THREE.Color(0xb08866),
+    hemiIntensity: 1.22,
     rimColor: new THREE.Color(0xffe1ba),
-    rimStrength: 0.26,
+    rimStrength: 0.24,
     nightFactor: 0.12,
   },
   {
     // Midday (Vibrant Crisp Azure Sky)
     t: 0.48,
-    nadir: new THREE.Color(0x9fbec2),
-    horizon: new THREE.Color(0xbadff0),
-    midSky: new THREE.Color(0x3a94de),
-    zenith: new THREE.Color(0x1450b5),
-    sunGlow: new THREE.Color(0xffe6a8),
-    sunColor: new THREE.Color(0xfff5dc),
-    sunIntensity: 2.55,
-    hemiSky: new THREE.Color(0x88c8f5),
-    hemiGround: new THREE.Color(0xb89668),
-    hemiIntensity: 1.56,
-    rimColor: new THREE.Color(0xfff6e0),
-    rimStrength: 0.16,
+    nadir: new THREE.Color(0x8eadb2),
+    horizon: new THREE.Color(0x9bcbe6),
+    midSky: new THREE.Color(0x348ad4),
+    zenith: new THREE.Color(0x144cb0),
+    sunGlow: new THREE.Color(0xf5d694),
+    sunColor: new THREE.Color(0xfaf0d6),
+    sunIntensity: 2.05,
+    hemiSky: new THREE.Color(0x7ebceb),
+    hemiGround: new THREE.Color(0xa88a60),
+    hemiIntensity: 1.24,
+    rimColor: new THREE.Color(0xfff4d8),
+    rimStrength: 0.14,
     nightFactor: 0.0,
   },
   {
     // Late Afternoon / Golden Hour (Rich Amber-Gold Horizon & Deep Cerulean Sky)
     t: 0.64,
-    nadir: new THREE.Color(0xb08660),
-    horizon: new THREE.Color(0xefa254),
-    midSky: new THREE.Color(0x3482c8),
-    zenith: new THREE.Color(0x123e96),
-    sunGlow: new THREE.Color(0xffa43b),
-    sunColor: new THREE.Color(0xffc978),
-    sunIntensity: 2.65,
-    hemiSky: new THREE.Color(0x76b4f0),
-    hemiGround: new THREE.Color(0xc88d52),
-    hemiIntensity: 1.48,
-    rimColor: new THREE.Color(0xffd68e),
-    rimStrength: 0.3,
+    nadir: new THREE.Color(0xa47c58),
+    horizon: new THREE.Color(0xe4984e),
+    midSky: new THREE.Color(0x327ec2),
+    zenith: new THREE.Color(0x123e94),
+    sunGlow: new THREE.Color(0xf49a34),
+    sunColor: new THREE.Color(0xf8c270),
+    sunIntensity: 2.20,
+    hemiSky: new THREE.Color(0x70ace8),
+    hemiGround: new THREE.Color(0xb8824c),
+    hemiIntensity: 1.26,
+    rimColor: new THREE.Color(0xffd286),
+    rimStrength: 0.26,
     nightFactor: 0.0,
   },
   {

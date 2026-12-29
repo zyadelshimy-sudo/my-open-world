@@ -60,10 +60,9 @@ const MAX_BUSH_PER_CHUNK = 5;
 const MAX_CACTUS_PER_CHUNK = 5;
 const MAX_RUIN_PER_CHUNK = 2;
 const MAX_ARCH_PER_CHUNK = 1;
-const MAX_GRASS_PER_CHUNK = 340;
-const MAX_FLOWERS_PER_CHUNK = 28;
+const MAX_GRASS_PER_CHUNK = 460;
+const MAX_FLOWERS_PER_CHUNK = 64;
 
-const GRASS_CULL_DIST_SQ = 58 * 58;
 const FLOWER_CULL_DIST_SQ = 38 * 38;
 
 export type SculptedPoolKind =
@@ -213,7 +212,9 @@ export class ChunkManager {
   private readonly cobblestones: THREE.InstancedMesh;
 
   private readonly grassUniforms: ReturnType<typeof createGrassMaterial>['uniforms'];
-  private grassDensityCap = 260;
+  private grassDensityCap = 140;
+  private grassDrawDist = 46;
+  private flowerDensityCap = 12;
 
   // Pre-allocated scratch objects (zero per-frame allocations)
   private readonly dummyObj = new THREE.Object3D();
@@ -331,7 +332,7 @@ export class ChunkManager {
         .replace(
           '#include <map_fragment>',
           /* glsl */ `
-          vec2 _tUv1 = vTerrainWorldPos.xz * 0.145;
+          vec2 _tUv1 = vTerrainWorldPos.xz * 0.24;
           vec2 _tUv2 = mat2(0.8, -0.6, 0.6, 0.8) * (vTerrainWorldPos.xz * 0.041);
           float _tBlend = smoothstep(0.25, 0.75, sin(vTerrainWorldPos.x * 0.055) * cos(vTerrainWorldPos.z * 0.055) * 0.5 + 0.5);
 
@@ -379,12 +380,12 @@ export class ChunkManager {
             _aor += texture(uGroundAoRoughArray, vec3(_tUv1, 4.0)).rg * _wSnow;
           }
 
-          // Luminance-normalized hue tint so cliff rock stays dry stone instead of dark wet brown
+          // Luminance-normalized hue tint so grass stays lush and cliff rock stays dry stone
           vec3 _vc = max(diffuseColor.rgb, vec3(0.02));
           float _vcLuma = max(0.22, dot(_vc, vec3(0.2126, 0.7152, 0.0722)));
-          vec3 _hueTint = mix(vec3(1.0), (_vc / _vcLuma) * 0.92, 0.42);
-          float _macroMod = 0.91 + 0.16 * (sin(vTerrainWorldPos.x * 0.031 + vTerrainWorldPos.z * 0.027) * 0.5 + 0.5);
-          diffuseColor.rgb = min(_alb * _hueTint * _macroMod, vec3(0.78));
+          vec3 _hueTint = mix(vec3(1.0), (_vc / _vcLuma) * 0.98, 0.32);
+          float _macroMod = 0.94 + 0.12 * (sin(vTerrainWorldPos.x * 0.031 + vTerrainWorldPos.z * 0.027) * 0.5 + 0.5);
+          diffuseColor.rgb = min(_alb * _hueTint * _macroMod, vec3(0.74));
           vec3 _wcTerrainNrm = _nrm * 2.0 - 1.0;
           float _wcTerrainAO = _aor.x;
           float _wcTerrainRough = _aor.y;
@@ -395,9 +396,9 @@ export class ChunkManager {
           /* glsl */ `
           {
             vec3 _nVec = normalize(
-              normalize(vTerrainViewT) * (_wcTerrainNrm.x * 0.95) +
-              normalize(vTerrainViewB) * (_wcTerrainNrm.y * 0.95) +
-              normal * max(0.35, _wcTerrainNrm.z)
+              normalize(vTerrainViewT) * (_wcTerrainNrm.x * 0.68) +
+              normalize(vTerrainViewB) * (_wcTerrainNrm.y * 0.68) +
+              normal * max(0.45, _wcTerrainNrm.z)
             );
             normal = _nVec;
           }
@@ -406,14 +407,14 @@ export class ChunkManager {
         .replace(
           '#include <roughnessmap_fragment>',
           /* glsl */ `
-          float roughnessFactor = clamp(roughness * _wcTerrainRough, 0.72, 0.98);
+          float roughnessFactor = clamp(roughness * _wcTerrainRough, 0.76, 0.98);
           `
         )
         .replace(
           '#include <aomap_fragment>',
           /* glsl */ `
           {
-            float _tAO = mix(1.0, _wcTerrainAO, 0.85);
+            float _tAO = mix(1.0, _wcTerrainAO, 0.52);
             reflectedLight.indirectDiffuse *= _tAO;
           }
           `
@@ -814,13 +815,13 @@ export class ChunkManager {
     const bucket = this.buckets[kind];
     const count = bucket.matrices.length;
     const isTreeKind = kind === 'tree' || kind === 'oak' || kind === 'snow_pine';
-    const effectiveCastShadow = isTreeKind ? castShadow && this.treeCastShadows : castShadow;
+    const effectiveCastShadow = isTreeKind ? castShadow && this.treeCastShadows && kind === 'tree' : castShadow;
 
-    const newPools: THREE.InstancedMesh[] = parts.map((part) => {
+    const newPools: THREE.InstancedMesh[] = parts.map((part, idx) => {
       const lambertMat = createLambertEquivalent(part.material);
       const activeMat = this.useLightweightMaterials ? lambertMat : part.material;
       const inst = new THREE.InstancedMesh(part.geometry, activeMat, count);
-      inst.castShadow = effectiveCastShadow;
+      inst.castShadow = isTreeKind && parts.length > 1 ? effectiveCastShadow && idx === 0 : effectiveCastShadow;
       inst.receiveShadow = receiveShadow;
       inst.frustumCulled = false;
       inst.count = 0;
@@ -1179,7 +1180,8 @@ export class ChunkManager {
         this.bucketWriteCounts[kind] = writeIdx;
       }
 
-      if (chunk.grassCount > 0 && chunkDistSq <= (58 + 46) * (58 + 46)) {
+      const grassCullSq = this.grassDrawDist * this.grassDrawDist;
+      if (chunk.grassCount > 0 && chunkDistSq <= (this.grassDrawDist + 46) * (this.grassDrawDist + 46)) {
         const gCount = chunk.grassCount < grassLimit ? chunk.grassCount : grassLimit;
         const srcBase = slot * MAX_GRASS_PER_CHUNK;
         for (let i = 0; i < gCount; i++) {
@@ -1189,7 +1191,7 @@ export class ChunkManager {
           const ez = mat.elements[14];
           const pdx = ex - focusPos.x;
           const pdz = ez - focusPos.z;
-          if (pdx * pdx + pdz * pdz > GRASS_CULL_DIST_SQ) continue;
+          if (pdx * pdx + pdz * pdz > grassCullSq) continue;
           const rcx = ex - camX;
           const rcz = ez - camZ;
           const rcDistSq = rcx * rcx + rcz * rcz;
@@ -1204,7 +1206,7 @@ export class ChunkManager {
       }
 
       if (allowFlowers && chunk.flowerCount > 0 && chunkDistSq <= (48 + 46) * (48 + 46)) {
-        const fCount = chunk.flowerCount;
+        const fCount = Math.min(chunk.flowerCount, this.flowerDensityCap);
         const srcBase = slot * MAX_FLOWERS_PER_CHUNK;
         for (let i = 0; i < fCount; i++) {
           const srcIdx = srcBase + i;
@@ -1669,7 +1671,7 @@ export class ChunkManager {
       const h = getTerrainHeight(wx, wz);
       if (h < WATER_LEVEL + 1.45 || h > 19.8) continue;
       if (getTerrainSlope(wx, wz) > 0.34) continue;
-      if (getTrailFactor(wx, wz) > 0.22) continue;
+      if (getTrailFactor(wx, wz) > 0.48) continue;
 
       const s = 0.85 + rng() * 0.78;
       this.dummyObj.position.set(wx, h - 0.05, wz);
@@ -1698,7 +1700,7 @@ export class ChunkManager {
       const h = getTerrainHeight(wx, wz);
       if (h < WATER_LEVEL + 1.8 || h > 18.5) continue;
       if (getTerrainSlope(wx, wz) > 0.28) continue;
-      if (getTrailFactor(wx, wz) > 0.18) continue;
+      if (getTrailFactor(wx, wz) > 0.42) continue;
 
       const s = 0.85 + rng() * 0.7;
       this.dummyObj.position.set(wx, h - 0.03, wz);
@@ -1760,7 +1762,7 @@ export class ChunkManager {
       for (let k = 0; k < treeKinds.length; k++) {
         const meshes = this.buckets[treeKinds[k]].meshes;
         for (let m = 0; m < meshes.length; m++) {
-          meshes[m].castShadow = nextTreeShadows;
+          meshes[m].castShadow = nextTreeShadows && m === 0 && treeKinds[k] === 'tree';
         }
       }
     }
@@ -1768,9 +1770,17 @@ export class ChunkManager {
     this.grassUniforms.uFogDensity.value =
       isPerformance ? FOG_DENSITY_PERFORMANCE : FOG_DENSITY;
 
-    const nextGrassCap = quality === 'performance' ? 110 : quality === 'balanced' ? 240 : MAX_GRASS_PER_CHUNK;
-    if (nextGrassCap !== this.grassDensityCap) {
+    const nextGrassCap = quality === 'performance' ? 90 : quality === 'balanced' ? 90 : MAX_GRASS_PER_CHUNK;
+    const nextGrassDist = quality === 'performance' ? 36 : quality === 'balanced' ? 36 : 82;
+    const nextFlowerCap = quality === 'performance' ? 0 : quality === 'balanced' ? 0 : MAX_FLOWERS_PER_CHUNK;
+    if (
+      nextGrassCap !== this.grassDensityCap ||
+      nextGrassDist !== this.grassDrawDist ||
+      nextFlowerCap !== this.flowerDensityCap
+    ) {
       this.grassDensityCap = nextGrassCap;
+      this.grassDrawDist = nextGrassDist;
+      this.flowerDensityCap = nextFlowerCap;
       this.cullDirty = true;
     }
 

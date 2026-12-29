@@ -243,7 +243,7 @@ function isBlockedByPillars(ax: number, az: number, bx: number, bz: number, pad 
 export class EndlessFrostShrine implements ShrineChamber {
   public readonly id = 'endless_frost' as const;
   public readonly root = new THREE.Group();
-  public readonly fogColorHex = 0x9bbbd4;
+  public readonly fogColorHex = 0x82a6c4;
   public readonly fogDensity = 0.0065;
   public readonly startPos = new THREE.Vector3(0, ENDLESS_FROST_FLOOR_Y, 11.0);
   public readonly startYaw = Math.PI;
@@ -313,14 +313,19 @@ export class EndlessFrostShrine implements ShrineChamber {
       8
     );
     const floorMat = new THREE.MeshStandardMaterial({
-      map: textures.cliffMap,
-      normalMap: textures.cliffNormal,
-      aoMap: textures.cliffAoRough,
-      roughnessMap: textures.cliffAoRough,
-      color: 0xd9ecfa,
-      roughness: 0.72,
-      metalness: 0.0,
+      map: textures.iceMap,
+      normalMap: textures.iceNormal,
+      aoMap: textures.iceAoRough,
+      aoMapIntensity: 0.45,
+      roughnessMap: textures.iceAoRough,
+      color: 0xd2e8f8,
+      roughness: 0.92,
+      metalness: 0.05,
     });
+    const fUv = floorGeom.attributes.uv;
+    for (let i = 0; i < fUv.count; i++) {
+      fUv.setXY(i, fUv.getX(i) * 4.5, fUv.getY(i) * 4.5);
+    }
     this.ownedGeoms.push(floorGeom);
     this.ownedMats.push(floorMat);
     const floorMesh = new THREE.Mesh(floorGeom, floorMat);
@@ -339,6 +344,22 @@ export class EndlessFrostShrine implements ShrineChamber {
       tmpDummy.scale.set(1, 1, 1);
       tmpDummy.updateMatrix();
       ni.applyMatrix4(tmpDummy.matrix);
+      // Triplanar world-scaled UVs so crystalline ice shows clean facets with zero horizontal rock stripes
+      const pos = ni.attributes.position;
+      const norm = ni.attributes.normal;
+      const uAttr = ni.attributes.uv;
+      const tile = 3.8;
+      for (let i = 0; i < pos.count; i++) {
+        const ax = Math.abs(norm.getX(i));
+        const ay = Math.abs(norm.getY(i));
+        if (ay > 0.6) {
+          uAttr.setXY(i, pos.getX(i) / tile, pos.getZ(i) / tile);
+        } else if (ax > 0.5) {
+          uAttr.setXY(i, pos.getZ(i) / tile, pos.getY(i) / tile);
+        } else {
+          uAttr.setXY(i, pos.getX(i) / tile, pos.getY(i) / tile);
+        }
+      }
       iceParts.push(ni);
     };
 
@@ -388,13 +409,14 @@ export class EndlessFrostShrine implements ShrineChamber {
     const iceMerged = mergeGeometries(iceParts, false);
     for (const p of iceParts) p.dispose();
     const iceMat = new THREE.MeshStandardMaterial({
-      map: textures.cliffMap,
-      normalMap: textures.cliffNormal,
-      aoMap: textures.cliffAoRough,
-      roughnessMap: textures.cliffAoRough,
-      color: 0x8dbad6,
-      roughness: 0.65,
-      metalness: 0.0,
+      map: textures.iceMap,
+      normalMap: textures.iceNormal,
+      aoMap: textures.iceAoRough,
+      aoMapIntensity: 0.45,
+      roughnessMap: textures.iceAoRough,
+      color: 0xa8dcf4,
+      roughness: 0.78,
+      metalness: 0.08,
     });
     this.ownedMats.push(iceMat);
     if (iceMerged) {
@@ -406,23 +428,23 @@ export class EndlessFrostShrine implements ShrineChamber {
       this.root.add(iceMesh);
     }
 
-    // --- 3. Two perimeter updraft vortex cylinders merged (1 draw call) ---
+    // --- 3. Two perimeter updraft vortex cylinders merged (1 draw call, soft wispy shader) ---
     const upParts: THREE.BufferGeometry[] = [];
     for (const u of ENDLESS_FROST_UPDRAFTS) {
       const h = u.topY - u.baseY;
-      const g = new THREE.CylinderGeometry(u.radius * 0.95, u.radius * 0.65, h, 10, 1, true).toNonIndexed();
+      const g = new THREE.CylinderGeometry(u.radius * 0.95, u.radius * 0.65, h, 12, 1, true).toNonIndexed();
       g.translate(u.x, u.baseY + h * 0.5, u.z);
       upParts.push(g);
     }
     const upMerged = mergeGeometries(upParts, false);
     for (const p of upParts) p.dispose();
     const upMat = new THREE.MeshBasicMaterial({
-      color: 0x6ae8ff,
+      color: 0x70cfe6,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.16,
       side: THREE.DoubleSide,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     this.ownedMats.push(upMat);
     if (upMerged) {
@@ -472,7 +494,9 @@ export class EndlessFrostShrine implements ShrineChamber {
           vec2 c = gl_PointCoord - 0.5;
           float d = dot(c, c);
           if (d > 0.25) discard;
-          gl_FragColor = vec4(0.88, 0.96, 1.0, vAlpha * (1.0 - d * 3.5));
+          gl_FragColor = vec4(0.84, 0.92, 0.96, vAlpha * (1.0 - d * 3.5));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `,
     });

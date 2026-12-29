@@ -224,6 +224,8 @@ export class AtmosphereEffects {
           float a = tex.a * vAlpha * uOpacity;
           if (a < 0.02) discard;
           gl_FragColor = vec4(uColor * tex.rgb, a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `,
     });

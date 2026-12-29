@@ -158,7 +158,7 @@ const enemyManager = new EnemyManager(openWorldGroup, textures.pollenMap, audio)
 const treasureChests = new TreasureChests(openWorldGroup, textures.pollenMap, audio);
 const stormBoss = new StormGuardianBoss(openWorldGroup, textures.pollenMap, audio);
 const glideTrials = new GlideTrials(openWorldGroup, textures.pollenMap, audio);
-const parkourTrials = new ParkourTrials(openWorldGroup, audio);
+const parkourTrials = new ParkourTrials(openWorldGroup, audio, textures);
 const spiritOwl = new SpiritOwl(openWorldGroup, textures.pollenMap);
 const storyManager = new StoryManager();
 const upgradeManager = new UpgradeManager();
@@ -805,6 +805,10 @@ engine.setIblStateProvider(() => ({
 
 const settingsModal = new SettingsModal(audio, {
   onSettingsChanged: (s) => {
+    const maxAniso = engine.renderer.capabilities.getMaxAnisotropy();
+    textures.setMaxAnisotropy(
+      s.quality === 'performance' ? 1 : s.quality === 'balanced' ? 2 : maxAniso
+    );
     engine.setGraphicsQuality(s.quality);
     chunkManager.setGraphicsQuality(s.quality);
     atmosphere.setGraphicsQuality(s.quality);
@@ -1805,6 +1809,7 @@ engine.start((dt, elapsed) => {
       titleScreen.hide(true);
       dayNight.setTitleScreenLock(false);
     }
+    orbitCamera.snapToTarget(player.position, engine.camera, player.getFacingYaw(), 0.24);
   },
   setTimeOfDay: (t: number | null) => {
     debugTimeLock = t;
@@ -1830,6 +1835,8 @@ engine.start((dt, elapsed) => {
   },
   setQuality: (q: 'performance' | 'balanced' | 'high' | 'cinematic') => {
     settingsModal.state.quality = q;
+    const maxAniso = engine.renderer.capabilities.getMaxAnisotropy();
+    textures.setMaxAnisotropy(q === 'performance' ? 1 : q === 'balanced' ? 2 : maxAniso);
     engine.setGraphicsQuality(q);
     chunkManager.setGraphicsQuality(q);
     atmosphere.setGraphicsQuality(q);
@@ -1891,9 +1898,10 @@ engine.start((dt, elapsed) => {
   clearCameraPose: () => {
     debugPose = null;
   },
-  setPlayerPos: (x: number, y: number, z: number) => {
+  setPlayerPos: (x: number, y: number, z: number, yaw?: number) => {
     chunkManager.prewarmAround(x, z);
-    player.teleportTo(x, y, z);
+    player.teleportTo(x, y, z, yaw);
+    orbitCamera.snapToTarget(player.position, engine.camera, yaw ?? player.getFacingYaw(), 0.24);
     engine.followTarget(player.position);
     chunkManager.forceCullRefresh(player.position, engine.camera);
   },

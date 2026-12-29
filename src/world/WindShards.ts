@@ -162,7 +162,7 @@ export class WindShards {
     const crystalMat = new THREE.MeshStandardMaterial({
       color: 0x7efcf0,
       emissive: 0x35d6c5,
-      emissiveIntensity: 1.55,
+      emissiveIntensity: 1.30,
       roughness: 0.15,
       metalness: 0.0,
       flatShading: true,
@@ -174,12 +174,12 @@ export class WindShards {
     const pillarGeom = new THREE.CylinderGeometry(0.28, 0.72, 22, 8, 1, true);
     pillarGeom.translate(0, 11, 0);
     const pillarMat = new THREE.MeshBasicMaterial({
-      color: 0x9ef7ea,
+      color: 0x6cd8cf,
       transparent: true,
-      opacity: 0.13,
+      opacity: 0.075,
       depthWrite: false,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     this.pillars = new THREE.InstancedMesh(pillarGeom, pillarMat, this.total);
     this.pillars.frustumCulled = false;

@@ -65,16 +65,18 @@ export function createWaterfallMaterial(): WaterfallShaderHandle {
         float bottomFoam = (1.0 - smoothstep(0.02, 0.22, vUv.y)) * (0.55 + 0.45 * sin(uTime * 5.0 + vUv.x * 16.0));
         float foam = clamp(bandA * 0.58 + bandB * 0.46 + topFoam + bottomFoam * 0.65, 0.0, 1.0);
 
-        vec3 dayWater = vec3(0.36, 0.84, 0.96);
-        vec3 nightWater = vec3(0.24, 0.58, 0.82);
+        vec3 dayWater = vec3(0.28, 0.68, 0.80);
+        vec3 nightWater = vec3(0.20, 0.48, 0.68);
         vec3 baseWater = mix(dayWater, nightWater, uNightFactor * 0.72);
-        vec3 foamCol = mix(vec3(0.95, 0.99, 1.0), vec3(0.76, 0.92, 1.0), uNightFactor * 0.55);
+        vec3 foamCol = mix(vec3(0.76, 0.84, 0.88), vec3(0.60, 0.76, 0.86), uNightFactor * 0.55);
 
         vec3 col = mix(baseWater, foamCol, foam);
-        float alpha = sideFade * bottomFade * topFade * (0.44 + foam * 0.42);
+        float alpha = sideFade * bottomFade * topFade * (0.40 + foam * 0.36);
         if (alpha < 0.01) discard;
 
         gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

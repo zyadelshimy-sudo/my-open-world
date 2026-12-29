@@ -19,7 +19,7 @@ import { getSkyIslandDeckY, SKY_ISLANDS } from './SkyIslands';
 
 const CHEST_STORAGE_KEY = 'windcrest_chests_v1';
 const CHEST_INTERACT_DIST = 3.9;
-const CHEST_CULL_DIST_SQ = 48 * 48;
+const CHEST_CULL_DIST_SQ = 36 * 36;
 const SPARKLE_COUNT = 42;
 
 export interface ChestSpot {
@@ -532,8 +532,8 @@ export class TreasureChests {
       this.lidInst.setMatrixAt(visCount, this.lidFinalMat4);
       visCount++;
 
-      // Subtle floating golden glint above unopened chests
-      if (!c.opened) {
+      // Subtle floating golden glint above nearby unopened chests
+      if (!c.opened && distSq <= 36 * 36) {
         this.dummy.position.set(s.x, s.y + 1.45 + Math.sin(elapsedTime * 3.1 + i) * 0.14, s.z);
         this.dummy.rotation.set(0, elapsedTime * 2.2 + i, 0);
         const pulse = 0.85 + Math.sin(elapsedTime * 4.5 + i) * 0.18;

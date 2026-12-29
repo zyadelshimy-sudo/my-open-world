@@ -43,11 +43,9 @@ export function loadSavedGraphicsQuality(): GraphicsQuality {
 }
 
 function getMaxPixelRatio(quality: GraphicsQuality): number {
-  const isTouch =
-    window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
   if (quality === 'performance') return 0.95;
   if (quality === 'high' || quality === 'cinematic') return 1.5; // Hard cap from RULES.md
-  return isTouch ? 1.25 : 1.5;
+  return 1.15;
 }
 
 export class Engine {
@@ -321,7 +319,7 @@ export class Engine {
     const isWideShadow = quality === 'high' || quality === 'cinematic';
     const shadowsOn = !isPerformance;
     const nextShadowType = THREE.PCFShadowMap;
-    const shadowExtent = isWideShadow ? 50 : 34;
+    const shadowExtent = isWideShadow ? 46 : 34;
     const shadowFar = isWideShadow ? 175 : 155;
 
     this.sunLight.castShadow = shadowsOn;

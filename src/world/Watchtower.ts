@@ -363,11 +363,7 @@ export class Watchtower {
     disposableGeoms.push(lanternBulbGeom);
     pushPart(glowParts, lanternBulbGeom, 0, 2.75, 0.62, 0, 0, 0, doorMat4);
 
-    // Warm point light softly illuminating the front steps (existing single light, zero extra PointLights)
-    const doorLight = new THREE.PointLight(0xffb454, 14, 12, 1.8);
-    doorLight.position.set(this.stairFwdX * 4.4, PLINTH_TOP_OFFSET + 2.4, this.stairFwdZ * 4.4);
-    freezeStaticObject(doorLight);
-    this.group.add(doorLight);
+    // Emissive lantern bulb above the front steps handles warm doorway accent (zero PointLights)
 
     // 6. Spacious Walkable Watchtower Summit Balcony (r = 6.0m) + stone corbels + open-SW timber railing
     const balconyFloorGeom = new THREE.CylinderGeometry(
@@ -506,7 +502,7 @@ export class Watchtower {
       disposableGeoms[i].dispose();
     }
 
-    this.shadowCastMeshes.push(stoneMainMesh, woodMesh, roof);
+    this.shadowCastMeshes.push(stoneMainMesh);
     this.group.add(stoneMainMesh, woodMesh, glowMesh, roof);
 
     // 8. Swirling Cyan Wind Elevator Spiral inside the glowing archway (1 draw call, culled when far)
@@ -830,7 +826,7 @@ export class Watchtower {
 
     const inRange = distSq <= TOWER_ANIM_CULL_DIST_SQ;
     this.stormSealGroup.visible = this.stormSealAwakened && inRange;
-    this.elevatorSpiral.visible = distSq <= 68 * 68;
+    this.elevatorSpiral.visible = distSq <= 45 * 45;
     if (!inRange) return;
 
     this.crystal.rotation.y = elapsedTime * (this.beaconActivated ? 1.45 : 0.9);

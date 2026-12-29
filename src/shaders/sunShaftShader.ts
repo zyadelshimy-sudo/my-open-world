@@ -20,8 +20,8 @@ export interface SunShaftShaderHandle {
 export function createSunShaftMaterial(): SunShaftShaderHandle {
   const uniforms: SunShaftUniforms = {
     uTime: { value: 0 },
-    uColor: { value: new THREE.Color(0xffe09a) },
-    uOpacity: { value: 0.12 },
+    uColor: { value: new THREE.Color(0xf0ce84) },
+    uOpacity: { value: 0.085 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -65,6 +65,8 @@ export function createSunShaftMaterial(): SunShaftShaderHandle {
         if (alpha < 0.002) discard;
 
         gl_FragColor = vec4(uColor, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
       }
     `,
   });

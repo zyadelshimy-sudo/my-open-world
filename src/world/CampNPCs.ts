@@ -1289,8 +1289,8 @@ export class CampNPCs {
       if (visFireCount > 0) this.campfireFireInst.instanceMatrix.needsUpdate = true;
     }
 
-    const nearFire = nearestFire !== null && nearestDistSq <= FIRE_CULL_DIST_SQ;
-    const showSparks = nearFire || nearForge;
+    const nearFire = nearestFire !== null && nearestDistSq <= 48 * 48;
+    const showSparks = nearFire || forgeDistSq <= 48 * 48;
     this.sparks.visible = showSparks;
 
     if (showSparks) {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { freezeStaticObject } from '../core/GeometryMerge';
 import { applyFresnelRim } from '../shaders/fresnelRim';
+import { type ProceduralTextureSet } from '../core/ProceduralTextures';
 import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
 import { type ClimbHitInfo } from './ChunkManager';
@@ -121,10 +122,29 @@ function buildColoredMeshGeometry(
     const g = p.geometry.index ? p.geometry.toNonIndexed() : p.geometry.clone();
     g.applyMatrix4(p.matrix);
     if (!g.attributes.normal) g.computeVertexNormals();
+    const pos = g.attributes.position;
+    const norm = g.attributes.normal;
+    const count = pos.count;
+    const uvs = new Float32Array(count * 2);
+    const tile = 3.2;
+    for (let v = 0; v < count; v++) {
+      const ax = Math.abs(norm.getX(v));
+      const ay = Math.abs(norm.getY(v));
+      if (ay > 0.5) {
+        uvs[v * 2] = pos.getX(v) / tile;
+        uvs[v * 2 + 1] = pos.getZ(v) / tile;
+      } else if (ax > 0.5) {
+        uvs[v * 2] = pos.getZ(v) / tile;
+        uvs[v * 2 + 1] = pos.getY(v) / tile;
+      } else {
+        uvs[v * 2] = pos.getX(v) / tile;
+        uvs[v * 2 + 1] = pos.getY(v) / tile;
+      }
+    }
     for (const key of Object.keys(g.attributes)) {
       if (key !== 'position' && key !== 'normal') g.deleteAttribute(key);
     }
-    const count = g.attributes.position.count;
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     const colors = new Float32Array(count * 3);
     col.setHex(p.color);
     for (let v = 0; v < count; v++) {
@@ -263,7 +283,7 @@ export class ParkourTrials {
   private readonly colNextCp = new THREE.Color(0x6ad4ff);
   private readonly colFinishCp = new THREE.Color(0xffe066);
 
-  constructor(scene: THREE.Object3D, audio: AudioManager) {
+  constructor(scene: THREE.Object3D, audio: AudioManager, textures: ProceduralTextureSet) {
     this.audio = audio;
     this.records = {
       watchtower_cliff_run: makeDefaultRecord(),
@@ -366,7 +386,7 @@ export class ParkourTrials {
     ];
 
     // --- Build Sculpted Cliffside Wall-Run Masonry Panels & Sunstone Canyon Arches (1 merged mesh!) ---
-    this.coursePropsMesh = this.buildParkourArchitecture();
+    this.coursePropsMesh = this.buildParkourArchitecture(textures);
     scene.add(this.coursePropsMesh);
 
     // --- 1 InstancedMesh for all 3 glowing emerald-cyan Parkour Start Gates ---
@@ -447,7 +467,7 @@ export class ParkourTrials {
    * Builds 2 sculpted cliffside Wall-Run masonry walls on Emerald Coast and 3 sculpted Sandstone
    * Canyon Arches framing the Sunstone Slingshot grapple anchors into a single merged draw call.
    */
-  private buildParkourArchitecture(): THREE.Mesh {
+  private buildParkourArchitecture(textures: ProceduralTextureSet): THREE.Mesh {
     const parts: Array<{ geometry: THREE.BufferGeometry; matrix: THREE.Matrix4; color: number }> = [];
     const dummy = new THREE.Object3D();
 
@@ -488,28 +508,46 @@ export class ParkourTrials {
       dummy.updateMatrix();
       parts.push({ geometry: bodyG, matrix: dummy.matrix.clone(), color: stoneHex });
 
+      // Stepped carved plinth base anchoring wall solidly into meadow terrain
+      const plinthG = new THREE.BoxGeometry(thickness + 0.42, 0.95, length + 0.55);
+      dummy.position.set(cx, baseY + 0.47, cz);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.updateMatrix();
+      parts.push({ geometry: plinthG, matrix: dummy.matrix.clone(), color: 0x8c8474 });
+
+      // Recessed end pilasters & mid rib for sculpted ancient ruin silhouette
+      const pilasterG = new THREE.BoxGeometry(thickness + 0.34, height + 0.35, 0.72);
+      for (const offset of [-length * 0.47, 0, length * 0.47]) {
+        dummy.position.set(cx + ux * offset, baseY + height * 0.5, cz + uz * offset);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.updateMatrix();
+        parts.push({ geometry: pilasterG, matrix: dummy.matrix.clone(), color: 0x9b9280 });
+      }
+
       // Glowing cyan-teal parkour chevron stripe etched along both sides of the wall-run panel!
-      const stripeG = new THREE.BoxGeometry(thickness + 0.12, 0.34, length * 0.88);
+      const stripeG = new THREE.BoxGeometry(thickness + 0.14, 0.30, length * 0.86);
       dummy.position.set(cx, baseY + height * 0.56, cz);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       parts.push({ geometry: stripeG, matrix: dummy.matrix.clone(), color: trimHex });
 
       // Coping stones capping top lip
-      const capG = new THREE.BoxGeometry(thickness + 0.28, 0.42, length + 0.3);
-      dummy.position.set(cx, baseY + height + 0.16, cz);
+      const capG = new THREE.BoxGeometry(thickness + 0.36, 0.46, length + 0.48);
+      dummy.position.set(cx, baseY + height + 0.18, cz);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
-      parts.push({ geometry: capG, matrix: dummy.matrix.clone(), color: 0x6f7f7e });
+      parts.push({ geometry: capG, matrix: dummy.matrix.clone(), color: 0x8a8272 });
 
       bodyG.dispose();
+      plinthG.dispose();
+      pilasterG.dispose();
       stripeG.dispose();
       capG.dispose();
     };
 
     // Watchtower Cliff Run: 2 dedicated sculpted stone wall-run panels
-    addWallPanel(18.0, -39.0, 10.6, 6.8, 1.15, -0.18, -0.98, 0x5c6d6c, 0x4ef5da);
-    addWallPanel(7.6, -54.0, 10.8, 7.6, 1.15, -0.15, -0.99, 0x5c6d6c, 0x4ef5da);
+    addWallPanel(18.0, -39.0, 10.6, 6.8, 1.15, -0.18, -0.98, 0xbab19c, 0x42d6c2);
+    addWallPanel(7.6, -54.0, 10.8, 7.6, 1.15, -0.15, -0.99, 0xbab19c, 0x42d6c2);
 
     // Sunstone Canyon Slingshot: 3 dramatic sculpted sandstone arches framing the grapple anchors!
     const addCanyonArch = (cx: number, cz: number, span: number, archH: number, yaw: number) => {
@@ -531,7 +569,7 @@ export class ParkourTrials {
         dummy.rotation.set(0, yaw, side * -0.06);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
-        parts.push({ geometry: pillarG, matrix: dummy.matrix.clone(), color: 0xc87442 });
+        parts.push({ geometry: pillarG, matrix: dummy.matrix.clone(), color: 0xc8844c });
 
         this.pillarColliders.push({
           x: px,
@@ -546,12 +584,12 @@ export class ParkourTrials {
       dummy.rotation.set(0, yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      parts.push({ geometry: lintelG, matrix: dummy.matrix.clone(), color: 0xd8884d });
+      parts.push({ geometry: lintelG, matrix: dummy.matrix.clone(), color: 0xd89458 });
 
       dummy.position.set(cx, groundY + archH + 0.22, cz);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
-      parts.push({ geometry: accentG, matrix: dummy.matrix.clone(), color: 0x56f5e6 });
+      parts.push({ geometry: accentG, matrix: dummy.matrix.clone(), color: 0x42d6c2 });
 
       pillarG.dispose();
       lintelG.dispose();
@@ -566,11 +604,15 @@ export class ParkourTrials {
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.84,
+      map: textures.stoneMap,
+      normalMap: textures.stoneNormal,
+      aoMap: textures.stoneAoRough,
+      aoMapIntensity: 0.65,
+      roughnessMap: textures.stoneAoRough,
+      roughness: 0.94,
       metalness: 0.0,
-      flatShading: true,
     });
-    applyFresnelRim(mat, 0.9);
+    applyFresnelRim(mat, 0.7);
 
     const mesh = new THREE.Mesh(geom, mat);
     mesh.castShadow = false;

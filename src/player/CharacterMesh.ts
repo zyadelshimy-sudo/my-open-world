@@ -204,7 +204,7 @@ export class CharacterMesh {
       flatShading: true,
     });
     this.trimMat = new THREE.MeshStandardMaterial({
-      color: 0xd95a38,
+      color: 0x961a18,
       emissive: 0x000000,
       emissiveIntensity: 0,
       roughness: 0.78,
@@ -1129,13 +1129,13 @@ export class CharacterMesh {
       this.wingFabricMat.color.setHex(0xf7ecd4);
       this.wingFabricMat.emissive.setHex(0x000000);
       this.wingFabricMat.emissiveIntensity = 0;
-      this.trimMat.color.setHex(0xd95a38);
+      this.trimMat.color.setHex(0x961a18);
       this.trimMat.emissive.setHex(0x000000);
       this.trimMat.emissiveIntensity = 0;
       this.sparMat.color.setHex(0x8f5f38);
 
-      this.cloakUniforms.uPrimaryColor.value.setHex(0xd95a38);
-      this.cloakUniforms.uTrimColor.value.setHex(0xf7ecd4);
+      this.cloakUniforms.uPrimaryColor.value.setHex(0x961a18);
+      this.cloakUniforms.uTrimColor.value.setHex(0xe8d8b8);
       this.cloakUniforms.uEmissiveColor.value.setHex(0x000000);
       this.cloakUniforms.uEmissiveIntensity.value = 0;
     }

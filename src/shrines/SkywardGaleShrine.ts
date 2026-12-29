@@ -6,6 +6,7 @@ import { type GrappleAnchor } from '../world/GrappleSystem';
 import { type ContactShadows } from '../world/ContactShadows';
 import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
+import { createUpdraftMaterial } from '../shaders/updraftShader';
 import {
   intersectSegmentAABBT,
   type ShrineChamber,
@@ -106,8 +107,8 @@ export interface SkywardGaleCallbacks {
 export class SkywardGaleShrine implements ShrineChamber {
   public readonly id = 'skyward_gale' as const;
   public readonly root = new THREE.Group();
-  public readonly fogColorHex = 0xcfe8f8;
-  public readonly fogDensity = 0.0042;
+  public readonly fogColorHex = 0x7ab0d4;
+  public readonly fogDensity = 0.0044;
   public readonly startPos = new THREE.Vector3(0, 20.0, 1.5);
   public readonly startYaw = Math.PI; // Face downrange along -Z
   public readonly physicsEnv: ShrinePhysicsEnv;
@@ -123,6 +124,7 @@ export class SkywardGaleShrine implements ShrineChamber {
   private readonly movingCurX: number[] = [];
   private readonly movingCurZ: number[] = [];
   private readonly updraftRings: THREE.Mesh[] = [];
+  private readonly updraftTimeUniform: { value: number };
   private readonly cpRings: Array<{ idx: number; mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
   private readonly altarCrystal: THREE.Mesh;
   private readonly exitRing: THREE.Mesh;
@@ -133,7 +135,7 @@ export class SkywardGaleShrine implements ShrineChamber {
   private simTime = 0;
 
   constructor(
-    _textures: ProceduralTextureSet,
+    textures: ProceduralTextureSet,
     audio: AudioManager,
     callbacks: SkywardGaleCallbacks
   ) {
@@ -144,46 +146,52 @@ export class SkywardGaleShrine implements ShrineChamber {
 
     // --- Shared chamber materials (tracked for full dispose) ---
     const marbleMat = new THREE.MeshStandardMaterial({
-      color: 0xe6edf2,
-      roughness: 0.72,
+      map: textures.marbleMap,
+      normalMap: textures.marbleNormal,
+      aoMap: textures.marbleAoRough,
+      aoMapIntensity: 0.55,
+      roughnessMap: textures.marbleAoRough,
+      color: 0xf2f0ea,
+      roughness: 0.85,
       metalness: 0.0,
     });
     const trimMat = new THREE.MeshStandardMaterial({
-      color: 0x9ab4c7,
-      roughness: 0.78,
-      metalness: 0.0,
+      map: textures.marbleMap,
+      normalMap: textures.marbleNormal,
+      aoMap: textures.marbleAoRough,
+      aoMapIntensity: 0.6,
+      roughnessMap: textures.marbleAoRough,
+      color: 0xcfb98f,
+      roughness: 0.92,
+      metalness: 0.12,
     });
     const movingMat = new THREE.MeshStandardMaterial({
-      color: 0xcff2f7,
-      roughness: 0.45,
+      map: textures.marbleMap,
+      normalMap: textures.marbleNormal,
+      color: 0xbde6ee,
+      roughness: 0.42,
       metalness: 0.0,
       emissive: 0x165e6b,
-      emissiveIntensity: 0.55,
+      emissiveIntensity: 0.35,
     });
-    const updraftColMat = new THREE.MeshBasicMaterial({
-      color: 0x8ef8ff,
-      transparent: true,
-      opacity: 0.16,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    });
+    const updraftShader = createUpdraftMaterial();
+    this.updraftTimeUniform = updraftShader.uniforms.uTime;
+    const updraftColMat = updraftShader.material;
     const updraftRingMat = new THREE.MeshBasicMaterial({
-      color: 0xb6ffff,
+      color: 0x7fd8ea,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.28,
       depthWrite: false,
       side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     const glowCyanMat = new THREE.MeshBasicMaterial({
-      color: 0x5ffaff,
-      toneMapped: false,
+      color: 0x45d8e6,
     });
     const altarGoldMat = new THREE.MeshStandardMaterial({
       color: 0xffe49e,
       emissive: 0x5ef8e8,
-      emissiveIntensity: this.relicClaimed ? 0.35 : 1.55,
+      emissiveIntensity: this.relicClaimed ? 0.35 : 1.35,
       roughness: 0.25,
       metalness: 1.0,
     });
@@ -213,6 +221,22 @@ export class SkywardGaleShrine implements ShrineChamber {
       d: number
     ) => {
       const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      // World-scaled UVs per box face so veined marble never stretches or looks flat
+      const pos = g.attributes.position;
+      const norm = g.attributes.normal;
+      const uv = g.attributes.uv;
+      const tile = 3.2;
+      for (let i = 0; i < pos.count; i++) {
+        const ax = Math.abs(norm.getX(i));
+        const ay = Math.abs(norm.getY(i));
+        if (ay > 0.5) {
+          uv.setXY(i, (pos.getX(i) + x) / tile, (pos.getZ(i) + z) / tile);
+        } else if (ax > 0.5) {
+          uv.setXY(i, (pos.getZ(i) + z) / tile, (pos.getY(i) + y) / tile);
+        } else {
+          uv.setXY(i, (pos.getX(i) + x) / tile, (pos.getY(i) + y) / tile);
+        }
+      }
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
@@ -504,6 +528,7 @@ export class SkywardGaleShrine implements ShrineChamber {
     _contactShadows: ContactShadows
   ): void {
     this.simTime += dt;
+    this.updraftTimeUniform.value = this.simTime;
 
     // Move marble platforms deterministically
     for (let i = 0; i < SKYWARD_GALE_STAGES.movingPlatforms.length; i++) {

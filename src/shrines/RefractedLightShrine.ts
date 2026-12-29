@@ -108,21 +108,23 @@ export class RefractedLightShrine implements ShrineChamber {
 
     // --- Materials (tracked for dispose) ---
     const sandstoneMat = new THREE.MeshStandardMaterial({
-      map: textures.sunstoneMap,
-      normalMap: textures.sunstoneNormal,
-      aoMap: textures.sunstoneAoRough,
-      roughnessMap: textures.sunstoneAoRough,
-      color: 0xf4cf94,
-      roughness: 0.88,
+      map: textures.sandstoneMap,
+      normalMap: textures.sandstoneNormal,
+      aoMap: textures.sandstoneAoRough,
+      aoMapIntensity: 0.65,
+      roughnessMap: textures.sandstoneAoRough,
+      color: 0xfff4de,
+      roughness: 0.92,
       metalness: 0.0,
     });
     const floorMat = new THREE.MeshStandardMaterial({
-      map: textures.sunstoneMap,
-      normalMap: textures.sunstoneNormal,
-      aoMap: textures.sunstoneAoRough,
-      roughnessMap: textures.sunstoneAoRough,
-      color: 0xd9a867,
-      roughness: 0.92,
+      map: textures.sandstoneMap,
+      normalMap: textures.sandstoneNormal,
+      aoMap: textures.sandstoneAoRough,
+      aoMapIntensity: 0.55,
+      roughnessMap: textures.sandstoneAoRough,
+      color: 0xf8e6c6,
+      roughness: 0.95,
       metalness: 0.0,
     });
     const goldMetalMat = new THREE.MeshStandardMaterial({
@@ -181,9 +183,18 @@ export class RefractedLightShrine implements ShrineChamber {
     );
 
     // --- 1. Floor (1 draw call) ---
-    const floorG = new THREE.BoxGeometry(REFRACTED_LIGHT_HALF_SIZE * 2 + 1.2, 1.0, REFRACTED_LIGHT_HALF_SIZE * 2 + 1.2);
+    const floorSize = REFRACTED_LIGHT_HALF_SIZE * 2 + 1.2;
+    const floorG = new THREE.BoxGeometry(floorSize, 1.0, floorSize);
+    const fPos = floorG.attributes.position;
+    const fNorm = floorG.attributes.normal;
     const uv = floorG.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 5.0, uv.getY(i) * 5.0);
+    for (let i = 0; i < uv.count; i++) {
+      if (Math.abs(fNorm.getY(i)) > 0.5) {
+        uv.setXY(i, fPos.getX(i) / 4.8, fPos.getZ(i) / 4.8);
+      } else {
+        uv.setXY(i, (fPos.getX(i) + fPos.getZ(i)) / 4.8, fPos.getY(i) / 4.8);
+      }
+    }
     this.ownedGeoms.push(floorG);
     const floorMesh = new THREE.Mesh(floorG, floorMat);
     floorMesh.position.set(0, REFRACTED_LIGHT_FLOOR_Y - 0.5, 0);
@@ -195,6 +206,21 @@ export class RefractedLightShrine implements ShrineChamber {
     const dummy = new THREE.Object3D();
     const pushBox = (x: number, y: number, z: number, w: number, h: number, d: number) => {
       const g = new THREE.BoxGeometry(w, h, d).toNonIndexed();
+      const pos = g.attributes.position;
+      const norm = g.attributes.normal;
+      const uAttr = g.attributes.uv;
+      const tile = 4.2;
+      for (let i = 0; i < pos.count; i++) {
+        const ax = Math.abs(norm.getX(i));
+        const ay = Math.abs(norm.getY(i));
+        if (ay > 0.5) {
+          uAttr.setXY(i, (pos.getX(i) + x) / tile, (pos.getZ(i) + z) / tile);
+        } else if (ax > 0.5) {
+          uAttr.setXY(i, (pos.getZ(i) + z) / tile, (pos.getY(i) + y) / tile);
+        } else {
+          uAttr.setXY(i, (pos.getX(i) + x) / tile, (pos.getY(i) + y) / tile);
+        }
+      }
       dummy.position.set(x, y, z);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);

@@ -1,3 +1,4 @@
+import { SHARD_TOTAL } from '../world/WindShards';
 import { CampNPCs, type CampNpcInfo, type NpcId } from '../world/CampNPCs';
 import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
@@ -61,7 +62,7 @@ export class QuestSystem {
     | 'claim_sol' = 'none';
 
   private currentShards = 0;
-  private totalShards = 30;
+  private totalShards = SHARD_TOTAL;
   private bestGlideSeconds = 0;
   private litBraziers = 0;
   private lastPillText = '';

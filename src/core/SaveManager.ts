@@ -1,3 +1,5 @@
+import { SHARD_TOTAL } from '../world/WindShards';
+
 export type SaveSlotId = 1 | 2 | 3;
 
 export const SHRINE_STORAGE_KEY = 'windcrest_shrines_v1';
@@ -219,7 +221,7 @@ function summarizeData(data: Record<string, string>): {
   hearts: number;
   relicsCount: number;
 } {
-  const shardsTotal = 30;
+  const shardsTotal = SHARD_TOTAL;
   let actLabel = 'Act I · Emerald Coast';
   try {
     const storyRaw = data['windcrest_story_v1'];
@@ -575,7 +577,7 @@ export class SaveManager {
           isActive: slotId === this.activeSlot,
           actLabel: 'Empty Slot',
           shardsCollected: 0,
-          shardsTotal: 30,
+          shardsTotal: SHARD_TOTAL,
           hearts: 5,
           relicsCount: 0,
           playtimeSeconds: 0,

@@ -523,6 +523,8 @@ export class PlayerController {
     this.currentGlideDuration = 0;
     this.stamina = 1.0;
     this.isExhausted = false;
+    this.isRespawning = false;
+    this.dodgeIframeTimer = 0;
     this.mesh.root.position.copy(this.position);
     this.mesh.contactShadow.position.set(x, y + 0.055, z);
   }

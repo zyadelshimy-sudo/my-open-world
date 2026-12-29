@@ -108,8 +108,13 @@ const SHARD_SPOTS: readonly ShardSpot[] = [
  * - Single pooled THREE.Points pickup burst emitter
  * Zero per-frame object allocations; progress persisted in localStorage.
  */
+export const SHARD_TOTAL = 30;
+if (SHARD_SPOTS.length !== SHARD_TOTAL) {
+  throw new Error(`Expected ${SHARD_TOTAL} Wind Shards, found ${SHARD_SPOTS.length}`);
+}
+
 export class WindShards {
-  public readonly total = SHARD_SPOTS.length;
+  public readonly total = SHARD_TOTAL;
   private readonly collected: boolean[] = new Array(SHARD_SPOTS.length).fill(false);
   private readonly crystalVisible: boolean[] = new Array(SHARD_SPOTS.length).fill(true);
   private readonly pillarVisible: boolean[] = new Array(SHARD_SPOTS.length).fill(true);

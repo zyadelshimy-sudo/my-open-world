@@ -106,6 +106,11 @@
         <div id="puzzle-toast-sub"></div>
       </div>
 
+      <!-- Save Error & Automatic Backup Recovery Toast -->
+      <div id="save-status-toast" role="status" aria-live="polite" hidden>
+        <span id="save-status-toast-text"></span>
+      </div>
+
       <!-- Zelda-Style Auto-Hiding Stamina Ring -->
       <div id="stamina-ring" aria-hidden="true">
         <svg viewBox="0 0 44 44" class="stamina-svg">
@@ -389,6 +394,50 @@
               <span class="settings-label">👑 Storm-Crown Glider</span>
               <input id="settings-storm-crown" type="checkbox" class="settings-switch" />
             </label>
+          </div>
+
+          <div id="settings-save-backup" class="settings-backup">
+            <span class="settings-label">Save Backup Code</span>
+            <div class="settings-backup-row">
+              <button id="btn-export-save" type="button" class="seg-btn settings-backup-btn">
+                Copy Save Code
+              </button>
+              <span id="save-export-status" class="save-backup-status" role="status"></span>
+            </div>
+            <textarea
+              id="export-save-fallback"
+              class="settings-code-box"
+              rows="2"
+              readonly
+              aria-label="Exported save code"
+              hidden
+            ></textarea>
+            <textarea
+              id="import-save-input"
+              class="settings-code-box"
+              rows="2"
+              placeholder="Paste WC1:... save code to restore"
+              aria-label="Paste save code to import"
+              spellcheck="false"
+              autocomplete="off"
+            ></textarea>
+            <div class="settings-backup-row">
+              <button id="btn-import-save" type="button" class="seg-btn settings-backup-btn">
+                Validate &amp; Restore
+              </button>
+              <span id="save-import-status" class="save-backup-status" role="status"></span>
+            </div>
+            <div id="save-import-confirm" class="settings-reset-confirm" aria-hidden="true" hidden>
+              <span id="save-import-summary" class="settings-reset-msg"></span>
+              <div class="settings-reset-actions">
+                <button id="btn-import-confirm" type="button" class="btn-danger">
+                  Confirm Overwrite
+                </button>
+                <button id="btn-import-cancel" type="button" class="btn-ghost">
+                  Cancel
+                </button>
+              </div>
+            </div>
           </div>
 
           <div class="settings-danger">

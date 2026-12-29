@@ -58,6 +58,23 @@ nativeBridge.init();
 
 // Initialize 3-Slot SaveManager FIRST so any legacy localStorage progress auto-migrates into Slot 1
 const saveManager = new SaveManager();
+let saveToastTimer = 0;
+function showSaveStatusToast(message: string, isError: boolean): void {
+  const toastEl = document.getElementById('save-status-toast');
+  const textEl = document.getElementById('save-status-toast-text');
+  if (!toastEl || !textEl) return;
+  window.clearTimeout(saveToastTimer);
+  textEl.textContent = message;
+  toastEl.classList.toggle('is-error', isError);
+  toastEl.hidden = false;
+  saveToastTimer = window.setTimeout(() => {
+    toastEl.hidden = true;
+  }, isError ? 6500 : 4500);
+}
+saveManager.setCallbacks({
+  onStorageError: (msg) => showSaveStatusToast(msg, true),
+  onRecovery: (_slotId, msg) => showSaveStatusToast(msg, false),
+});
 
 const COSMETICS_STORAGE_KEY = 'windcrest_cosmetics_v1';
 
@@ -812,6 +829,10 @@ const settingsModal = new SettingsModal(audio, {
   onResetProgress: () => {
     saveManager.resetActiveSlotAndReload();
   },
+  onExportSaveCode: () => saveManager.exportActiveSlotCode(),
+  onParseSaveCode: (raw) => saveManager.parseSaveCode(raw),
+  onImportSaveCode: (raw, slotId) => saveManager.importSaveCodeToSlot(raw, slotId),
+  getActiveSlotId: () => saveManager.getActiveSlotId(),
 });
 
 statsBadge.setGpuInfo(engine.renderer);

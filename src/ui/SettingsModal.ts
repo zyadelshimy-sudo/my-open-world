@@ -1,10 +1,32 @@
 import { type GraphicsQuality } from '../core/Engine';
-import { PROGRESS_STORAGE_KEYS } from '../core/SaveManager';
+import {
+  PROGRESS_STORAGE_KEYS,
+  type ParseSaveCodeResult,
+  type SaveSlotId,
+} from '../core/SaveManager';
 import { type GliderTrailStyle } from '../player/CharacterMesh';
 import { AudioManager } from '../audio/AudioManager';
 
 const SETTINGS_STORAGE_KEY = 'windcrest_settings_v1';
 const PROGRESS_KEYS = PROGRESS_STORAGE_KEYS;
+
+function legacyCopyText(text: string): boolean {
+  const previousFocus = document.activeElement as HTMLElement | null;
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.setAttribute('readonly', '');
+  field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0;pointer-events:none';
+  document.body.append(field);
+  field.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    previousFocus?.focus?.({ preventScroll: true });
+  }
+}
 
 export interface SettingsState {
   quality: GraphicsQuality;
@@ -33,12 +55,17 @@ export interface SettingsCallbacks {
   onFrostWingToggled: (enabled: boolean) => void;
   onStormCrownToggled: (enabled: boolean) => void;
   onResetProgress?: () => void;
+  onExportSaveCode?: () => string;
+  onParseSaveCode?: (raw: string) => ParseSaveCodeResult;
+  onImportSaveCode?: (raw: string, targetSlotId: SaveSlotId) => { ok: boolean; error?: string; reloaded?: boolean };
+  getActiveSlotId?: () => SaveSlotId;
 }
 
 /**
  * Compact dark-glass Settings modal built on native <dialog> with light-dismiss
  * (`closedby="any"` + Safari fallback), Graphics Quality presets, Camera Sensitivity,
- * Music & SFX toggles, Performance Overlay (off by default), Haptics, unlocked glider cosmetics, and two-step Reset Progress confirmation.
+ * Music & SFX toggles, Performance Overlay (off by default), Haptics, unlocked glider cosmetics,
+ * Save Backup export/import, and two-step Reset Progress confirmation.
  */
 export class SettingsModal {
   public state: SettingsState = {
@@ -67,6 +94,19 @@ export class SettingsModal {
   private readonly frostWingCheckbox: HTMLInputElement;
   private readonly stormCrownRow: HTMLElement;
   private readonly stormCrownCheckbox: HTMLInputElement;
+
+  private readonly exportBtn: HTMLButtonElement | null;
+  private readonly exportStatusEl: HTMLElement | null;
+  private readonly exportFallbackBox: HTMLTextAreaElement | null;
+  private readonly importInput: HTMLTextAreaElement | null;
+  private readonly importBtn: HTMLButtonElement | null;
+  private readonly importStatusEl: HTMLElement | null;
+  private readonly importConfirmBox: HTMLElement | null;
+  private readonly importSummaryEl: HTMLElement | null;
+  private readonly importConfirmBtn: HTMLButtonElement | null;
+  private readonly importCancelBtn: HTMLButtonElement | null;
+  private pendingImportCode = '';
+  private exportStatusTimer = 0;
 
   private readonly resetTriggerBtn: HTMLButtonElement;
   private readonly resetConfirmBox: HTMLElement;
@@ -103,6 +143,17 @@ export class SettingsModal {
     this.stormCrownRow = document.getElementById('settings-storm-crown-row')!;
     this.stormCrownCheckbox = document.getElementById('settings-storm-crown') as HTMLInputElement;
 
+    this.exportBtn = document.getElementById('btn-export-save') as HTMLButtonElement | null;
+    this.exportStatusEl = document.getElementById('save-export-status');
+    this.exportFallbackBox = document.getElementById('export-save-fallback') as HTMLTextAreaElement | null;
+    this.importInput = document.getElementById('import-save-input') as HTMLTextAreaElement | null;
+    this.importBtn = document.getElementById('btn-import-save') as HTMLButtonElement | null;
+    this.importStatusEl = document.getElementById('save-import-status');
+    this.importConfirmBox = document.getElementById('save-import-confirm');
+    this.importSummaryEl = document.getElementById('save-import-summary');
+    this.importConfirmBtn = document.getElementById('btn-import-confirm') as HTMLButtonElement | null;
+    this.importCancelBtn = document.getElementById('btn-import-cancel') as HTMLButtonElement | null;
+
     this.resetTriggerBtn = document.getElementById('settings-reset-btn') as HTMLButtonElement;
     this.resetConfirmBox = document.getElementById('settings-reset-confirm')!;
     this.resetCancelBtn = document.getElementById('settings-reset-cancel') as HTMLButtonElement;
@@ -124,6 +175,7 @@ export class SettingsModal {
     this.audio.ensureUnlocked();
     this.audio.playDialogueBlip(false);
     this.setResetConfirmVisible(false);
+    this.clearImportConfirm();
     this.dialog.showModal();
   }
 
@@ -168,6 +220,7 @@ export class SettingsModal {
 
     this.dialog.addEventListener('close', () => {
       this.setResetConfirmVisible(false);
+      this.clearImportConfirm();
       this.dialog.returnValue = '';
     });
 
@@ -278,6 +331,134 @@ export class SettingsModal {
     this.resetConfirmBtn.addEventListener('click', () => {
       this.resetAllProgress();
     });
+
+    if (this.exportBtn) {
+      this.exportBtn.addEventListener('click', () => {
+        void this.handleExportSave();
+      });
+    }
+
+    if (this.importBtn) {
+      this.importBtn.addEventListener('click', () => {
+        this.handleValidateImport();
+      });
+    }
+
+    if (this.importCancelBtn) {
+      this.importCancelBtn.addEventListener('click', () => {
+        this.audio.playDialogueBlip(false);
+        this.clearImportConfirm();
+      });
+    }
+
+    if (this.importConfirmBtn) {
+      this.importConfirmBtn.addEventListener('click', () => {
+        this.handleConfirmImport();
+      });
+    }
+  }
+
+  private async handleExportSave(): Promise<void> {
+    if (!this.callbacks.onExportSaveCode) return;
+    const code = this.callbacks.onExportSaveCode();
+    let ok = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(code);
+        ok = true;
+      } else {
+        ok = legacyCopyText(code);
+      }
+    } catch {
+      ok = legacyCopyText(code);
+    }
+
+    if (this.exportFallbackBox) {
+      this.exportFallbackBox.value = code;
+      this.exportFallbackBox.hidden = false;
+      if (!ok) {
+        this.exportFallbackBox.focus();
+        this.exportFallbackBox.select();
+      }
+    }
+
+    window.clearTimeout(this.exportStatusTimer);
+    if (this.exportStatusEl) {
+      this.exportStatusEl.textContent = ok ? 'Save code copied' : 'Copy manually below';
+      this.exportStatusEl.classList.toggle('is-error', !ok);
+      this.exportStatusTimer = window.setTimeout(() => {
+        if (this.exportStatusEl) this.exportStatusEl.textContent = '';
+      }, 3500);
+    }
+    this.audio.playDialogueBlip(ok);
+  }
+
+  private handleValidateImport(): void {
+    if (!this.importInput || !this.callbacks.onParseSaveCode) return;
+    const raw = this.importInput.value;
+    const result = this.callbacks.onParseSaveCode(raw);
+    if (!result.ok) {
+      this.clearImportConfirm();
+      if (this.importStatusEl) {
+        this.importStatusEl.textContent = result.error;
+        this.importStatusEl.classList.add('is-error');
+      }
+      this.audio.playDialogueBlip(false);
+      return;
+    }
+
+    const activeSlot = this.callbacks.getActiveSlotId?.() ?? 1;
+    const s = result.envelope.summary;
+    const dateStr = new Date(result.envelope.savedAt).toLocaleDateString();
+    this.pendingImportCode = raw;
+    if (this.importStatusEl) {
+      this.importStatusEl.textContent = 'Valid save code';
+      this.importStatusEl.classList.remove('is-error');
+    }
+    if (this.importSummaryEl) {
+      this.importSummaryEl.textContent =
+        `Overwrite Slot ${activeSlot}? (${s.actLabel} · ${s.shardsCollected}/${s.shardsTotal} shards · ${s.relicsCount} relics · ${s.playtimeLabel} · ${dateStr}). Backup of Slot ${activeSlot} will be kept.`;
+    }
+    if (this.importConfirmBox) {
+      this.importConfirmBox.hidden = false;
+      this.importConfirmBox.classList.add('is-visible');
+      this.importConfirmBox.setAttribute('aria-hidden', 'false');
+    }
+    this.importCancelBtn?.focus();
+    this.audio.playDialogueBlip(true);
+  }
+
+  private handleConfirmImport(): void {
+    if (!this.pendingImportCode || !this.callbacks.onImportSaveCode) return;
+    const activeSlot = this.callbacks.getActiveSlotId?.() ?? 1;
+    const res = this.callbacks.onImportSaveCode(this.pendingImportCode, activeSlot);
+    if (!res.ok) {
+      if (this.importStatusEl) {
+        this.importStatusEl.textContent = res.error ?? 'Restore failed.';
+        this.importStatusEl.classList.add('is-error');
+      }
+      this.clearImportConfirm();
+      this.audio.playDialogueBlip(false);
+      return;
+    }
+    this.clearImportConfirm();
+    if (this.importInput) this.importInput.value = '';
+    if (this.importStatusEl) {
+      this.importStatusEl.textContent = `Slot ${activeSlot} restored! Reloading...`;
+      this.importStatusEl.classList.remove('is-error');
+    }
+    if (res.reloaded) {
+      window.location.reload();
+    }
+  }
+
+  private clearImportConfirm(): void {
+    this.pendingImportCode = '';
+    if (this.importConfirmBox) {
+      this.importConfirmBox.classList.remove('is-visible');
+      this.importConfirmBox.setAttribute('aria-hidden', 'true');
+      this.importConfirmBox.hidden = true;
+    }
   }
 
   private setResetConfirmVisible(show: boolean): void {

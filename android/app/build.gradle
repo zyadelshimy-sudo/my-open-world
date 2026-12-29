@@ -23,13 +23,32 @@ android {
             keyAlias 'windcrestdebug'
             keyPassword 'windcrest'
         }
+        release {
+            def ksPath = System.getenv('WINDCREST_KEYSTORE_PATH')
+            def ksPass = System.getenv('WINDCREST_KEYSTORE_PASSWORD')
+            def kAlias = System.getenv('WINDCREST_KEY_ALIAS')
+            def kPass = System.getenv('WINDCREST_KEY_PASSWORD')
+            if (ksPath && ksPass && kAlias && kPass && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias kAlias
+                keyPassword kPass
+            } else {
+                storeFile file('windcrest-debug.keystore')
+                storePassword 'windcrest'
+                keyAlias 'windcrestdebug'
+                keyPassword 'windcrest'
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
+            debuggable false
             minifyEnabled false
+            signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }

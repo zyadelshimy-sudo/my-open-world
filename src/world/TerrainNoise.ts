@@ -66,12 +66,25 @@ export function getTrailFactor(x: number, z: number): number {
   const pathWave = Math.abs(noise2D((x + warpX) * 0.0095, (z + warpZ) * 0.0095));
   let trail = 1 - smoothstep(0.025, 0.075, pathWave);
 
-  if (z <= 12 && z >= LANDMARK_Z - 14 && x >= -24 && x <= LANDMARK_X + 24) {
-    const t = clamp(-z / -LANDMARK_Z, 0, 1);
-    const curveX = LANDMARK_X * t + Math.sin(t * Math.PI) * 9.5;
-    const distToPath = Math.abs(x - curveX);
-    const endFade = smoothstep(-8, 4, -z) * (1 - smoothstep(64, 78, -z));
-    const scenicTrail = (1 - smoothstep(2.0, 4.6, distToPath)) * endFade;
+  if (z <= 10 && z >= LANDMARK_Z - 14 && x >= -16 && x <= LANDMARK_X + 20) {
+    // Direct legible trail: (0,0) -> Elowen camp (25.5, -53.5) -> Watchtower (32, -68)
+    let minD = 999;
+    const ax = 0, az = 0, bx = 25.5, bz = -53.5;
+    const abx = bx - ax, abz = bz - az;
+    const abLenSq = abx * abx + abz * abz;
+    const t1 = clamp(((x - ax) * abx + (z - az) * abz) / abLenSq, 0, 1);
+    const d1 = Math.hypot(x - (ax + abx * t1), z - (az + abz * t1));
+    if (d1 < minD) minD = d1;
+
+    const cx = LANDMARK_X, cz = LANDMARK_Z;
+    const bcx = cx - bx, bcz = cz - bz;
+    const bcLenSq = bcx * bcx + bcz * bcz;
+    const t2 = clamp(((x - bx) * bcx + (z - bz) * bcz) / bcLenSq, 0, 1);
+    const d2 = Math.hypot(x - (bx + bcx * t2), z - (bz + bcz * t2));
+    if (d2 < minD) minD = d2;
+
+    const endFade = smoothstep(-6, 4, -z) * (1 - smoothstep(66, 78, -z));
+    const scenicTrail = (1 - smoothstep(2.2, 4.8, minD)) * endFade;
     if (scenicTrail > trail) trail = scenicTrail;
   }
 
@@ -139,6 +152,27 @@ export function getTerrainHeight(x: number, z: number): number {
   if (spawnDistSq < 625) {
     const spawnBlend = 1 - smoothstep(10, 25, Math.sqrt(spawnDistSq));
     h = lerp(h, 5.2, spawnBlend * 0.88);
+  }
+
+  // Graded approach ramp directly from spawn (0, 0) to Elowen camp (25.5, -53.5) so straight walk never stalls
+  if (z <= 8 && z >= -60 && x >= -10 && x <= 35) {
+    const rx = 25.5;
+    const rz = -53.5;
+    const rLenSq = rx * rx + rz * rz;
+    const tRaw = (x * rx + z * rz) / rLenSq;
+    if (tRaw >= 0.0 && tRaw <= 1.05) {
+      const t = clamp(tRaw, 0, 1);
+      const px = rx * t;
+      const pz = rz * t;
+      const perpDist = Math.hypot(x - px, z - pz);
+      if (perpDist < 10.5) {
+        const rampProgress = smoothstep(0.08, 0.94, t);
+        const rampY = lerp(5.2, 11.4, rampProgress);
+        const sideBlend = 1 - smoothstep(4.2, 9.5, perpDist);
+        const endMask = smoothstep(0.0, 0.08, tRaw) * (1 - smoothstep(0.96, 1.05, tRaw));
+        h = lerp(h, rampY, sideBlend * endMask * 0.96);
+      }
+    }
   }
 
   // Watchtower hilltop plateau

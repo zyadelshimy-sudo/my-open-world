@@ -622,7 +622,7 @@ export class ShrineManager {
     this.callbacks.onEnterChamber(chamber);
     this.syncHud(true);
 
-    await this.waitMs(60);
+    await this.waitFrames(2);
     this.setFade(false);
     this.transitionBusy = false;
     return true;
@@ -653,7 +653,7 @@ export class ShrineManager {
       yaw: returnPortal.yaw + 0.85,
     });
 
-    await this.waitMs(60);
+    await this.waitFrames(2);
     this.setFade(false);
     this.transitionBusy = false;
   }
@@ -701,7 +701,7 @@ export class ShrineManager {
     this.callbacks.onEnterChamber(fresh);
     this.syncHud(true);
 
-    await this.waitMs(60);
+    await this.waitFrames(2);
     this.setFade(false);
     this.transitionBusy = false;
   }
@@ -906,5 +906,16 @@ export class ShrineManager {
 
   private waitMs(ms: number): Promise<void> {
     return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  private waitFrames(count: number): Promise<void> {
+    return new Promise((resolve) => {
+      let remaining = count;
+      const step = (): void => {
+        if (--remaining <= 0) resolve();
+        else requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
   }
 }

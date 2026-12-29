@@ -274,7 +274,8 @@ shrineManager = new ShrineManager(
       orbitCamera.snapToTarget(player.position, engine.camera, chamber.startYaw, 0.2);
       pauseMenu.setInShrine(true);
       worldMap.setFastTravelDisabled(true);
-      engine.precompileScene();
+      document.body.classList.add('is-in-shrine');
+      engine.precompileScene(chamber.root);
     },
     onExitChamber: (portalPos) => {
       grappleSystem.setOverrideAnchors(null);
@@ -289,6 +290,7 @@ shrineManager = new ShrineManager(
       orbitCamera.snapToTarget(player.position, engine.camera, portalPos.yaw, 0.2);
       pauseMenu.setInShrine(false);
       worldMap.setFastTravelDisabled(false);
+      document.body.classList.remove('is-in-shrine');
       engine.followTarget(player.position);
       chunkManager.forceCullRefresh(player.position, engine.camera);
     },
@@ -1112,14 +1114,77 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Flush active save slot safely on tab hide or app close
-window.addEventListener('pagehide', () => {
-  if (!titleScreen.isActive()) saveManager.flushActiveSlot();
-});
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && !titleScreen.isActive()) {
-    saveManager.flushActiveSlot();
+// First-run non-blocking Controls Hint Banner (persisted via windcrest_hints_seen_v1)
+const CONTROLS_HINT_KEY = 'windcrest_hints_seen_v1';
+const controlsHintEl = document.getElementById('controls-hint-banner');
+const controlsHintCloseBtn = document.getElementById('controls-hint-close');
+let controlsHintTimer = 0;
+let controlsHintActive = false;
+let controlsHintStartX = 0;
+let controlsHintStartZ = 0;
+
+function dismissControlsHint(): void {
+  if (controlsHintTimer) {
+    window.clearTimeout(controlsHintTimer);
+    controlsHintTimer = 0;
   }
+  controlsHintActive = false;
+  if (controlsHintEl) controlsHintEl.hidden = true;
+  try {
+    localStorage.setItem(CONTROLS_HINT_KEY, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function maybeShowControlsHint(): void {
+  if (!controlsHintEl || controlsHintActive) return;
+  try {
+    if (localStorage.getItem(CONTROLS_HINT_KEY) === '1') return;
+  } catch {
+    return;
+  }
+  controlsHintActive = true;
+  controlsHintStartX = player.position.x;
+  controlsHintStartZ = player.position.z;
+  controlsHintEl.hidden = false;
+  controlsHintTimer = window.setTimeout(dismissControlsHint, 9000);
+}
+
+controlsHintCloseBtn?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  dismissControlsHint();
+});
+
+// Idempotent minimize/resume lifecycle: pause rendering/sim/audio + save, restore cleanly on return
+let appBackgrounded = false;
+function handleAppBackground(): void {
+  if (appBackgrounded) return;
+  appBackgrounded = true;
+  if (!titleScreen.isActive()) saveManager.flushActiveSlot();
+  touchControls.resetAll();
+  audio.suspendForBackground();
+  engine.pause();
+}
+
+function handleAppForeground(): void {
+  if (!appBackgrounded) return;
+  appBackgrounded = false;
+  touchControls.resetAll();
+  statsBadge.resetTiming();
+  engine.resume();
+  audio.resumeFromBackground();
+}
+
+window.addEventListener('pagehide', handleAppBackground);
+window.addEventListener('pageshow', handleAppForeground);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') handleAppBackground();
+  else handleAppForeground();
+});
+nativeBridge.registerAppStateChange((isActive) => {
+  if (isActive) handleAppForeground();
+  else handleAppBackground();
 });
 
 function applyCosmetics(): void {
@@ -1374,6 +1439,15 @@ engine.start((dt, elapsed) => {
     victoryModal.isOpen();
 
   const simPaused = modalPaused || onTitle || inFlyIn || inPhoto || inBeaconSweep;
+  if (!onTitle && !inPhoto) {
+    if (!controlsHintActive) {
+      maybeShowControlsHint();
+    } else if (
+      Math.hypot(player.position.x - controlsHintStartX, player.position.z - controlsHintStartZ) > 4.0
+    ) {
+      dismissControlsHint();
+    }
+  }
 
   // Victory Sunrise Watchtower Orbit Cutscene timer
   const inVictoryCutscene = victoryCutsceneTimer > 0;
@@ -2028,6 +2102,21 @@ engine.start((dt, elapsed) => {
   openPause: () => pauseMenu.open(),
   closePause: () => pauseMenu.close(),
   damagePlayerTest: (amount: number) => player.takeDamage(amount, player.position.x, player.position.z + 2, audio),
+  simulateBackground: () => handleAppBackground(),
+  simulateForeground: () => handleAppForeground(),
+  getLifecycleState: () => ({
+    backgrounded: appBackgrounded,
+    enginePaused: engine.isPaused(),
+    activeLoops: engine.getActiveLoopCount(),
+    lastRawDt: engine.lastRawDt,
+  }),
+  getSkyIblStats: () => engine.skyIBL.getStats(),
+  resetControlsHintTest: () => {
+    try { localStorage.removeItem(CONTROLS_HINT_KEY); } catch {}
+    controlsHintActive = false;
+    maybeShowControlsHint();
+  },
+  dismissControlsHintTest: () => dismissControlsHint(),
 };
 
 

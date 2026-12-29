@@ -65,6 +65,17 @@ class NativeBridge {
     });
   }
 
+  private appStateListenerRegistered = false;
+
+  /** Fires on native Android app background/foreground transitions (no-op on web). */
+  public registerAppStateChange(onChange: (isActive: boolean) => void): void {
+    if (!this.isNative || this.appStateListenerRegistered) return;
+    this.appStateListenerRegistered = true;
+    void App.addListener('appStateChange', (state) => {
+      onChange(Boolean(state.isActive));
+    });
+  }
+
   /** Cleanly exits the Android app (no-op on web). */
   public exitApp(): boolean {
     if (!this.isNative) return false;

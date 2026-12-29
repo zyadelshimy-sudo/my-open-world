@@ -474,6 +474,42 @@ export class CampNPCs {
     dummy.updateMatrix();
     wtStaticParts.push({ geometry: boardGeom, matrix: dummy.matrix.clone(), colorHex: 0x7d5536 });
 
+    // 3 trail signposts & stone cairns along the right edge (+3.4m) of the route to Elowen (0 extra draw calls)
+    const cairnGeom = new THREE.DodecahedronGeometry(0.42, 0);
+    const pathAngle = Math.atan2(25.5, -53.5);
+    const perpX = Math.cos(pathAngle);
+    const perpZ = -Math.sin(pathAngle);
+    const guideStops = [0.22, 0.48, 0.74];
+    for (let i = 0; i < guideStops.length; i++) {
+      const t = guideStops[i];
+      const gx = 25.5 * t + perpX * 3.4;
+      const gz = -53.5 * t + perpZ * 3.4;
+      const gy = getTerrainHeight(gx, gz);
+      dummy.position.set(gx, gy + 0.25, gz);
+      dummy.rotation.set(0, i * 1.1, 0);
+      dummy.scale.set(1.15, 0.72, 1.0);
+      dummy.updateMatrix();
+      wtStaticParts.push({ geometry: cairnGeom, matrix: dummy.matrix.clone(), colorHex: 0x9aa2a8 });
+
+      dummy.position.set(gx, gy + 0.68, gz);
+      dummy.rotation.set(0, i * 1.7 + 0.5, 0);
+      dummy.scale.set(0.68, 0.55, 0.68);
+      dummy.updateMatrix();
+      wtStaticParts.push({ geometry: cairnGeom, matrix: dummy.matrix.clone(), colorHex: 0xb2b8be });
+
+      dummy.position.set(gx + perpX * 0.45, gy + 0.95, gz + perpZ * 0.45);
+      dummy.rotation.set(0, pathAngle, 0);
+      dummy.scale.set(0.75, 0.85, 0.75);
+      dummy.updateMatrix();
+      wtStaticParts.push({ geometry: postGeom, matrix: dummy.matrix.clone(), colorHex: 0x7d5536 });
+
+      dummy.position.set(gx + perpX * 0.25, gy + 1.68, gz + perpZ * 0.25);
+      dummy.rotation.set(0, -pathAngle + Math.PI * 0.5, 0);
+      dummy.scale.set(0.72, 0.88, 1.0);
+      dummy.updateMatrix();
+      wtStaticParts.push({ geometry: boardGeom, matrix: dummy.matrix.clone(), colorHex: 0xb88952 });
+    }
+
     const wtStaticMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -495,6 +531,7 @@ export class CampNPCs {
     anvilHornG.dispose();
     postGeom.dispose();
     boardGeom.dispose();
+    cairnGeom.dispose();
 
     // Heated ember-glowing runic ingot slab resting directly atop the anvil (no floating rings or arches)
     const runeSlabG = new THREE.BoxGeometry(0.62, 0.06, 0.28);

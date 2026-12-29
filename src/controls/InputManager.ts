@@ -227,13 +227,34 @@ export class InputManager {
     this.keys.delete(e.code);
   };
 
-  private readonly onBlur = (): void => {
+  public resetAll(): void {
     this.keys.clear();
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchSprint = false;
+    this.moveX = 0;
+    this.moveY = 0;
+    this.sprinting = false;
     this.touchJumpHeld = false;
     this.touchAttackHeld = false;
     this.jumpHeld = false;
     this.attackHeld = false;
+    this.jumpQueued = false;
+    this.glideDashQueued = false;
+    this.attackQueued = false;
+    this.attackReleaseQueued = false;
+    this.gustQueued = false;
+    this.mountQueued = false;
+    this.grappleQueued = false;
+    this.weaponSwapQueued = false;
+    this.directWeaponQueued = null;
+    this.lookDeltaX = 0;
+    this.lookDeltaY = 0;
     this.isMouseDragging = false;
+  }
+
+  private readonly onBlur = (): void => {
+    this.resetAll();
   };
 
   private readonly onContextMenu = (e: MouseEvent): void => {

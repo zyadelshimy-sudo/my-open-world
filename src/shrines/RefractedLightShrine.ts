@@ -669,16 +669,16 @@ export class RefractedLightShrine implements ShrineChamber {
 
   public getHudObjective(): { title: string; subtitle: string } {
     if (this.relicClaimed) {
-      return { title: 'Shrine of Refracted Light', subtitle: 'Cleared · Step through the Exit Arch' };
+      return { title: 'Refracted Light', subtitle: 'Cleared · Enter Exit Arch' };
     }
     if (this.puzzleSolved) {
-      return { title: 'Shrine of Refracted Light', subtitle: 'Altar Unsealed · Claim the Solar Prism!' };
+      return { title: 'Refracted Light', subtitle: 'Altar Open · Claim Solar Prism' };
     }
     const beamsDone = (this.relayLit ? 1 : 0) + (this.sanctumLit ? 1 : 0);
     const swDone = (this.switchHit[0] ? 1 : 0) + (this.switchHit[1] ? 1 : 0);
     return {
-      title: 'Shrine of Refracted Light',
-      subtitle: `Receivers ${beamsDone}/2 · Sun Switches ${swDone}/2 (Sun Bow)`,
+      title: 'Refracted Light',
+      subtitle: `Beams ${beamsDone}/2 · Switches ${swDone}/2`,
     };
   }
 

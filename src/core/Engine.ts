@@ -78,6 +78,9 @@ export class Engine {
 
   private readonly sunOffset = new THREE.Vector3();
   private rafId = 0;
+  private paused = false;
+  private activeLoopCount = 0;
+  private onFrameCallback: ((dt: number, elapsed: number) => void) | null = null;
   private lastTime = 0;
   private elapsedTime = 0;
   private qualityPreset: GraphicsQuality = 'balanced';
@@ -123,9 +126,24 @@ export class Engine {
     ATMOSPHERE_GRADE_UNIFORMS.uLinearFogColor.value.copy(this.chamberFogColor);
   }
 
-  public precompileScene(): void {
+  public precompileScene(revealRoot?: THREE.Object3D): void {
     if (this.contextLost) return;
+    const restored: Array<{ obj: THREE.Object3D; vis: boolean }> = [];
+    if (revealRoot) {
+      revealRoot.traverse((obj) => {
+        if (!obj.visible) {
+          restored.push({ obj, vis: false });
+          obj.visible = true;
+        }
+      });
+    }
     this.renderer.compile(this.scene, this.camera);
+    for (let i = 0; i < restored.length; i++) {
+      restored[i].obj.visible = restored[i].vis;
+    }
+    if (revealRoot) {
+      this.renderFrame(true);
+    }
   }
 
   constructor(canvas: HTMLCanvasElement, initialQuality: GraphicsQuality = loadSavedGraphicsQuality()) {
@@ -382,6 +400,7 @@ export class Engine {
   private readonly handleContextLost = (e: Event): void => {
     e.preventDefault();
     this.contextLost = true;
+    this.cancelLoop();
   };
 
   private readonly handleContextRestored = (): void => {
@@ -397,6 +416,9 @@ export class Engine {
     }
     this.renderer.shadowMap.needsUpdate = true;
     this.onContextRestoredCb?.();
+    if (!this.paused && this.onFrameCallback) {
+      this.scheduleLoop();
+    }
   };
 
   private readonly handleResize = (): void => {
@@ -467,61 +489,112 @@ export class Engine {
     }
   }
 
-  public start(onFrame: (dt: number, elapsed: number) => void): void {
-    this.lastTime = performance.now();
-    const tick = (now: number): void => {
-      this.rafId = requestAnimationFrame(tick);
-      if (this.contextLost) {
-        this.lastTime = now;
-        return;
-      }
-
-      const rawDt = (now - this.lastTime) * 0.001;
+  private readonly tick = (now: number): void => {
+    this.activeLoopCount = 0;
+    this.rafId = 0;
+    if (this.paused || this.contextLost || !this.onFrameCallback) {
       this.lastTime = now;
-      this.lastRawDt = rawDt;
-      const dt = rawDt > 0.05 ? 0.05 : rawDt < 0.0001 ? 0.016 : rawDt;
-      this.elapsedTime += dt;
+      return;
+    }
 
-      if (rawDt > 0 && rawDt < 0.25 && this.currentPixelRatio > 0.85) {
-        this.fpsSampleFrames++;
-        this.fpsSampleTime += rawDt;
-        if (this.fpsSampleTime >= 0.5) {
-          const avgFps = this.fpsSampleFrames / this.fpsSampleTime;
-          this.fpsSampleFrames = 0;
-          this.fpsSampleTime = 0;
-          if (avgFps < 50) {
-            this.lowFpsTimer += 0.5;
-            if (this.lowFpsTimer >= 2.0) {
-              this.lowFpsTimer = 0;
-              this.currentPixelRatio = Math.max(0.85, Math.round((this.currentPixelRatio - 0.15) * 100) / 100);
-              this.renderer.setPixelRatio(this.currentPixelRatio);
-              this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-              if (this.composer && this.bloomPass) {
-                this.composer.setPixelRatio(this.currentPixelRatio);
-                this.composer.setSize(window.innerWidth, window.innerHeight);
-                this.bloomPass.resolution.set(
-                  Math.max(1, Math.floor(window.innerWidth * 0.5)),
-                  Math.max(1, Math.floor(window.innerHeight * 0.5))
-                );
-              }
-            }
-          } else {
+    this.scheduleLoop();
+
+    const rawDt = (now - this.lastTime) * 0.001;
+    this.lastTime = now;
+    this.lastRawDt = rawDt;
+    const dt = rawDt > 0.05 ? 0.05 : rawDt < 0.0001 ? 0.016 : rawDt;
+    this.elapsedTime += dt;
+
+    if (rawDt > 0 && rawDt < 0.25 && this.currentPixelRatio > 0.85) {
+      this.fpsSampleFrames++;
+      this.fpsSampleTime += rawDt;
+      if (this.fpsSampleTime >= 0.5) {
+        const avgFps = this.fpsSampleFrames / this.fpsSampleTime;
+        this.fpsSampleFrames = 0;
+        this.fpsSampleTime = 0;
+        if (avgFps < 50) {
+          this.lowFpsTimer += 0.5;
+          if (this.lowFpsTimer >= 2.0) {
             this.lowFpsTimer = 0;
+            this.currentPixelRatio = Math.max(0.85, Math.round((this.currentPixelRatio - 0.15) * 100) / 100);
+            this.renderer.setPixelRatio(this.currentPixelRatio);
+            this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+            if (this.composer && this.bloomPass) {
+              this.composer.setPixelRatio(this.currentPixelRatio);
+              this.composer.setSize(window.innerWidth, window.innerHeight);
+              this.bloomPass.resolution.set(
+                Math.max(1, Math.floor(window.innerWidth * 0.5)),
+                Math.max(1, Math.floor(window.innerHeight * 0.5))
+              );
+            }
           }
+        } else {
+          this.lowFpsTimer = 0;
         }
       }
+    }
 
-      this.skyUniforms.uTime.value = this.elapsedTime;
-      this.waterUniforms.uTime.value = this.elapsedTime;
+    this.skyUniforms.uTime.value = this.elapsedTime;
+    this.waterUniforms.uTime.value = this.elapsedTime;
 
-      onFrame(dt, this.elapsedTime);
-      this.renderFrame(true);
-    };
-    this.rafId = requestAnimationFrame(tick);
+    this.onFrameCallback(dt, this.elapsedTime);
+    this.renderFrame(true);
+  };
+
+  private scheduleLoop(): void {
+    if (this.rafId !== 0 || this.paused || this.contextLost || !this.onFrameCallback) return;
+    this.activeLoopCount = 1;
+    this.rafId = requestAnimationFrame(this.tick);
+  }
+
+  private cancelLoop(): void {
+    if (this.rafId !== 0) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+    this.activeLoopCount = 0;
+  }
+
+  public start(onFrame: (dt: number, elapsed: number) => void): void {
+    this.onFrameCallback = onFrame;
+    this.paused = false;
+    this.lastTime = performance.now();
+    this.fpsSampleFrames = 0;
+    this.fpsSampleTime = 0;
+    this.lowFpsTimer = 0;
+    this.scheduleLoop();
+  }
+
+  public pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.cancelLoop();
+  }
+
+  public resume(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.lastTime = performance.now();
+    this.lastRawDt = 0.016;
+    this.fpsSampleFrames = 0;
+    this.fpsSampleTime = 0;
+    this.lowFpsTimer = 0;
+    if (!this.contextLost && this.onFrameCallback) {
+      this.scheduleLoop();
+    }
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public getActiveLoopCount(): number {
+    return this.activeLoopCount;
   }
 
   public dispose(): void {
-    cancelAnimationFrame(this.rafId);
+    this.paused = true;
+    this.cancelLoop();
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
     window.removeEventListener('resize', this.handleResize);

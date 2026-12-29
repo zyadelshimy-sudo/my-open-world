@@ -124,6 +124,12 @@ export class StatsBadge {
     this.presetEl.textContent = preset.charAt(0).toUpperCase() + preset.slice(1);
   }
 
+  public resetTiming(): void {
+    this.frameCount = 0;
+    this.accumTime = 0;
+    this.currentBucketMaxDt = 0;
+  }
+
   public update(renderer: THREE.WebGLRenderer, _activeChunks: number, rawDt: number): void {
     // Track rolling 10s worst frame time even while hidden so toggling on shows real data immediately
     const clampedSampleDt = rawDt > 0.0001 && rawDt < 1.0 ? rawDt : 0;

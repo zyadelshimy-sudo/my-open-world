@@ -294,6 +294,29 @@ export class AudioManager {
     }
   }
 
+  private backgroundPaused = false;
+
+  /** Suspends AudioContext cleanly when app is minimized (never recreates tracks/oscillators). */
+  public suspendForBackground(): void {
+    if (this.backgroundPaused) return;
+    this.backgroundPaused = true;
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  /** Resumes AudioContext cleanly on foreground return and resets music scheduler timers. */
+  public resumeFromBackground(): void {
+    if (!this.backgroundPaused) return;
+    this.backgroundPaused = false;
+    this.chordTimer = 0;
+    this.noteTimer = 0.8;
+    this.bossPulseTimer = 0.25;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+  }
+
   /**
    * Drives the warm biome-aware procedural soundtrack (soft synth pad + sparse pentatonic
    * harp/chime phrases that shift mood per biome and intensify during the Storm Guardian boss fight).

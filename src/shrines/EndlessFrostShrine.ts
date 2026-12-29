@@ -1446,16 +1446,15 @@ export class EndlessFrostShrine implements ShrineChamber {
 
   public getHudObjective(): { title: string; subtitle: string } {
     if (this.relicClaimed) {
-      return { title: 'Shrine of Endless Frost', subtitle: 'Cleared · Step through the Exit Arch' };
+      return { title: 'Endless Frost', subtitle: 'Cleared · Enter Exit Arch' };
     }
     if (this.victoryTriggered) {
-      return { title: 'Shrine of Endless Frost', subtitle: 'Victory · Claim the Aegis of Frost at the Center!' };
+      return { title: 'Endless Frost', subtitle: 'Victory · Claim Aegis at Center' };
     }
-    const wave = ENDLESS_FROST_WAVES[this.waveIndex];
     const alive = this.getAliveCount();
     return {
-      title: 'Shrine of Endless Frost',
-      subtitle: `${wave ? wave.label : ''} · Remaining: ${alive}`,
+      title: 'Endless Frost',
+      subtitle: `Wave ${this.waveIndex + 1}/${ENDLESS_FROST_WAVES.length} · ${alive} left`,
     };
   }
 

@@ -589,16 +589,16 @@ export class SkywardGaleShrine implements ShrineChamber {
 
   public getHudObjective(): { title: string; subtitle: string } {
     if (this.relicClaimed) {
-      return { title: 'Shrine of the Skyward Gale', subtitle: 'Cleared · Step through the Exit Arch' };
+      return { title: 'Skyward Gale', subtitle: 'Cleared · Enter Exit Arch' };
     }
     const labels = [
-      'Stage 1/4 · Ride the marble platform',
-      'Stage 2/4 · Ride updraft & cross platform',
-      'Stage 3/4 · Wall-run & glide across',
-      'Stage 4/4 · Grapple to the Gale Crest Altar',
+      'Stage 1/4 · Ride platform',
+      'Stage 2/4 · Updraft & platform',
+      'Stage 3/4 · Wall-run & glide',
+      'Stage 4/4 · Grapple to Altar',
     ];
     return {
-      title: 'Shrine of the Skyward Gale',
+      title: 'Skyward Gale',
       subtitle: labels[Math.min(3, this.activeCheckpointIdx)],
     };
   }

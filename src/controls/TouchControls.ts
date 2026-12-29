@@ -318,6 +318,24 @@ export class TouchControls {
     this.btnGrapple.hidden = !hasLockedAnchor;
   }
 
+  public resetAll(): void {
+    this.stickTouchId = null;
+    this.lookTouchId = null;
+    this.joystickBase.classList.remove('is-active');
+    this.joystickBase.style.left = '';
+    this.joystickBase.style.top = '';
+    this.sprintRing.classList.remove('is-sprinting');
+    this.joystickKnob.style.transform = 'translate3d(0px, 0px, 0px)';
+    this.btnJump.classList.remove('is-pressed');
+    this.btnGlide.classList.remove('is-pressed');
+    this.btnAttack.classList.remove('is-pressed');
+    this.btnGust.classList.remove('is-pressed');
+    this.btnMount?.classList.remove('is-pressed');
+    this.btnGrapple?.classList.remove('is-pressed');
+    this.btnWeaponSwap?.classList.remove('is-pressed');
+    this.input.resetAll();
+  }
+
   /**
    * Syncs the active 3-weapon elemental icon, color tint, Sun Bow charge ring, and Frost Staff 2.5s cooldown ring.
    */
@@ -330,12 +348,21 @@ export class TouchControls {
     if (weapon !== this.lastWeapon) {
       this.lastWeapon = weapon;
       this.btnAttack.dataset.weapon = weapon;
+      const nextWeapon: WeaponId = weapon === 'blade' ? 'bow' : weapon === 'bow' ? 'staff' : 'blade';
       if (this.btnWeaponSwap) {
         this.btnWeaponSwap.dataset.weapon = weapon;
+        this.btnWeaponSwap.dataset.nextWeapon = nextWeapon;
+        this.btnWeaponSwap.setAttribute(
+          'aria-label',
+          nextWeapon === 'bow'
+            ? 'Swap to Sun Bow'
+            : nextWeapon === 'staff'
+              ? 'Swap to Frost Staff'
+              : 'Swap to Wind Blade'
+        );
       }
-      const nextLabel = weapon === 'blade' ? 'BLADE' : weapon === 'bow' ? 'BOW' : 'STAFF';
       if (this.btnWeaponSwapLabel) {
-        this.btnWeaponSwapLabel.textContent = nextLabel;
+        this.btnWeaponSwapLabel.textContent = 'SWAP';
       }
       this.btnAttack.setAttribute(
         'aria-label',

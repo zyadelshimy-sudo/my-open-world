@@ -14,6 +14,7 @@ import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
 import { type ContactShadows } from '../world/ContactShadows';
 import {
+  pointToSegmentDistSq,
   type PlayerAbilityId,
   type RelicId,
   type ShrineChamber,
@@ -383,6 +384,8 @@ export class ShrineManager {
 
       const ringMat = new THREE.MeshBasicMaterial({
         color: rec.cleared ? 0x7effb2 : def.portalColorHex,
+        transparent: true,
+        opacity: 0.94,
         toneMapped: false,
       });
       const ringMesh = new THREE.Mesh(ringGeom, ringMat);
@@ -394,8 +397,8 @@ export class ShrineManager {
 
       const fwdX = Math.sin(yaw);
       const fwdZ = Math.cos(yaw);
-      const exitX = site.x + fwdX * 5.2;
-      const exitZ = site.z + fwdZ * 5.2;
+      const exitX = site.x + fwdX * 5.8;
+      const exitZ = site.z + fwdZ * 5.8;
       const exitY = Math.max(PORTAL_MIN_ELEVATION - 1.5, getTerrainHeight(exitX, exitZ));
 
       this.portals.push({
@@ -471,7 +474,7 @@ export class ShrineManager {
   }
 
   public getClearZones(): Array<{ x: number; z: number; radius: number }> {
-    return this.portals.map((p) => ({ x: p.x, z: p.z, radius: 8.5 }));
+    return this.portals.map((p) => ({ x: p.x, z: p.z, radius: 11.5 }));
   }
 
   public isInShrine(): boolean {
@@ -647,7 +650,7 @@ export class ShrineManager {
       x: returnPortal.exitX,
       y: returnPortal.exitY,
       z: returnPortal.exitZ,
-      yaw: returnPortal.yaw,
+      yaw: returnPortal.yaw + 0.85,
     });
 
     await this.waitMs(60);
@@ -672,7 +675,7 @@ export class ShrineManager {
       x: returnPortal.exitX,
       y: returnPortal.exitY,
       z: returnPortal.exitZ,
-      yaw: returnPortal.yaw,
+      yaw: returnPortal.yaw + 0.85,
     });
   }
 
@@ -729,7 +732,12 @@ export class ShrineManager {
     this.syncHud(true);
   }
 
-  public updateOpenWorld(playerPos: THREE.Vector3, uiBusy: boolean, elapsed: number): void {
+  public updateOpenWorld(
+    playerPos: THREE.Vector3,
+    uiBusy: boolean,
+    elapsed: number,
+    cameraPos?: THREE.Vector3
+  ): void {
     let best: ShrinePortalSite | null = null;
     let bestDist = PORTAL_INTERACT_DIST;
     for (const p of this.portals) {
@@ -739,7 +747,25 @@ export class ShrineManager {
       const visible = dSq <= PORTAL_CULL_DIST_SQ;
       p.group.visible = visible;
       if (!visible) continue;
-      p.veilMat.opacity = 0.34 + Math.sin(elapsed * 2.2) * 0.08;
+      let fadeFactor = 1.0;
+      if (cameraPos) {
+        const py = p.y + 2.25;
+        const segDistSq = pointToSegmentDistSq(
+          p.x, py, p.z,
+          cameraPos.x, cameraPos.y, cameraPos.z,
+          playerPos.x, playerPos.y + 1.3, playerPos.z
+        );
+        const camDistSq =
+          (cameraPos.x - p.x) * (cameraPos.x - p.x) +
+          (cameraPos.y - py) * (cameraPos.y - py) +
+          (cameraPos.z - p.z) * (cameraPos.z - p.z);
+        const prox = Math.min(segDistSq / (3.0 * 3.0), camDistSq / (4.5 * 4.5));
+        if (prox < 1.0) {
+          fadeFactor = 0.08 + Math.max(0, prox) * 0.92;
+        }
+      }
+      p.veilMat.opacity = (0.34 + Math.sin(elapsed * 2.2) * 0.08) * fadeFactor;
+      p.ringMat.opacity = 0.94 * fadeFactor;
 
       const rec = this.saveState.shrines[p.def.id];
       if (!rec.discovered && dSq <= PORTAL_DISCOVER_DIST * PORTAL_DISCOVER_DIST) {

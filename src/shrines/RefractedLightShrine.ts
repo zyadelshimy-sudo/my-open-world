@@ -5,6 +5,7 @@ import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
 import { type ContactShadows } from '../world/ContactShadows';
 import {
+  intersectSegmentAABBT,
   type ShrineChamber,
   type ShrinePhysicsEnv,
   type ShrinePromptInfo,
@@ -58,8 +59,8 @@ export class RefractedLightShrine implements ShrineChamber {
   public readonly root = new THREE.Group();
   public readonly fogColorHex = 0xd8a86a;
   public readonly fogDensity = 0.005;
-  public readonly startPos = new THREE.Vector3(0, REFRACTED_LIGHT_FLOOR_Y, 12.2);
-  public readonly startYaw = Math.PI;
+  public readonly startPos = new THREE.Vector3(-8.4, REFRACTED_LIGHT_FLOOR_Y, 11.4);
+  public readonly startYaw = Math.PI - 0.22;
   public readonly physicsEnv: ShrinePhysicsEnv;
 
   private readonly callbacks: RefractedLightCallbacks;
@@ -339,6 +340,38 @@ export class RefractedLightShrine implements ShrineChamber {
       getUpdraftLift: () => 0,
       getCarryDelta: (_pos, _dt, out) => out.set(0, 0, 0),
       getCameraFloorHeight: () => REFRACTED_LIGHT_FLOOR_Y,
+      clipCameraPosition: (target, desiredPos, outPos) => {
+        let bestT = 1.0;
+        const dx = desiredPos.x - target.x;
+        const dy = desiredPos.y - target.y;
+        const dz = desiredPos.z - target.z;
+        for (let i = 0; i < REFRACTED_LIGHT_WALLS.length; i++) {
+          const w = REFRACTED_LIGHT_WALLS[i];
+          const t = intersectSegmentAABBT(
+            target.x, target.y, target.z,
+            desiredPos.x, desiredPos.y, desiredPos.z,
+            w.minX, w.maxX, w.minY, w.maxY, w.minZ, w.maxZ,
+            0.45
+          );
+          if (t < bestT) bestT = t;
+        }
+        const totalLen = Math.hypot(dx, dy, dz);
+        if (totalLen > 0.001 && bestT < 1.0) {
+          const minT = Math.min(1.0, 1.8 / totalLen);
+          bestT = Math.max(minT, bestT - 0.02);
+        }
+        let cx = target.x + dx * bestT;
+        let cy = target.y + dy * bestT;
+        let cz = target.z + dz * bestT;
+        const bound = REFRACTED_LIGHT_HALF_SIZE - 0.75;
+        if (cx < -bound) cx = -bound;
+        if (cx > bound) cx = bound;
+        if (cz < -bound) cz = -bound;
+        if (cz > bound) cz = bound;
+        if (cy < REFRACTED_LIGHT_FLOOR_Y + 0.85) cy = REFRACTED_LIGHT_FLOOR_Y + 0.85;
+        if (cy > REFRACTED_LIGHT_FLOOR_Y + 9.8) cy = REFRACTED_LIGHT_FLOOR_Y + 9.8;
+        outPos.set(cx, cy, cz);
+      },
     };
 
     this.recomputeOptics(false);

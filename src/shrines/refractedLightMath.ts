@@ -46,7 +46,7 @@ export const REFRACTED_LIGHT_SWITCHES = [
 ] as const;
 
 export const REFRACTED_LIGHT_ALTAR = { x: 0.0, y: 20.0, z: -12.5 } as const;
-export const REFRACTED_LIGHT_EXIT = { x: 0.0, y: 20.0, z: 14.5 } as const;
+export const REFRACTED_LIGHT_EXIT = { x: 11.0, y: 20.0, z: 14.5 } as const;
 
 export const REFRACTED_LIGHT_START_ANGLES: readonly [number, number, number] = [0, 2, 6];
 export const REFRACTED_LIGHT_SOLUTION_ANGLES: readonly [number, number, number] = [3, 7, 5];

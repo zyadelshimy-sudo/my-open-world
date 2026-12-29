@@ -263,10 +263,15 @@ shrineManager = new ShrineManager(
       engine.setChamberAtmosphere(true, chamber.fogColorHex, chamber.fogDensity);
       grappleSystem.setOverrideAnchors(chamber.getGrappleAnchors ? chamber.getGrappleAnchors() : []);
       orbitCamera.setFloorHeightProvider((x, z) => chamber.physicsEnv.getCameraFloorHeight(x, z));
+      orbitCamera.setCameraCollisionProvider(
+        chamber.physicsEnv.clipCameraPosition
+          ? (target, desiredPos, outPos) => chamber.physicsEnv.clipCameraPosition!(target, desiredPos, outPos)
+          : null
+      );
       player.teleportTo(chamber.startPos.x, chamber.startPos.y, chamber.startPos.z, chamber.startYaw);
       player.healFull();
       combatHud.syncHearts(player.health, player.maxHealth, 'none');
-      orbitCamera.alignBehindYaw(chamber.startYaw, 0.16);
+      orbitCamera.snapToTarget(player.position, engine.camera, chamber.startYaw, 0.2);
       pauseMenu.setInShrine(true);
       worldMap.setFastTravelDisabled(true);
       engine.precompileScene();
@@ -274,12 +279,14 @@ shrineManager = new ShrineManager(
     onExitChamber: (portalPos) => {
       grappleSystem.setOverrideAnchors(null);
       orbitCamera.setFloorHeightProvider(null);
+      orbitCamera.setCameraCollisionProvider(null);
       engine.setChamberAtmosphere(false);
       openWorldGroup.visible = true;
       chunkManager.prewarmAround(portalPos.x, portalPos.z);
-      player.respawnAt(portalPos.x, portalPos.y, portalPos.z, portalPos.yaw);
+      player.teleportTo(portalPos.x, portalPos.y, portalPos.z, portalPos.yaw);
+      player.healFull();
       combatHud.syncHearts(player.health, player.maxHealth, 'none');
-      orbitCamera.alignBehindYaw(portalPos.yaw, 0.16);
+      orbitCamera.snapToTarget(player.position, engine.camera, portalPos.yaw, 0.2);
       pauseMenu.setInShrine(false);
       worldMap.setFastTravelDisabled(false);
       engine.followTarget(player.position);
@@ -288,7 +295,7 @@ shrineManager = new ShrineManager(
     onCheckpointRespawn: (x, y, z, yaw) => {
       player.teleportTo(x, y, z, yaw);
       player.refillStamina(1.0);
-      orbitCamera.alignBehindYaw(yaw, 0.16);
+      orbitCamera.snapToTarget(player.position, engine.camera, yaw, 0.2);
       combatHud.showBannerToast('Returned to Checkpoint', 'Try again!', false);
     },
     onRelicStateChanged: (healDelta) => {
@@ -1069,6 +1076,16 @@ const handleBackAction = (): void => {
 
 nativeBridge.registerBackButton(handleBackAction);
 
+const pauseToggleBtn = document.getElementById('pause-toggle') as HTMLButtonElement | null;
+if (pauseToggleBtn) {
+  pauseToggleBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+  pauseToggleBtn.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+  pauseToggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pauseMenu.toggle();
+  });
+}
+
 // Desktop Escape key convenience for Photo Mode & Pause Menu
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.code !== 'Escape') return;
@@ -1649,7 +1666,7 @@ engine.start((dt, elapsed) => {
         glideTrials.isActive()
     );
 
-    shrineManager.updateOpenWorld(player.position, uiBusy, elapsed);
+    shrineManager.updateOpenWorld(player.position, uiBusy, elapsed, engine.camera.position);
 
     // Keep clouds, fireflies/pollen/snow, soaring birds, and water ripples alive on Title Screen & Photo Mode
     atmosphere.setEnvironment(nf, biome, weather.particleSpeed, weather.particleOpacityBoost);
@@ -1978,7 +1995,7 @@ engine.start((dt, elapsed) => {
   interactShrine: () => shrineManager.triggerChamberInteract(player.position),
   teleportInShrine: (x: number, y: number, z: number, yaw?: number) => {
     player.teleportTo(x, y, z, yaw);
-    if (yaw !== undefined) orbitCamera.alignBehindYaw(yaw, 0.16);
+    orbitCamera.snapToTarget(player.position, engine.camera, yaw, 0.2);
     engine.followTarget(player.position);
   },
   getPlayerStats: () => ({

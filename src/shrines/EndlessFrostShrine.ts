@@ -6,6 +6,8 @@ import { nativeBridge } from '../native/NativeBridge';
 import { type ContactShadows } from '../world/ContactShadows';
 import { FreezeShardPool } from '../world/FreezeShardPool';
 import {
+  intersectSegmentCylinderT,
+  pointToSegmentDistSq,
   type ShrineChamber,
   type ShrinePhysicsEnv,
   type ShrinePromptInfo,
@@ -243,7 +245,7 @@ export class EndlessFrostShrine implements ShrineChamber {
   public readonly root = new THREE.Group();
   public readonly fogColorHex = 0x9bbbd4;
   public readonly fogDensity = 0.0065;
-  public readonly startPos = new THREE.Vector3(0, ENDLESS_FROST_FLOOR_Y, 15.2);
+  public readonly startPos = new THREE.Vector3(0, ENDLESS_FROST_FLOOR_Y, 11.0);
   public readonly startYaw = Math.PI;
   public readonly physicsEnv: ShrinePhysicsEnv;
 
@@ -278,6 +280,7 @@ export class EndlessFrostShrine implements ShrineChamber {
   private readonly altarCrystal: THREE.Mesh;
   private readonly altarMat: THREE.MeshStandardMaterial;
   private readonly exitRing: THREE.Mesh;
+  private readonly exitRingMat: THREE.MeshBasicMaterial;
 
   // Pre-allocated scratch math objects (zero per-frame allocations)
   private readonly dummy = new THREE.Object3D();
@@ -496,10 +499,15 @@ export class EndlessFrostShrine implements ShrineChamber {
     this.root.add(this.altarCrystal);
 
     const exitRingGeom = new THREE.TorusGeometry(1.3, 0.11, 8, 24);
-    const exitMat = new THREE.MeshBasicMaterial({ color: 0x7de8ff, toneMapped: false });
+    this.exitRingMat = new THREE.MeshBasicMaterial({
+      color: 0x7de8ff,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    });
     this.ownedGeoms.push(exitRingGeom);
-    this.ownedMats.push(exitMat);
-    this.exitRing = new THREE.Mesh(exitRingGeom, exitMat);
+    this.ownedMats.push(this.exitRingMat);
+    this.exitRing = new THREE.Mesh(exitRingGeom, this.exitRingMat);
     this.exitRing.position.set(ENDLESS_FROST_EXIT_POS.x, ENDLESS_FROST_FLOOR_Y + 2.15, ENDLESS_FROST_EXIT_POS.z);
     this.root.add(this.exitRing);
 
@@ -661,6 +669,39 @@ export class EndlessFrostShrine implements ShrineChamber {
       },
       getCarryDelta: (_pos, _dt, out) => out.set(0, 0, 0),
       getCameraFloorHeight: () => ENDLESS_FROST_FLOOR_Y,
+      clipCameraPosition: (target, desiredPos, outPos) => {
+        let bestT = 1.0;
+        const dx = desiredPos.x - target.x;
+        const dy = desiredPos.y - target.y;
+        const dz = desiredPos.z - target.z;
+        for (let i = 0; i < ENDLESS_FROST_PILLARS.length; i++) {
+          const p = ENDLESS_FROST_PILLARS[i];
+          const t = intersectSegmentCylinderT(
+            target.x, target.y, target.z,
+            desiredPos.x, desiredPos.y, desiredPos.z,
+            p.x, p.z, p.radius,
+            ENDLESS_FROST_FLOOR_Y, ENDLESS_FROST_FLOOR_Y + 10.0,
+            0.45
+          );
+          if (t < bestT) bestT = t;
+        }
+        const totalLen = Math.hypot(dx, dy, dz);
+        if (totalLen > 0.001 && bestT < 1.0) {
+          const minT = Math.min(1.0, 1.8 / totalLen);
+          bestT = Math.max(minT, bestT - 0.02);
+        }
+        let cx = target.x + dx * bestT;
+        let cy = target.y + dy * bestT;
+        let cz = target.z + dz * bestT;
+        const maxR = ENDLESS_FROST_ARENA_RADIUS - 0.9;
+        const r = Math.hypot(cx, cz);
+        if (r > maxR && r > 0.001) {
+          cx = (cx / r) * maxR;
+          cz = (cz / r) * maxR;
+        }
+        if (cy < ENDLESS_FROST_FLOOR_Y + 0.85) cy = ENDLESS_FROST_FLOOR_Y + 0.85;
+        outPos.set(cx, cy, cz);
+      },
     };
 
     // Spawn Wave 1 immediately
@@ -1363,6 +1404,20 @@ export class EndlessFrostShrine implements ShrineChamber {
       this.altarCrystal.position.y = ENDLESS_FROST_FLOOR_Y + 2.3 + Math.sin(elapsed * 2.5) * 0.22;
     }
     this.exitRing.rotation.z = elapsed * 0.7;
+    const rx = ENDLESS_FROST_EXIT_POS.x;
+    const ry = ENDLESS_FROST_FLOOR_Y + 2.15;
+    const rz = ENDLESS_FROST_EXIT_POS.z;
+    const segDistSq = pointToSegmentDistSq(
+      rx, ry, rz,
+      camera.position.x, camera.position.y, camera.position.z,
+      playerPos.x, playerPos.y + 1.3, playerPos.z
+    );
+    const camDistSq =
+      (camera.position.x - rx) * (camera.position.x - rx) +
+      (camera.position.y - ry) * (camera.position.y - ry) +
+      (camera.position.z - rz) * (camera.position.z - rz);
+    const fadeProx = Math.min(segDistSq / (2.6 * 2.6), camDistSq / (3.8 * 3.8));
+    this.exitRingMat.opacity = fadeProx < 1.0 ? 0.08 + Math.max(0, fadeProx) * 0.84 : 0.92;
   }
 
   public getHudObjective(): { title: string; subtitle: string } {

@@ -7,6 +7,7 @@ import { type ContactShadows } from '../world/ContactShadows';
 import { AudioManager } from '../audio/AudioManager';
 import { nativeBridge } from '../native/NativeBridge';
 import {
+  intersectSegmentAABBT,
   type ShrineChamber,
   type ShrinePhysicsEnv,
   type ShrinePromptInfo,
@@ -356,6 +357,30 @@ export class SkywardGaleShrine implements ShrineChamber {
       getCarryDelta: (pos, dt, outDelta) => this.getCarryDelta(pos, dt, outDelta),
       findWallRunWall: (pos, dx, dz, r, out) => this.findWallRunWall(pos, dx, dz, r, out),
       getCameraFloorHeight: () => -999,
+      clipCameraPosition: (target, desiredPos, outPos) => {
+        let bestT = 1.0;
+        const dx = desiredPos.x - target.x;
+        const dy = desiredPos.y - target.y;
+        const dz = desiredPos.z - target.z;
+        for (let i = 0; i < SKYWARD_GALE_STAGES.wallPanels.length; i++) {
+          const w = SKYWARD_GALE_STAGES.wallPanels[i];
+          const t = intersectSegmentAABBT(
+            target.x, target.y, target.z,
+            desiredPos.x, desiredPos.y, desiredPos.z,
+            w.cx - w.halfThick, w.cx + w.halfThick,
+            w.baseY, w.topY,
+            w.cz - w.halfLen, w.cz + w.halfLen,
+            0.45
+          );
+          if (t < bestT) bestT = t;
+        }
+        const totalLen = Math.hypot(dx, dy, dz);
+        if (totalLen > 0.001 && bestT < 1.0) {
+          const minT = Math.min(1.0, 1.8 / totalLen);
+          bestT = Math.max(minT, bestT - 0.02);
+        }
+        outPos.set(target.x + dx * bestT, target.y + dy * bestT, target.z + dz * bestT);
+      },
     };
   }
 

@@ -664,7 +664,7 @@ body,
   pointer-events: none;
 }
 
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 900px) {
   #desktop-hint {
     display: none;
   }
@@ -956,6 +956,14 @@ body,
 
   #top-right-hud {
     right: max(10px, env(safe-area-inset-right, 10px));
+  }
+
+  #perf-overlay {
+    position: fixed;
+    top: max(142px, calc(env(safe-area-inset-top, 12px) + 130px));
+    left: max(10px, env(safe-area-inset-left, 10px));
+    min-width: 132px;
+    z-index: 31;
   }
 
   .hud-counters-row {
@@ -3355,4 +3363,191 @@ body.is-photo-mode #dialogue-card {
   margin-top: 3px;
   line-height: 1.3;
 }
+
+/* On-screen Pause Button (matches top-right HUD circle controls) */
+#pause-toggle {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--hud-bg);
+  border: 1px solid var(--hud-border);
+  color: #fff4d2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 14px rgba(15, 23, 30, 0.16);
+}
+
+/* Landscape phone layout fixes (e.g. 844×390) — zero overlaps, zero backdrop-filter */
+@media (max-height: 500px) {
+  #top-right-hud {
+    flex-direction: row;
+    align-items: center;
+    top: max(8px, env(safe-area-inset-top, 8px));
+    right: max(10px, env(safe-area-inset-right, 10px));
+    gap: 8px;
+  }
+
+  #perf-overlay {
+    position: fixed;
+    top: max(50px, calc(env(safe-area-inset-top, 8px) + 42px));
+    right: max(10px, env(safe-area-inset-right, 10px));
+    min-width: 152px;
+    padding: 5px 8px 6px;
+    gap: 3px;
+  }
+
+  .perf-metrics-grid {
+    grid-template-columns: auto auto auto auto;
+    gap: 1px 6px;
+    font-size: 9.5px;
+  }
+
+  .perf-copy-btn {
+    min-block-size: 26px;
+    padding: 2px 8px;
+    font-size: 10px;
+  }
+
+  #contextual-prompts {
+    right: max(188px, calc(env(safe-area-inset-right, 18px) + 172px));
+    bottom: max(16px, env(safe-area-inset-bottom, 16px));
+    align-items: flex-end;
+  }
+
+  #title-screen {
+    justify-content: center;
+    gap: 14px;
+    padding:
+      max(12px, env(safe-area-inset-top, 12px))
+      max(20px, env(safe-area-inset-right, 20px))
+      max(12px, env(safe-area-inset-bottom, 12px))
+      max(20px, env(safe-area-inset-left, 20px));
+  }
+
+  .title-hero {
+    margin-top: 0;
+  }
+
+  .title-crest {
+    font-size: 18px;
+    margin-bottom: 2px;
+  }
+
+  .title-wordmark {
+    font-size: clamp(28px, 4.8vw, 42px);
+    letter-spacing: 0.2em;
+    text-indent: 0.2em;
+  }
+
+  .title-tagline {
+    margin: 5px 0 0;
+    font-size: 10.5px;
+    letter-spacing: 0.22em;
+    text-indent: 0.22em;
+  }
+
+  .title-menu {
+    width: min(560px, 90vw);
+    flex-direction: row;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 0;
+  }
+
+  .title-btn {
+    flex: 1 1 0;
+    min-height: 48px;
+    padding: 8px 12px;
+    font-size: 13.5px;
+  }
+
+  .title-btn--primary {
+    min-height: 48px;
+    flex: 1.35 1 0;
+  }
+
+  .title-btn-main {
+    font-size: 14.5px;
+  }
+
+  .title-version {
+    position: fixed;
+    bottom: max(6px, env(safe-area-inset-bottom, 6px));
+    right: max(12px, env(safe-area-inset-right, 12px));
+    margin: 0;
+  }
+
+  #world-map-modal {
+    padding: 8px;
+  }
+
+  .map-panel {
+    width: auto;
+    max-width: min(680px, calc(100vw - 24px));
+    max-height: calc(100dvh - 16px);
+    padding: 10px 14px;
+    display: grid;
+    grid-template-columns: auto minmax(200px, 240px);
+    grid-template-rows: auto 1fr auto;
+    gap: 8px 14px;
+    align-items: start;
+    overflow: hidden;
+  }
+
+  #world-map-canvas {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    height: min(296px, calc(100dvh - 38px));
+    width: min(296px, calc(100dvh - 38px));
+    aspect-ratio: 1 / 1;
+  }
+
+  .map-header {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .map-legend {
+    grid-column: 2;
+    grid-row: 2;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 6px 10px;
+    align-content: start;
+  }
+
+  .map-footer {
+    grid-column: 2;
+    grid-row: 3;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .settings-panel,
+  .journal-panel,
+  .forge-panel,
+  .pause-panel {
+    max-height: calc(100dvh - 18px);
+    overflow-y: auto;
+  }
+
+  .pause-panel {
+    padding: 12px 16px;
+    gap: 6px;
+  }
+
+  .pause-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+}
+
 

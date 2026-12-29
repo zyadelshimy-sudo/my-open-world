@@ -74,9 +74,18 @@ export class OrbitCamera {
   private photoModeActive = false;
   private photoDistance = 7.8;
   private floorHeightProvider: ((x: number, z: number) => number) | null = null;
+  private cameraCollisionProvider:
+    | ((target: THREE.Vector3, desiredPos: THREE.Vector3, outPos: THREE.Vector3) => void)
+    | null = null;
 
   public setFloorHeightProvider(fn: ((x: number, z: number) => number) | null): void {
     this.floorHeightProvider = fn;
+  }
+
+  public setCameraCollisionProvider(
+    fn: ((target: THREE.Vector3, desiredPos: THREE.Vector3, outPos: THREE.Vector3) => void) | null
+  ): void {
+    this.cameraCollisionProvider = fn;
   }
 
   public applyLookDelta(dx: number, dy: number): void {
@@ -202,11 +211,47 @@ export class OrbitCamera {
    * Aligns camera behind a heading yaw (used when launching a Sky-Ring Glide Trial or Wind Elevator).
    */
   public alignBehindYaw(facingYaw: number, pitch = 0.16): void {
+    this.titleOrbitActive = false;
+    this.flyInActive = false;
+    this.beaconSweepActive = false;
+    this.victoryOrbitActive = false;
     const behind = facingYaw + Math.PI;
     this.targetYaw = behind;
     this.yaw = behind;
     this.targetPitch = clamp(pitch, this.minPitch, this.maxPitch);
     this.pitch = this.targetPitch;
+  }
+
+  /**
+   * Immediately snaps camera position and look target behind `facingYaw`, cancelling any active
+   * orbit/fly-in and applying terrain + chamber wall collision clamps (zero allocations).
+   */
+  public snapToTarget(
+    playerPos: THREE.Vector3,
+    camera: THREE.PerspectiveCamera,
+    facingYaw?: number,
+    pitch = 0.16
+  ): void {
+    if (facingYaw !== undefined) {
+      this.alignBehindYaw(facingYaw, pitch);
+    } else {
+      this.titleOrbitActive = false;
+      this.flyInActive = false;
+      this.beaconSweepActive = false;
+      this.victoryOrbitActive = false;
+    }
+    this.smoothedTarget.set(playerPos.x, playerPos.y + 1.55, playerPos.z);
+    this.currentDistance = this.baseDistance;
+    this.initialized = true;
+    this.computeStandardCameraPos(this.smoothedTarget, this.currentDistance, this.desiredPos);
+    if (this.cameraCollisionProvider) {
+      this.cameraCollisionProvider(this.smoothedTarget, this.desiredPos, this.desiredPos);
+    }
+    camera.position.copy(this.desiredPos);
+    this.lookTarget.set(this.smoothedTarget.x, this.smoothedTarget.y + 0.15, this.smoothedTarget.z);
+    this.currentCamLook.copy(this.lookTarget);
+    camera.lookAt(this.lookTarget);
+    camera.updateMatrixWorld(true);
   }
 
   /**
@@ -446,6 +491,9 @@ export class OrbitCamera {
     this.currentDistance = damp(this.currentDistance, desiredDist, 7, dt);
 
     this.computeStandardCameraPos(this.smoothedTarget, this.currentDistance, this.desiredPos);
+    if (this.cameraCollisionProvider) {
+      this.cameraCollisionProvider(this.smoothedTarget, this.desiredPos, this.desiredPos);
+    }
     camera.position.lerp(this.desiredPos, 1 - Math.exp(-18 * dt));
 
     let shakeX = 0;

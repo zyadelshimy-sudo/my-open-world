@@ -23,7 +23,7 @@ export interface FrostWaveDef {
 export const ENDLESS_FROST_FLOOR_Y = 20.0;
 export const ENDLESS_FROST_ARENA_RADIUS = 22.0;
 export const ENDLESS_FROST_PEDESTAL_RADIUS = 1.85;
-export const ENDLESS_FROST_EXIT_POS = { x: 0, z: 18.2 } as const;
+export const ENDLESS_FROST_EXIT_POS = { x: -8.2, z: 16.4 } as const;
 
 export const ENDLESS_FROST_PILLARS = [
   { x: -9.5, z: -9.5, radius: 1.65 },

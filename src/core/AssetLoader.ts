@@ -223,6 +223,8 @@ export function extractInstancedParts(
   return standaloneParts;
 }
 
+const SHARED_SKINNED_MATS = new Map<number, THREE.MeshStandardMaterial>();
+
 /**
  * Collapses all untextured solid-color `SkinnedMesh` submeshes sharing the exact same skeleton
  * (such as Quaternius `adventurer.glb`'s 17 primitives) into 1 single vertex-colored `SkinnedMesh`
@@ -236,7 +238,15 @@ export function mergeUntexturedSkinnedMeshes(
     frustumCulled: boolean;
     rimStrength?: number;
     tintColor?: (matName: string, color: THREE.Color) => void;
-    enhanceVertexColor?: (matName: string, x: number, y: number, z: number, color: THREE.Color) => void;
+    enhanceVertexColor?: (
+      matName: string,
+      x: number,
+      y: number,
+      z: number,
+      color: THREE.Color,
+      boneName: string,
+      meshName: string
+    ) => void;
     extraSkinnedParts?: SkinnedDetailPart[];
   }
 ): THREE.SkinnedMesh | null {
@@ -324,7 +334,26 @@ export function mergeUntexturedSkinnedMeshes(
         const prevR = tmpColor.r;
         const prevG = tmpColor.g;
         const prevB = tmpColor.b;
-        options.enhanceVertexColor(matName, vx * 100, vz * 100, -vy * 100, tmpColor);
+        // Dominant bone of this vertex (lets callers recolor sleeves vs legwear vs hands)
+        let domIdx = skinIdxAttr.getX(v);
+        let domW = skinWtAttr.getX(v);
+        for (let k = 1; k < 4; k++) {
+          const w = k === 1 ? skinWtAttr.getY(v) : k === 2 ? skinWtAttr.getZ(v) : skinWtAttr.getW(v);
+          if (w > domW) {
+            domW = w;
+            domIdx = k === 1 ? skinIdxAttr.getY(v) : k === 2 ? skinIdxAttr.getZ(v) : skinIdxAttr.getW(v);
+          }
+        }
+        const domBone = sm.skeleton.bones[domIdx];
+        options.enhanceVertexColor(
+          matName,
+          vx * 100,
+          vz * 100,
+          -vy * 100,
+          tmpColor,
+          domBone ? domBone.name.replace(/\./g, '') : '',
+          sm.name || ''
+        );
         colArr[p3] = tmpColor.r;
         colArr[p3 + 1] = tmpColor.g;
         colArr[p3 + 2] = tmpColor.b;
@@ -370,15 +399,21 @@ export function mergeUntexturedSkinnedMeshes(
   mergedGeom.computeBoundingBox();
   mergedGeom.computeBoundingSphere();
 
-  const sharedMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.78,
-    metalness: 0.0,
-    envMapIntensity: 0.45,
-  });
-  applyFresnelRim(sharedMat, options.rimStrength ?? 0.85);
-  sharedMat.needsUpdate = true;
+  // One shared vertex-colored skinned material for the explorer and every NPC (per rim strength)
+  const rimKey = options.rimStrength ?? 0.85;
+  let sharedMat = SHARED_SKINNED_MATS.get(rimKey);
+  if (!sharedMat) {
+    sharedMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.0,
+      envMapIntensity: 0.45,
+    });
+    applyFresnelRim(sharedMat, rimKey);
+    sharedMat.needsUpdate = true;
+    SHARED_SKINNED_MATS.set(rimKey, sharedMat);
+  }
 
   const mergedSkinned = new THREE.SkinnedMesh(mergedGeom, sharedMat);
   mergedSkinned.name = 'Adventurer_Merged';

@@ -1,0 +1,33 @@
+{
+  "performance": {
+    "calls": 49
+  },
+  "balanced": {
+    "calls": 51
+  },
+  "high": {
+    "calls": 54
+  },
+  "cinematic": {
+    "calls": 68
+  },
+  "audit": {
+    "bonesFound": 24,
+    "missingBones": [],
+    "skinnedDrawCalls": 2,
+    "playerSkinnedTriangles": 10405,
+    "playerTotalTriangles": 10861,
+    "activeAnimState": "idle",
+    "visibleWeapons": [
+      "blade",
+      "bow"
+    ],
+    "weaponParents": {
+      "blade": "ChestBack",
+      "bow": "ChestBack",
+      "staff": "ChestBack"
+    },
+    "hasExtraUalClips": true
+  },
+  "consoleErrors": []
+}

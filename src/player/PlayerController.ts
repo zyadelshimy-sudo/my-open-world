@@ -172,6 +172,9 @@ export class PlayerController {
     turnBank: number;
     deathTime: number;
     forceWeaponDrawn?: boolean;
+    combo?: number;
+    progress?: number;
+    grappleDir?: [number, number, number];
   } | null = null;
   private sprintDustToggle = false;
   private readonly animInput: CharacterAnimInput = createDefaultAnimInput();
@@ -1007,7 +1010,10 @@ export class PlayerController {
         this.showcaseOverride.bowCharge,
         this.showcaseOverride.turnBank,
         this.showcaseOverride.deathTime,
-        this.showcaseOverride.forceWeaponDrawn
+        this.showcaseOverride.forceWeaponDrawn,
+        this.showcaseOverride.combo,
+        this.showcaseOverride.progress,
+        this.showcaseOverride.grappleDir
       );
       return;
     }
@@ -1254,6 +1260,7 @@ export class PlayerController {
       ai.isDashing = false; ai.isSliding = false; ai.isClimbing = false; ai.isMantling = false;
       ai.climbPhase = 0; ai.isMounted = false; ai.isHoverBoosting = false; ai.isBridgeGrinding = false;
       ai.boardPitch = 0; ai.airSpinProgress = 0; ai.isGrappling = this.isGrappling; ai.wallRunSide = 0;
+      ai.grappleDirX = this.grappleTarget.x - this.position.x; ai.grappleDirY = this.grappleTarget.y - this.position.y; ai.grappleDirZ = this.grappleTarget.z - this.position.z;
       ai.isAttacking = false; ai.isDiveAttacking = false; ai.isBowDrawing = false;
       ai.bowChargeRatio = 0; ai.isHurtIframe = this.hurtIframeTimer > 0; ai.isDead = false;
       ai.turnBank = 0; ai.windStrength = windStrength; ai.elapsedTime = elapsedTime;

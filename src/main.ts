@@ -179,6 +179,7 @@ const input = new InputManager(canvas);
 const touchControls = new TouchControls(input);
 touchControls.syncWeaponState(player.activeWeapon, 0, FROST_WAVE_COOLDOWN, 0);
 const orbitCamera = new OrbitCamera();
+let debugCloseCam: { yaw: number; dist: number; height: number; lookH: number } | null = null;
 
 const compass = new Compass();
 const statsBadge = new StatsBadge();
@@ -1539,6 +1540,17 @@ engine.start((dt, elapsed) => {
     );
   }
 
+  // Verification-only close-up camera (set via __WINDCREST_DEBUG__.setCloseupCamera)
+  if (debugCloseCam) {
+    const a = player.getFacingYaw() + debugCloseCam.yaw;
+    engine.camera.position.set(
+      player.position.x + Math.sin(a) * debugCloseCam.dist,
+      player.position.y + debugCloseCam.height,
+      player.position.z + Math.cos(a) * debugCloseCam.dist
+    );
+    engine.camera.lookAt(player.position.x, player.position.y + debugCloseCam.lookH, player.position.z);
+  }
+
   // Feed Storm Guardian twilight storm tint & lightning sky flashes into DayNightCycle (zero PointLights)
   if (debugTimeLock !== null) {
     dayNight.timeOfDay = debugTimeLock;
@@ -1894,6 +1906,9 @@ engine.start((dt, elapsed) => {
 });
 
 (window as unknown as Record<string, unknown>).__WINDCREST_DEBUG__ = {
+  setCloseupCamera: (c: { yaw: number; dist: number; height: number; lookH: number } | null) => {
+    debugCloseCam = c;
+  },
   dismissTitle: () => {
     if (titleScreen.isActive()) {
       titleScreen.hide(true);
@@ -2142,9 +2157,14 @@ engine.start((dt, elapsed) => {
       deathTime?: number;
       forceWeaponDrawn?: boolean;
       grappleOffset?: [number, number, number];
+      combo?: number;
+      progress?: number;
     }
   ) => {
     player.showcaseOverride = {
+      combo: opts?.combo ?? 0,
+      progress: opts?.progress ?? 0.5,
+      grappleDir: [opts?.grappleOffset?.[0] ?? 4.8, opts?.grappleOffset?.[1] ?? 5.6, opts?.grappleOffset?.[2] ?? 0],
       state,
       weapon: opts?.weapon ?? 'blade',
       bowCharge: opts?.bowCharge ?? 0.85,
@@ -2166,7 +2186,10 @@ engine.start((dt, elapsed) => {
       player.showcaseOverride.bowCharge,
       player.showcaseOverride.turnBank,
       player.showcaseOverride.deathTime,
-      player.showcaseOverride.forceWeaponDrawn
+      player.showcaseOverride.forceWeaponDrawn,
+      player.showcaseOverride.combo,
+      player.showcaseOverride.progress,
+      player.showcaseOverride.grappleDir
     );
   },
   clearShowcasePose: () => {

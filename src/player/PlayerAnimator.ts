@@ -50,6 +50,10 @@ export interface CharacterAnimInput {
   turnBank: number;
   windStrength: number;
   elapsedTime: number;
+  /** World-space direction from the player toward the grapple anchor (grapple reach pose) */
+  grappleDirX: number;
+  grappleDirY: number;
+  grappleDirZ: number;
 }
 
 export function createDefaultAnimInput(): CharacterAnimInput {
@@ -79,6 +83,9 @@ export function createDefaultAnimInput(): CharacterAnimInput {
     turnBank: 0,
     windStrength: 1.0,
     elapsedTime: 0,
+    grappleDirX: 0,
+    grappleDirY: 0.6,
+    grappleDirZ: 0.8,
   };
 }
 

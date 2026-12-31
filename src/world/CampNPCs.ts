@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeUntexturedSkinnedMeshes, type SubMeshPart } from '../core/AssetLoader';
+import { recolorBodyVertex } from '../player/CharacterDetails';
 import { buildNpcDetailParts } from '../player/CharacterDetails';
 import { freezeStaticObject, mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerge';
 import { applyFresnelRim } from '../shaders/fresnelRim';
@@ -842,14 +843,19 @@ export class CampNPCs {
       hairHex: number;
       skinHex: number;
       bootHex: number;
+      sleeveHex: number;
+      legHex: number;
+      /** Build: horizontal (x/z) and vertical scale applied about the feet (grounded). */
+      widthScale: number;
+      heightScale: number;
       phaseOffset: number;
     }> = [
       // Warden Elowen: deep teal & gold armor, silver-blonde hair, fair warm skin
-      { id: 'elowen', primaryHex: 0x1b6d75, accentHex: 0xe6b84c, clothHex: 0xeae2ce, hairHex: 0xd9cbb3, skinHex: 0xefc096, bootHex: 0x453224, phaseOffset: 0.0 },
+      { id: 'elowen', primaryHex: 0x1b6d75, accentHex: 0xe6b84c, clothHex: 0xeae2ce, hairHex: 0xd9cbb3, skinHex: 0xefc096, bootHex: 0x3a281a, sleeveHex: 0x9a5a2e, legHex: 0x34343c, widthScale: 1.14, heightScale: 0.99, phaseOffset: 0.0 },
       // Scout Rowan: forest green & rust ranger gear, warm auburn hair, tanned skin
-      { id: 'rowan', primaryHex: 0x3b6e44, accentHex: 0xc85535, clothHex: 0xe5d8be, hairHex: 0x6e4128, skinHex: 0xdfa67a, bootHex: 0x563922, phaseOffset: 1.4 },
+      { id: 'rowan', primaryHex: 0x3b6e44, accentHex: 0xc85535, clothHex: 0xe5d8be, hairHex: 0x6e4128, skinHex: 0xdfa67a, bootHex: 0x4a2f1c, sleeveHex: 0xb08850, legHex: 0x3a4a2e, widthScale: 0.92, heightScale: 1.05, phaseOffset: 1.4 },
       // Archivist Sol: indigo & warm sandstone desert scholar robes, rich bronze skin
-      { id: 'sol', primaryHex: 0x2f3e75, accentHex: 0xd48548, clothHex: 0xf2dfc0, hairHex: 0x362720, skinHex: 0xcf9162, bootHex: 0x4f3526, phaseOffset: 2.7 },
+      { id: 'sol', primaryHex: 0x2f3e75, accentHex: 0xd48548, clothHex: 0xf2dfc0, hairHex: 0x362720, skinHex: 0xcf9162, bootHex: 0x4f3526, sleeveHex: 0xe8cf9c, legHex: 0xd6c59a, widthScale: 1.06, heightScale: 0.93, phaseOffset: 2.7 },
     ];
 
     for (const cfg of configs) {
@@ -861,7 +867,8 @@ export class CampNPCs {
       const size = new THREE.Vector3();
       bbox.getSize(size);
       const scale = size.y > 0.01 ? 1.88 / size.y : 1;
-      cloned.scale.setScalar(scale);
+      // Distinct builds (width x height) scaled about the feet so boots stay grounded
+      cloned.scale.set(scale * cfg.widthScale, scale * cfg.heightScale, scale * cfg.widthScale);
 
       cloned.updateMatrixWorld(true);
       const scaledBox = new THREE.Box3().setFromObject(cloned);
@@ -877,7 +884,9 @@ export class CampNPCs {
             color.setHex(cfg.primaryHex);
           } else if (name.includes('gold')) {
             color.setHex(cfg.accentHex);
-          } else if (name.includes('brown2') || name.includes('brown_02')) {
+          } else if (name.includes('brown2')) {
+            color.setHex(cfg.bootHex);
+          } else if (name.includes('brown_02')) {
             color.setHex(cfg.bootHex);
           } else if (name === 'brown') {
             // Built-in Adventurer_Head baked eyes/brows prim: blend to skin so custom sculpted eyes render cleanly
@@ -890,6 +899,15 @@ export class CampNPCs {
             color.setHex(cfg.clothHex);
           }
         },
+        enhanceVertexColor: (name, _x, _y, _z, color, bone) =>
+          recolorBodyVertex(name, bone, color, {
+            skin: cfg.skinHex,
+            sleeve: cfg.sleeveHex,
+            legwear: cfg.legHex,
+            sock: cfg.clothHex,
+            boot: cfg.bootHex,
+            shorts: cfg.bootHex,
+          }),
         extraSkinnedParts: buildNpcDetailParts(cfg.id),
       });
 

@@ -3,9 +3,10 @@ import { mergeStaticGeometries, type StaticGeomPart } from '../core/GeometryMerg
 import { mergeUntexturedSkinnedMeshes } from '../core/AssetLoader';
 import { applyFresnelRim } from '../shaders/fresnelRim';
 import { createWindCloak, type CloakUniforms } from '../shaders/cloakShader';
-import { buildPlayerDetailSkinnedMesh } from './CharacterDetails';
+import { buildPlayerDetailSkinnedMesh, recolorBodyVertex, PLAYER_BODY_PALETTE } from './CharacterDetails';
 import {
   bindRigBones,
+  normalizeBoneName,
   captureRestPose,
   copyRigPose,
   createEmptyRigBones,
@@ -66,6 +67,54 @@ function buildVertexColoredWeapon(
   for (let i = 0; i < prepared.length; i++) prepared[i].geometry.dispose();
   return merged;
 }
+
+interface FingerBone {
+  bone: THREE.Object3D;
+  rest: THREE.Quaternion;
+  seg: number; // 1..4 along the finger (thumb: 1..3)
+  thumb: boolean;
+  side: 0 | 1; // 0 = left hand, 1 = right hand
+}
+
+const _clamp01 = (t: number): number => (t < 0 ? 0 : t > 1 ? 1 : t);
+const _smooth = (t: number): number => {
+  const c = _clamp01(t);
+  return c * c * (3 - 2 * c);
+};
+const _lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
+
+/** Dev-time tuning hook (window.__TUNE__); returns `def` in production unless set. */
+function T(name: string, def: number): number {
+  const t = (globalThis as unknown as { __TUNE__?: Record<string, number> }).__TUNE__;
+  const v = t ? t[name] : undefined;
+  return v === undefined ? def : v;
+}
+
+// Right shoulder joint of the adventurer rig in modelContainer meters (arm reach is ~0.466m)
+const SHOULDER_R = { x: -0.12, y: 1.484, z: 0.062 };
+
+interface SwingKey {
+  ay: number; // arm yaw from shoulder (+ = toward character left)
+  ap: number; // arm pitch (+ = up)
+  reach: number;
+  yaw: number; // blade yaw
+  pitch: number; // blade pitch
+}
+interface SwingDef {
+  s: SwingKey;
+  e: SwingKey;
+  twistA: number;
+  twistB: number;
+  lean: number;
+  poleY: number;
+}
+const SWING_GUARD: SwingKey = { ay: 0.30, ap: -0.45, reach: 0.30, yaw: 0.0, pitch: 0.70 };
+/** Every combo hit is a real sword swing: diagonal slash, backhand sweep, overhead finisher. */
+const SWINGS: SwingDef[] = [
+  { s: { ay: -0.95, ap: 1.00, reach: 0.34, yaw: -0.50, pitch: 1.30 }, e: { ay: 0.60, ap: -0.55, reach: 0.44, yaw: 0.75, pitch: -0.35 }, twistA: -0.40, twistB: 0.55, lean: 0.10, poleY: -0.25 },
+  { s: { ay: 1.15, ap: -0.10, reach: 0.40, yaw: 1.20, pitch: 0.15 }, e: { ay: -1.05, ap: 0.05, reach: 0.44, yaw: -1.00, pitch: 0.05 }, twistA: 0.50, twistB: -0.60, lean: 0.04, poleY: -0.15 },
+  { s: { ay: -0.10, ap: 1.40, reach: 0.30, yaw: 0.0, pitch: 1.45 }, e: { ay: 0.10, ap: -0.80, reach: 0.45, yaw: 0.0, pitch: -0.55 }, twistA: -0.10, twistB: 0.12, lean: 0.34, poleY: 0.30 },
+];
 
 function createSlashArcGeometry(): THREE.BufferGeometry {
   const segs = 16;
@@ -238,7 +287,33 @@ export class CharacterMesh {
   private readonly wristLSocket = new THREE.Group();
   private readonly chestBackSocket = new THREE.Group();
   private readonly chestCloakSocket = new THREE.Group();
+  private readonly gripRSocket = new THREE.Group();
+  private readonly gripLSocket = new THREE.Group();
   private readonly poseSolver = new ProceduralPoseSolver();
+
+  // Finger bones (the rig has full hands) for closing weapon grips
+  private readonly fingers: FingerBone[] = [];
+  private curlL = 0;
+  private curlR = 0;
+  private curlTargetL = 0;
+  private curlTargetR = 0;
+  private frameDt = 1 / 60;
+  private weaponInHand = false;
+  private armedBlend = 0;
+  private slashTotal = 0.3;
+
+  // Real bow rig: animated string + nocked arrow (single dynamic mesh, drawn only with the bow)
+  private bowRigMesh!: THREE.Mesh;
+  private bowRigPos!: Float32Array;
+  private bowPull = 0;
+  private lastBowPull = 0;
+  private bowReleaseTotal = 0.25;
+  private readonly tmpV1 = new THREE.Vector3();
+  private readonly tmpV2 = new THREE.Vector3();
+  private readonly tmpV3 = new THREE.Vector3();
+  private readonly tmpQ1 = new THREE.Quaternion();
+  private static readonly BOW_REST_NOCK = -0.38; // bow-local z of the undrawn string nock
+  private static readonly BOW_ARROW_X = 0.03;
 
   // Squash & stretch spring (landing squash & jump stretch, zero input delay)
   private squashY = 1.0;
@@ -417,7 +492,7 @@ export class CharacterMesh {
 
     // --- 1. Wind Blade (grip center baked at (0,0,0), blade points along +Y, length ~1.04m) ---
     const bladeTipG = new THREE.OctahedronGeometry(0.11, 0);
-    bladeTipG.scale(0.36, 4.9, 1.05);
+    bladeTipG.scale(0.95, 4.9, 0.34);
     const guardG = new THREE.BoxGeometry(0.30, 0.058, 0.085);
     const guardTrimG = new THREE.OctahedronGeometry(0.048, 0);
     const hiltG = new THREE.CylinderGeometry(0.028, 0.024, 0.24, 6);
@@ -425,7 +500,7 @@ export class CharacterMesh {
     const mergedBlade = buildVertexColoredWeapon([
       { geometry: bladeTipG, matrix: bake(0, 0.56, 0), colorHex: 0xaefeff },
       { geometry: guardG, matrix: bake(0, 0.11, 0), colorHex: 0xdca845 },
-      { geometry: guardTrimG, matrix: bake(0, 0.11, 0.048, 0, 0, 0, 0.9, 1.2, 0.5), colorHex: 0x45f8eb },
+      { geometry: guardTrimG, matrix: bake(0, 0.11, 0.04, 0, 0, 0, 0.9, 1.2, 0.5), colorHex: 0x45f8eb },
       { geometry: hiltG, matrix: bake(0, -0.02, 0), colorHex: 0x4e3220 },
       { geometry: pommelG, matrix: bake(0, -0.15, 0), colorHex: 0xdca845 },
     ]);
@@ -456,8 +531,9 @@ export class CharacterMesh {
       { geometry: bowTipG, matrix: bake(0, 0.50, -0.36, -0.9, 0, 0), colorHex: 0xdca03a },
       { geometry: bowTipG, matrix: bake(0, -0.50, -0.36, 0.9, 0, 3.14), colorHex: 0xdca03a },
       { geometry: bowGripG, matrix: bake(0, 0, 0.04), colorHex: 0x56341f },
-      { geometry: bowStringG, matrix: bake(0, 0, -0.34), colorHex: 0xfff5cb },
     ]);
+    // Center the grip cylinder on the bow origin so it sits exactly in the palm
+    mergedBow.translate(0, 0, -0.04);
     bowArcG.dispose(); bowTipG.dispose(); bowGripG.dispose(); bowStringG.dispose();
 
     this.sunBowMat = new THREE.MeshStandardMaterial({
@@ -482,9 +558,10 @@ export class CharacterMesh {
       toneMapped: false,
     });
     this.bowChargeOrb = new THREE.Mesh(chargeOrbG, chargeOrbMat);
-    this.bowChargeOrb.position.set(0, 0.02, -0.34);
+    this.bowChargeOrb.position.set(CharacterMesh.BOW_ARROW_X, 0, CharacterMesh.BOW_REST_NOCK);
     this.bowChargeOrb.visible = false;
     this.sunBowMesh.add(this.bowChargeOrb);
+    this.buildBowRig();
 
     // --- 3. Frost Staff (grip center baked at (0,0,0), crystal crown at +Y=0.88, shaft spans -0.56..+0.78) ---
     const staffShaftG = new THREE.CylinderGeometry(0.03, 0.026, 1.32, 6);
@@ -764,13 +841,15 @@ export class CharacterMesh {
       receiveShadow: true,
       frustumCulled: false,
       rimStrength: 0.85,
+      enhanceVertexColor: (name, _x, _y, _z, color, bone) => recolorBodyVertex(name, bone, color, PLAYER_BODY_PALETTE),
       tintColor: (name, color) => {
         if (name.includes('lightgreen')) color.setHex(0x286b66); // deep emerald-teal explorer tunic
         else if (name.includes('green')) color.setHex(0x1f4f4c);
         else if (name.includes('hair')) color.setHex(0x472d1e);
-        else if (name.includes('skin')) color.setHex(0xf0bc90);
-        else if (name === 'brown') color.setHex(0xf0bc90); // erase baked double eyes/brows prim on Head
-        else if (name.includes('brown2') || name.includes('brown_02')) color.setHex(0x5b3b24);
+        else if (name.includes('skin')) color.setHex(PLAYER_BODY_PALETTE.skin);
+        else if (name === 'brown') color.setHex(PLAYER_BODY_PALETTE.skin); // erase baked double eyes/brows prim on Head
+        else if (name.includes('brown2')) color.setHex(PLAYER_BODY_PALETTE.boot);
+        else if (name.includes('brown_02')) color.setHex(PLAYER_BODY_PALETTE.shorts);
         else if (name.includes('gold')) color.setHex(0xdcb050);
         else if (name.includes('white')) color.setHex(0xefe6d5);
       },
@@ -913,6 +992,21 @@ export class CharacterMesh {
     attachNormalizedSocket(this.bones.wristL, this.wristLSocket);
     attachNormalizedSocket(this.bones.chest, this.chestBackSocket);
     attachNormalizedSocket(this.bones.chest, this.chestCloakSocket);
+    this.wristRSocket.add(this.gripRSocket);
+    this.wristLSocket.add(this.gripLSocket);
+
+    // Collect finger bones (Index/Middle/Ring/Pinky 1..4, Thumb 1..3) and remember their neutral rest pose
+    scene.traverse((obj) => {
+      const m = /^(Index|Middle|Ring|Pinky|Thumb)([1-4])([LR])$/.exec(normalizeBoneName(obj.name));
+      if (!m) return;
+      this.fingers.push({
+        bone: obj,
+        rest: obj.quaternion.clone(),
+        seg: Number(m[2]),
+        thumb: m[1] === 'Thumb',
+        side: m[3] === 'L' ? 0 : 1,
+      });
+    });
 
     // Pin narrower mid-thigh cape straight onto Chest upper-back socket so it moves with rolls/climbs/death
     if (this.bones.chest) {
@@ -961,8 +1055,9 @@ export class CharacterMesh {
   }
 
   /**
-   * Places active weapon in hand (drawn/combat) or stowed cleanly across upper back (`chestBackSocket`).
-   * Inactive weapons stay visibly stowed on the back except while gliding (prevents clipping the overhead wing frame).
+   * Places the active weapon in the palm (grip socket at the hand centre, fingers curl around it)
+   * while drawn/in combat. All weapons are strapped flat to the upper back harness otherwise
+   * (vertical, side by side, never crossing or rising above the shoulders); hidden only while gliding.
    */
   private syncWeaponPlacement(isGliding: boolean): void {
     const drawInHand =
@@ -972,52 +1067,62 @@ export class CharacterMesh {
       this.animTimers.staffCastTimer > 0 ||
       this.currentState === 'bow_draw' ||
       this.currentState === 'melee_dive';
+    this.weaponInHand = drawInHand;
 
     const showBack = !isGliding && this.currentState !== 'glide';
 
     if (this.isLoaded && this.bones.wristR && this.bones.wristL && this.bones.chest) {
-      // Wind Blade: drawn in right palm (blade points out thumb/forward edge = -X of WristR -> rotZ +PI/2)
+      // Grip frames: weapon +Y (handle axis) lies across the palm (wrist X axis), centre of the palm.
+      this.gripRSocket.position.set(T('gR_x', 0.0), T('gR_y', 0.055), T('gR_z', 0.035));
+      this.gripRSocket.rotation.set(0, 0, Math.PI * 0.5); // weapon +Y -> wristR -X (thumb edge), guard -> fingers
+      this.gripLSocket.position.set(T('gL_x', 0.0), T('gL_y', 0.055), T('gL_z', 0.035));
+      this.gripLSocket.rotation.set(-Math.PI * 0.5, 0.0, -Math.PI * 0.5); // bow +Y -> wristL +X (thumb up), belly -> +Y
+
+      // Wind Blade (right hand)
       if (drawInHand && this.activeWeapon === 'blade') {
-        if (this.windBladeMesh.parent !== this.wristRSocket) this.wristRSocket.add(this.windBladeMesh);
-        this.windBladeMesh.position.set(-0.02, 0.06, -0.02);
-        this.windBladeMesh.rotation.set(0.08, 0.0, Math.PI * 0.5);
+        if (this.windBladeMesh.parent !== this.gripRSocket) this.gripRSocket.add(this.windBladeMesh);
+        this.windBladeMesh.position.set(0, T('blade_off', 0.03), 0);
+        this.windBladeMesh.rotation.set(0, 0, 0);
         this.windBladeMesh.scale.setScalar(1.0);
         this.windBladeMesh.visible = true;
       } else {
         if (this.windBladeMesh.parent !== this.chestBackSocket) this.chestBackSocket.add(this.windBladeMesh);
-        this.windBladeMesh.position.set(0.06, -0.04, -0.235);
-        this.windBladeMesh.rotation.set(0.08, 0.0, 0.78);
-        this.windBladeMesh.scale.setScalar(0.84);
+        // Hilt up beside the right shoulder strap, blade running down the right side of the back
+        this.windBladeMesh.position.set(-0.150, 0.045, -0.322);
+        this.windBladeMesh.rotation.set(0, 0, Math.PI + 0.07);
+        this.windBladeMesh.scale.setScalar(0.62);
         this.windBladeMesh.visible = showBack;
       }
 
-      // Sun Bow: drawn upright in LEFT hand (rotX=-PI/2, rotZ=-PI/2 maps bow +Y->WristL +X up, bow +Z->WristL +Y forward)
+      // Sun Bow (LEFT hand)
       if (drawInHand && this.activeWeapon === 'bow') {
-        if (this.sunBowMesh.parent !== this.wristLSocket) this.wristLSocket.add(this.sunBowMesh);
-        this.sunBowMesh.position.set(0.0, 0.06, 0.0);
-        this.sunBowMesh.rotation.set(-Math.PI * 0.5, 0.0, -Math.PI * 0.5);
+        if (this.sunBowMesh.parent !== this.gripLSocket) this.gripLSocket.add(this.sunBowMesh);
+        this.sunBowMesh.position.set(0, 0, 0);
+        this.sunBowMesh.rotation.set(0, 0, 0);
         this.sunBowMesh.scale.setScalar(0.78);
         this.sunBowMesh.visible = true;
       } else {
         if (this.sunBowMesh.parent !== this.chestBackSocket) this.chestBackSocket.add(this.sunBowMesh);
-        this.sunBowMesh.position.set(-0.08, -0.02, -0.255);
-        this.sunBowMesh.rotation.set(0.0, Math.PI * 0.5, 0.55);
-        this.sunBowMesh.scale.setScalar(0.62);
+        // Lying on its side against the back: limbs vertical, belly sideways (flat, no depth sticking out)
+        this.sunBowMesh.position.set(0.0, -0.20, -0.318);
+        this.sunBowMesh.rotation.set(0, Math.PI * 0.5, 0);
+        this.sunBowMesh.scale.setScalar(0.5);
         this.sunBowMesh.visible = showBack;
       }
 
-      // Frost Staff: drawn in right palm (rotZ=+PI/2 maps staff +Y onto WristR -X thumb edge)
+      // Frost Staff (right hand)
       if (drawInHand && this.activeWeapon === 'staff') {
-        if (this.frostStaffMesh.parent !== this.wristRSocket) this.wristRSocket.add(this.frostStaffMesh);
-        this.frostStaffMesh.position.set(0.0, 0.06, 0.0);
-        this.frostStaffMesh.rotation.set(0.0, 0.0, Math.PI * 0.5);
+        if (this.frostStaffMesh.parent !== this.gripRSocket) this.gripRSocket.add(this.frostStaffMesh);
+        this.frostStaffMesh.position.set(0, 0, 0);
+        this.frostStaffMesh.rotation.set(0, 0, 0);
         this.frostStaffMesh.scale.setScalar(0.92);
         this.frostStaffMesh.visible = true;
       } else {
         if (this.frostStaffMesh.parent !== this.chestBackSocket) this.chestBackSocket.add(this.frostStaffMesh);
-        this.frostStaffMesh.position.set(0.12, -0.08, -0.255);
-        this.frostStaffMesh.rotation.set(0.06, 0.0, -0.52);
-        this.frostStaffMesh.scale.setScalar(0.80);
+        // Left side of the back, crystal head stops at shoulder height (never floats by the head)
+        this.frostStaffMesh.position.set(0.150, -0.58, -0.322);
+        this.frostStaffMesh.rotation.set(0, 0, -0.07);
+        this.frostStaffMesh.scale.setScalar(0.62);
         this.frostStaffMesh.visible = showBack && this.activeWeapon === 'staff';
       }
     } else {
@@ -1030,6 +1135,293 @@ export class CharacterMesh {
     if (!drawInHand || this.activeWeapon !== 'bow') {
       this.bowChargeOrb.visible = false;
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Hands: finger curl, armed stances, sword swings, real bow draw / hold / release, grapple reach
+  // ---------------------------------------------------------------------------------------------
+
+  /** Builds the dynamic string + nocked arrow mesh (one extra draw call only while the bow is visible). */
+  private buildBowRig(): void {
+    const quads = 4 /* string: 2 segments x 2 crossed quads */ + 2 /* shaft */ + 2 /* fletching */;
+    const headVerts = 5;
+    const vCount = quads * 4 + headVerts;
+    this.bowRigPos = new Float32Array(vCount * 3);
+    const col = new Float32Array(vCount * 3);
+    const idx: number[] = [];
+    const c = new THREE.Color();
+    const setCol = (v0: number, n: number, hex: number): void => {
+      c.setHex(hex);
+      for (let i = 0; i < n; i++) {
+        col[(v0 + i) * 3] = c.r;
+        col[(v0 + i) * 3 + 1] = c.g;
+        col[(v0 + i) * 3 + 2] = c.b;
+      }
+    };
+    for (let q = 0; q < quads; q++) {
+      const v = q * 4;
+      idx.push(v, v + 1, v + 2, v, v + 2, v + 3);
+      setCol(v, 4, q < 4 ? 0xfff2c4 : q < 6 ? 0xdcc489 : 0xd23a2e);
+    }
+    const h = quads * 4;
+    idx.push(h, h + 1, h + 2, h, h + 2, h + 3, h, h + 3, h + 4, h, h + 4, h + 1);
+    setCol(h, 5, 0xe8f2f4);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.bowRigPos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setIndex(idx);
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    this.bowRigMesh = new THREE.Mesh(g, mat);
+    this.bowRigMesh.frustumCulled = false;
+    this.bowRigMesh.castShadow = false;
+    this.sunBowMesh.add(this.bowRigMesh);
+    this.refreshBowRig(0, false);
+  }
+
+  /** Rewrites the string V and arrow vertices in bow-local space. `pull` = extra nock travel (bow-local). */
+  private refreshBowRig(pull: number, arrowOn: boolean): void {
+    const P = this.bowRigPos;
+    const nz = CharacterMesh.BOW_REST_NOCK - pull;
+    const ax = CharacterMesh.BOW_ARROW_X;
+    const tipZ = -0.40;
+    const W = 0.0055;
+    let v = 0;
+    // quad from a to b with half-width vector w
+    const quad = (
+      ax_: number, ay_: number, az_: number,
+      bx: number, by: number, bz: number,
+      wx: number, wy: number, wz: number
+    ): void => {
+      const o = v * 3;
+      P[o] = ax_ - wx; P[o + 1] = ay_ - wy; P[o + 2] = az_ - wz;
+      P[o + 3] = ax_ + wx; P[o + 4] = ay_ + wy; P[o + 5] = az_ + wz;
+      P[o + 6] = bx + wx; P[o + 7] = by + wy; P[o + 8] = bz + wz;
+      P[o + 9] = bx - wx; P[o + 10] = by - wy; P[o + 11] = bz - wz;
+      v += 4;
+    };
+    // String: tip(top) -> nock -> tip(bottom), flat ribbon facing both X and Z
+    quad(0, 0.50, tipZ, ax, 0, nz, W, 0, 0);
+    quad(0, 0.50, tipZ, ax, 0, nz, 0, 0, W);
+    quad(ax, 0, nz, 0, -0.50, tipZ, W, 0, 0);
+    quad(ax, 0, nz, 0, -0.50, tipZ, 0, 0, W);
+    if (arrowOn) {
+      const shaftTip = 0.2;
+      quad(ax, 0, nz, ax, 0, shaftTip, 0.006, 0, 0);
+      quad(ax, 0, nz, ax, 0, shaftTip, 0, 0.006, 0);
+      quad(ax, 0, nz + 0.01, ax, 0, nz + 0.085, 0.028, 0, 0);
+      quad(ax, 0, nz + 0.01, ax, 0, nz + 0.085, 0, 0.028, 0);
+      const o = v * 3;
+      const hz = shaftTip + 0.075;
+      P[o] = ax; P[o + 1] = 0; P[o + 2] = hz;
+      P[o + 3] = ax - 0.015; P[o + 4] = 0; P[o + 5] = shaftTip;
+      P[o + 6] = ax; P[o + 7] = 0.015; P[o + 8] = shaftTip;
+      P[o + 9] = ax + 0.015; P[o + 10] = 0; P[o + 11] = shaftTip;
+      P[o + 12] = ax; P[o + 13] = -0.015; P[o + 14] = shaftTip;
+    } else {
+      for (let i = v * 3; i < P.length; i++) P[i] = 0;
+    }
+    (this.bowRigMesh.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    this.bowChargeOrb.position.set(ax, 0, nz);
+  }
+
+  /** Curl all fingers of one hand around a weapon grip (0 = neutral, 1 = closed fist). */
+  private applyFingerCurl(): void {
+    const k = 1 - Math.exp(-22 * this.frameDt);
+    const prevL = this.curlL;
+    const prevR = this.curlR;
+    this.curlL += (this.curlTargetL - this.curlL) * k;
+    this.curlR += (this.curlTargetR - this.curlR) * k;
+    const sgn = T('curlSign', 1);
+    const tSgn = T('thumbSign', 1);
+    for (let i = 0; i < this.fingers.length; i++) {
+      const f = this.fingers[i];
+      const curl = f.side === 0 ? this.curlL : this.curlR;
+      const prev = f.side === 0 ? prevL : prevR;
+      if (curl < 0.004 && prev < 0.004) continue;
+      if (curl < 0.004) {
+        f.bone.quaternion.copy(f.rest);
+        continue;
+      }
+      if (f.thumb) {
+        const ang = (f.seg === 1 ? T('th1', 0.45) : f.seg === 2 ? T('th2', 0.75) : T('th3', 0.6)) * curl * tSgn;
+        this.tmpV1.set(0, 0, 1);
+        this.tmpQ1.setFromAxisAngle(this.tmpV1, ang * (f.side === 0 ? 1 : -1));
+      } else {
+        const ang = (f.seg === 1 ? T('f1', 0.35) : f.seg === 2 ? T('f2', 1.25) : f.seg === 3 ? T('f3', 1.3) : T('f4', 0.8)) * curl * sgn;
+        this.tmpV1.set(1, 0, 0);
+        this.tmpQ1.setFromAxisAngle(this.tmpV1, ang);
+      }
+      f.bone.quaternion.copy(f.rest).multiply(this.tmpQ1);
+    }
+  }
+
+  /** Orients wristR so the weapon (wrist -X) points along (dx,dy,dz); fingers point "down" relative to the blade. */
+  private aimWeaponR(dx: number, dy: number, dz: number, w = 0.96): void {
+    const d = this.tmpV2.set(dx, dy, dz).normalize();
+    const f = this.tmpV3.set(0, -1, 0);
+    f.addScaledVector(d, -f.dot(d));
+    if (f.lengthSq() < 1e-3) f.set(0, 0, 1).addScaledVector(d, -d.z);
+    f.normalize();
+    this.poseSolver.orientBoneBasis(this.bones.wristR, this.modelContainer, -d.x, -d.y, -d.z, f.x, f.y, f.z, w);
+  }
+
+  /** Right-arm IK to `shoulder + R * (arm yaw/pitch)` with elbow pole outward and back. */
+  private reachArmR(ay: number, ap: number, reach: number, poleY: number, w = 0.96): void {
+    const cp = Math.cos(ap);
+    const tx = SHOULDER_R.x + Math.sin(ay) * cp * reach;
+    const ty = SHOULDER_R.y + Math.sin(ap) * reach;
+    const tz = SHOULDER_R.z + Math.cos(ay) * cp * reach;
+    this.poseSolver.solveTwoBoneIK(
+      this.bones.upperArmR, this.bones.lowerArmR, this.bones.wristR, this.modelContainer,
+      tx, ty, tz,
+      SHOULDER_R.x - 0.42, SHOULDER_R.y + poleY, SHOULDER_R.z - 0.22,
+      w
+    );
+  }
+
+  /** Real sword swing for combo hits 0/1/2 (windup -> fast strike -> follow-through), driven by slash progress. */
+  private poseSwordSwing(): void {
+    const b = this.bones;
+    const mc = this.modelContainer;
+    const ps = this.poseSolver;
+    const step = Math.max(0, Math.min(2, this.slashComboStep));
+    const sw = SWINGS[step];
+    const p = _clamp01(1 - this.animTimers.slashTimer / Math.max(0.05, this.slashTotal));
+    let ay: number, ap: number, rc: number, yaw: number, pitch: number, tw: number;
+    const g = SWING_GUARD;
+    if (p < 0.22) {
+      const u = _smooth(p / 0.22); // windup from guard
+      ay = _lerp(g.ay, sw.s.ay, u); ap = _lerp(g.ap, sw.s.ap, u); rc = _lerp(g.reach, sw.s.reach, u);
+      yaw = _lerp(g.yaw, sw.s.yaw, u); pitch = _lerp(g.pitch, sw.s.pitch, u); tw = _lerp(0, sw.twistA, u);
+    } else if (p < 0.6) {
+      const t = (p - 0.22) / 0.38;
+      const u = t * t * (1.6 - 0.6 * t); // accelerating strike
+      ay = _lerp(sw.s.ay, sw.e.ay, u); ap = _lerp(sw.s.ap, sw.e.ap, u); rc = _lerp(sw.s.reach, sw.e.reach, u);
+      yaw = _lerp(sw.s.yaw, sw.e.yaw, u); pitch = _lerp(sw.s.pitch, sw.e.pitch, u); tw = _lerp(sw.twistA, sw.twistB, u);
+    } else {
+      const u = _smooth((p - 0.6) / 0.4) * 0.6; // follow-through, partly back to guard
+      ay = _lerp(sw.e.ay, g.ay, u); ap = _lerp(sw.e.ap, g.ap, u); rc = _lerp(sw.e.reach, g.reach, u);
+      yaw = _lerp(sw.e.yaw, g.yaw, u); pitch = _lerp(sw.e.pitch, g.pitch, u); tw = _lerp(sw.twistB, 0, u);
+    }
+    ps.rotateBoneInModelSpace(b.torso, mc, sw.lean * 0.4 * Math.sin(p * Math.PI), tw * 0.45, 0, 0.9);
+    ps.rotateBoneInModelSpace(b.chest, mc, sw.lean * 0.6 * Math.sin(p * Math.PI), tw * 0.55, 0, 0.9);
+    this.reachArmR(ay, ap, rc, sw.poleY);
+    const cp = Math.cos(pitch);
+    this.aimWeaponR(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
+    // Balance arm swings opposite the blade
+    ps.aimBone(b.upperArmL, mc, 0.55 - Math.sin(tw) * 0.6, -0.35, 0.45 + Math.sin(tw) * 0.5, 0.7);
+    ps.aimBone(b.lowerArmL, mc, 0.45, -0.55, 0.55, 0.7);
+    this.curlTargetR = 1;
+  }
+
+  /** Holds the drawn weapon steadily in its hand during idle / locomotion / jumps. */
+  private poseArmedHold(state: PlayerAnimState, w: number): void {
+    const b = this.bones;
+    const mc = this.modelContainer;
+    const ps = this.poseSolver;
+    if (this.activeWeapon === 'bow') {
+      ps.solveTwoBoneIK(b.upperArmL, b.lowerArmL, b.wristL, mc, 0.24, 1.10, 0.36, 0.46, 0.98, 0.10, 0.96 * w);
+      ps.orientBoneBasis(b.wristL, mc, 0, 1, 0, 0.15, 0.0, 0.99, 0.96 * w);
+      this.curlTargetL = 1;
+    } else if (this.activeWeapon === 'staff') {
+      ps.solveTwoBoneIK(b.upperArmR, b.lowerArmR, b.wristR, mc, -0.26, 1.06, 0.24, -0.46, 0.98, 0.0, 0.96 * w);
+      this.aimWeaponR(0.0, 1.0, 0.18, 0.96 * w);
+      this.curlTargetR = 1;
+    } else {
+      const g = SWING_GUARD;
+      this.reachArmR(g.ay, g.ap, g.reach, -0.2, 0.96 * w);
+      const cp = Math.cos(g.pitch);
+      this.aimWeaponR(Math.sin(g.yaw) * cp, Math.sin(g.pitch), Math.cos(g.yaw) * cp, 0.96 * w);
+      this.curlTargetR = 1;
+    }
+    void state;
+  }
+
+  /** Bow: stance (aim line), nocked-arrow draw, full-draw hold with tremble, release snap with string vibration. */
+  private poseBow(state: PlayerAnimState, input: CharacterAnimInput): void {
+    const b = this.bones;
+    const mc = this.modelContainer;
+    const ps = this.poseSolver;
+    const releasing = state === 'bow_release';
+    const ratio = releasing ? 0 : Math.max(0.0, Math.min(1.0, input.bowChargeRatio));
+    const target = releasing ? this.lastBowPull : Math.max(0.12, ratio);
+    if (!releasing) {
+      this.bowPull += (target - this.bowPull) * (1 - Math.exp(-24 * this.frameDt));
+      this.lastBowPull = this.bowPull;
+    }
+    const rel = releasing ? _clamp01(1 - this.animTimers.bowReleaseTimer / Math.max(0.05, this.bowReleaseTotal)) : 0;
+    // String: held at full draw (with slight tremble), then snaps forward and vibrates out
+    const tremble = !releasing && ratio > 0.9 ? Math.sin(input.elapsedTime * 38) * 0.004 : 0;
+    const drawAmt = releasing ? this.lastBowPull * Math.max(0, 1 - rel * 7) * Math.cos(rel * 70) * (1 - rel) : this.bowPull;
+    const pullLocal = 0.20 * drawAmt + tremble;
+
+    // Archer stance (container yawed -0.42 in updateAnimation): torso + head turned down the aim line
+    ps.rotateBoneInModelSpace(b.torso, mc, 0.02, -0.10, 0, 0.8);
+    ps.rotateBoneInModelSpace(b.chest, mc, 0.02, -0.12, 0, 0.85);
+    ps.rotateBoneInModelSpace(b.head, mc, 0.02, 0.44, 0, 0.92);
+
+    // Bow arm: straight out along the aim line, bow upright in the palm
+    ps.solveTwoBoneIK(b.upperArmL, b.lowerArmL, b.wristL, mc, T('bow_gx', 0.135), T('bow_gy', 1.58), T('bow_gz', 0.53), 0.46, 1.42, 0.22, 0.97);
+    ps.orientBoneBasis(b.wristL, mc, 0, 1, 0, 0.41, 0, 0.91, 0.98);
+    this.curlTargetL = 1;
+
+    // Nock position in model space follows the string; the draw hand rides the string
+    this.sunBowMesh.updateWorldMatrix(true, false);
+    this.refreshBowRig(pullLocal, !releasing || rel < 0.04);
+    this.tmpV1.set(CharacterMesh.BOW_ARROW_X, 0, CharacterMesh.BOW_REST_NOCK - pullLocal);
+    this.sunBowMesh.localToWorld(this.tmpV1);
+    mc.worldToLocal(this.tmpV1);
+    // wrist sits ~0.065m behind the nock along the draw line (0.41,0,0.91 aim line)
+    let hx = this.tmpV1.x - 0.41 * 0.065;
+    let hy = this.tmpV1.y - 0.01;
+    let hz = this.tmpV1.z - 0.91 * 0.065;
+    if (releasing) {
+      const back = Math.sin(Math.min(1, rel * 3.0) * Math.PI * 0.5) * 0.16;
+      hx -= 0.41 * back * 0.6 + 0.06 * back;
+      hy += 0.03 * back;
+      hz -= 0.91 * back * 0.6;
+    }
+    ps.solveTwoBoneIK(b.upperArmR, b.lowerArmR, b.wristR, mc, hx, hy, hz, -0.36, 1.66, -0.28, 0.97);
+    // draw hand: fingers hook the string at draw, open on release
+    this.curlTargetR = releasing ? Math.max(0, 0.6 - rel * 4) : 0.65;
+    ps.orientBoneBasis(b.wristR, mc, 0.2, -0.9, -0.4, 0.41, 0.0, 0.91, 0.85);
+    this.bowChargeOrb.visible = !releasing && ratio > 0.55;
+  }
+
+  /** Grapple reach: arm stretched toward the anchor, fist on the launcher, body streamlined, legs trailing. */
+  private poseGrapple(input: CharacterAnimInput): void {
+    const b = this.bones;
+    const mc = this.modelContainer;
+    const ps = this.poseSolver;
+    // world dir -> modelContainer space
+    mc.updateMatrixWorld(true);
+    mc.getWorldQuaternion(this.tmpQ1).invert();
+    const d = this.tmpV1.set(input.grappleDirX, input.grappleDirY, input.grappleDirZ);
+    if (d.lengthSq() < 1e-4) d.set(0, 0.6, 0.8);
+    d.normalize().applyQuaternion(this.tmpQ1);
+    if (d.y < 0.15) d.y = 0.15;
+    d.normalize();
+    // Right arm straight out toward the anchor (reach 0.44m of the 0.466m arm)
+    ps.solveTwoBoneIK(
+      b.upperArmR, b.lowerArmR, b.wristR, mc,
+      SHOULDER_R.x + d.x * 0.44, SHOULDER_R.y + d.y * 0.44, SHOULDER_R.z + d.z * 0.44,
+      SHOULDER_R.x - 0.45, SHOULDER_R.y - 0.2, SHOULDER_R.z - 0.3, 0.97
+    );
+    ps.orientBoneBasis(b.wristR, mc, -d.x, -d.y, -d.z, 0, -1, 0.0, 0.9);
+    this.curlTargetR = 1;
+    // Left arm thrown back for balance, bent
+    ps.aimBone(b.upperArmL, mc, 0.62, -0.28, -0.72, 0.9);
+    ps.aimBone(b.lowerArmL, mc, 0.30, -0.62, -0.72, 0.85);
+    this.curlTargetL = 0.5;
+    // Body stretches toward the anchor
+    ps.rotateBoneInModelSpace(b.chest, mc, 0.10, 0, 0, 0.8);
+    ps.rotateBoneInModelSpace(b.head, mc, -0.22, 0, 0, 0.8);
+    // Legs trail behind, knees bent, toes pointed
+    ps.aimBone(b.upperLegL, mc, 0.10, -0.62, -0.78, 0.92);
+    ps.aimBone(b.lowerLegL, mc, 0.06, -0.45, -0.90, 0.92);
+    ps.aimBone(b.upperLegR, mc, -0.10, -0.72, -0.66, 0.92);
+    ps.aimBone(b.lowerLegR, mc, -0.06, -0.62, -0.80, 0.92);
+    ps.syncIkFeetToAnkles(b, mc, 0, -0.45, -0.89, 0, -0.55, -0.83, 0, -0.9, 0.4, 0, -0.85, 0.5);
   }
 
   public setBowChargeProgress(ratio: number): void {
@@ -1059,7 +1451,8 @@ export class CharacterMesh {
   public triggerBowShot(charged: boolean): void {
     this.activeWeapon = 'bow';
     this.weaponDrawTimer = 3.5;
-    this.animTimers.bowReleaseTimer = charged ? 0.28 : 0.22;
+    this.bowReleaseTotal = charged ? 0.30 : 0.24;
+    this.animTimers.bowReleaseTimer = this.bowReleaseTotal;
     this.bowChargeOrb.visible = false;
     this.syncWeaponPlacement(false);
   }
@@ -1099,7 +1492,8 @@ export class CharacterMesh {
     this.slashIsDive = isDive;
     this.slashDuration = isDive ? 0.28 : comboStep === 2 ? 0.26 : 0.22;
     this.slashVfxTimer = this.slashDuration;
-    this.animTimers.slashTimer = this.slashDuration + 0.08;
+    this.slashTotal = this.slashDuration + 0.08;
+    this.animTimers.slashTimer = this.slashTotal;
     this.weaponDrawTimer = 3.5;
     this.slashPivot.visible = true;
     this.syncWeaponPlacement(false);
@@ -1110,7 +1504,8 @@ export class CharacterMesh {
     else this.slashMat.color.copy(comboStep === 2 || isDive ? this.slashColorFinisher : this.slashColorCyan);
 
     if (this.isLoaded && this.mixer) {
-      const clip = comboStep === 1 && this.actions.punch ? this.actions.punch : this.actions.slash;
+      // Every combo hit is a sword swing: Sword_Slash drives legs/torso, the swing overlay drives arm + blade
+      const clip = this.actions.slash;
       if (clip) {
         this.playAction(clip, 0.05, comboStep === 2 ? 1.55 : 1.85, true);
       }
@@ -1311,9 +1706,9 @@ export class CharacterMesh {
     ] as const) {
       if (mesh.visible) visibleWeapons.push(label);
       const pName =
-        mesh.parent === this.wristRSocket
+        mesh.parent === this.gripRSocket
           ? 'WristR'
-          : mesh.parent === this.wristLSocket
+          : mesh.parent === this.gripLSocket
             ? 'WristL'
             : mesh.parent === this.chestBackSocket
               ? 'ChestBack'
@@ -1353,17 +1748,25 @@ export class CharacterMesh {
     bowCharge = 0.85,
     turnBank = 0,
     deathTime = 1.05,
-    forceWeaponDrawn?: boolean
+    forceWeaponDrawn?: boolean,
+    combo = 0,
+    progress = 0.5,
+    grappleDir?: [number, number, number]
   ): void {
     this.activeWeapon = weapon;
+    this.slashComboStep = combo;
+    this.slashTotal = 0.3;
+    this.bowReleaseTotal = 0.3;
+    if (state === 'bow_release') this.lastBowPull = 0.95;
+    if (state === 'bow_draw') this.bowPull = bowCharge;
     const drawDefault = !['walk', 'run', 'glide', 'climb', 'wall_run', 'grapple', 'hoverboard', 'slide', 'death', 'hurt', 'takeoff', 'rise', 'fall', 'land'].includes(state);
     const drawNow = forceWeaponDrawn !== undefined ? forceWeaponDrawn : drawDefault;
     this.weaponDrawTimer = drawNow ? 4.0 : 0;
     this.animTimers.takeoffTimer = state === 'takeoff' ? 0.12 : 0;
     this.animTimers.landTimer = state === 'land' ? 0.16 : 0;
     this.animTimers.hurtTimer = state === 'hurt' ? 0.2 : 0;
-    this.animTimers.slashTimer = state === 'melee_slash' || state === 'melee_dive' ? 0.22 : 0;
-    this.animTimers.bowReleaseTimer = state === 'bow_release' ? 0.18 : 0;
+    this.animTimers.slashTimer = state === 'melee_slash' ? this.slashTotal * (1 - progress) + 1e-4 : state === 'melee_dive' ? 0.22 : 0;
+    this.animTimers.bowReleaseTimer = state === 'bow_release' ? this.bowReleaseTotal * (1 - progress) + 1e-4 : 0;
     this.animTimers.staffCastTimer = state === 'staff_cast' ? 0.3 : 0;
     this.animTimers.deathPlaying = state === 'death';
 
@@ -1419,6 +1822,9 @@ export class CharacterMesh {
         turnBank,
         windStrength: 1.2,
         elapsedTime,
+        grappleDirX: grappleDir ? grappleDir[0] : 0.6,
+        grappleDirY: grappleDir ? grappleDir[1] : 0.7,
+        grappleDirZ: grappleDir ? grappleDir[2] : 0.4,
       },
       dt
     );
@@ -1427,6 +1833,7 @@ export class CharacterMesh {
   public updateAnimation(input: CharacterAnimInput, dt: number): void {
     const elapsedTime = input.elapsedTime;
     const isAttacking = input.isAttacking;
+    this.frameDt = dt > 0 ? dt : 1 / 60;
 
     // Tick state machine timers
     if (this.animTimers.takeoffTimer > 0) this.animTimers.takeoffTimer = Math.max(0, this.animTimers.takeoffTimer - dt);
@@ -1738,7 +2145,7 @@ export class CharacterMesh {
           targetPitch = 0.04;
           break;
         case 'bow_release':
-          this.playAction(this.actions.bowShoot ?? neutral, 0.06, 1.8);
+          this.playAction(neutral, 0.06, 1.0); // real release is procedural (no pistol pose)
           targetPitch = -0.04;
           break;
         case 'staff_cast':
@@ -1828,12 +2235,36 @@ export class CharacterMesh {
   }
 
   private applyProceduralOverlays(state: PlayerAnimState, input: CharacterAnimInput): void {
+    this.curlTargetL = 0;
+    this.curlTargetR = 0;
+    this.applyProceduralOverlaysCore(state, input);
+    // Hold the drawn weapon in locomotion / idle / air states (blend in & out smoothly, never blocks input)
+    const holdStates: PlayerAnimState[] = ['idle', 'walk', 'run', 'land', 'takeoff', 'rise', 'fall'];
+    const wantHold = this.weaponInHand && holdStates.includes(state);
+    this.armedBlend += ((wantHold ? 1 : 0) - this.armedBlend) * (1 - Math.exp(-16 * this.frameDt));
+    if (this.armedBlend > 0.02) this.poseArmedHold(state, this.armedBlend);
+    // Gripping the glider bar / climbing holds
+    if (state === 'glide') {
+      this.curlTargetL = 0.85;
+      this.curlTargetR = 0.85;
+    } else if (state === 'climb' || state === 'mantle') {
+      this.curlTargetL = 0.7;
+      this.curlTargetR = 0.7;
+    }
+    this.applyFingerCurl();
+  }
+
+  private applyProceduralOverlaysCore(state: PlayerAnimState, input: CharacterAnimInput): void {
     const mc = this.modelContainer;
     const b = this.bones;
     const ps = this.poseSolver;
     const t = input.elapsedTime;
 
-    if (state === 'death' || state === 'roll' || state === 'melee_slash') {
+    if (state === 'melee_slash') {
+      this.poseSwordSwing();
+      return;
+    }
+    if (state === 'death' || state === 'roll') {
       return;
     }
 
@@ -1900,16 +2331,7 @@ export class CharacterMesh {
     }
 
     if (state === 'grapple') {
-      // Right arm (WristR) extended up-forward gripping the glowing cyan tether beam!
-      ps.aimBone(b.upperArmR, mc, -0.18, 0.68, 0.72, 0.96);
-      ps.aimBone(b.lowerArmR, mc, -0.12, 0.72, 0.68, 0.96);
-      ps.aimBone(b.upperArmL, mc, 0.62, -0.22, -0.72, 0.85);
-      ps.aimBone(b.lowerArmL, mc, 0.52, -0.05, -0.82, 0.80);
-      ps.aimBone(b.upperLegL, mc, 0.14, -0.65, -0.68, 0.82);
-      ps.aimBone(b.lowerLegL, mc, 0.10, -0.82, -0.56, 0.82);
-      ps.aimBone(b.upperLegR, mc, -0.12, -0.45, -0.86, 0.82);
-      ps.aimBone(b.lowerLegR, mc, -0.10, -0.72, -0.68, 0.82);
-      ps.syncIkFeetToAnkles(b, mc, 0, -0.52, 0.85, 0, -0.52, 0.85, 0, -0.85, -0.52, 0, -0.85, -0.52);
+      this.poseGrapple(input);
       return;
     }
 
@@ -1948,44 +2370,8 @@ export class CharacterMesh {
       return;
     }
 
-    if (state === 'bow_draw') {
-      // modelContainer.rotation.y = -0.42 turns LEFT shoulder (+X) forward toward aim line (root +Z)
-      const draw = Math.max(0.15, Math.min(1.0, input.bowChargeRatio));
-      ps.rotateBoneInModelSpace(b.torso, mc, 0.04, -0.10, 0, 0.80);
-      ps.rotateBoneInModelSpace(b.chest, mc, 0.04, -0.12, 0, 0.85);
-      ps.rotateBoneInModelSpace(b.head, mc, 0, 0.42, 0, 0.92);
-      // Left arm (bow hand) extended straight down aim line (dist 0.438m < 0.466m)
-      ps.solveTwoBoneIK(
-        b.upperArmL, b.lowerArmL, b.wristL, mc,
-        0.30, 1.48, 0.46,
-        0.44, 1.42, 0.22, 0.96
-      );
-      // Orient WristL so +X thumb points straight UP and +Y fingers point down aim line (+0.41, 0, +0.91)
-      ps.orientBoneBasis(b.wristL, mc, 0, 1, 0, 0.41, 0, 0.91, 0.98);
-      // Right hand pulls back near jaw/cheek proportional to bowChargeRatio
-      ps.solveTwoBoneIK(
-        b.upperArmR, b.lowerArmR, b.wristR, mc,
-        -0.06, 1.50, 0.16 - draw * 0.12,
-        -0.44, 1.50, -0.18, 0.96
-      );
-      return;
-    }
-
-    if (state === 'bow_release') {
-      // Crisp bent-elbow follow-through: left arm holds bow steady, right elbow snapped back
-      ps.rotateBoneInModelSpace(b.chest, mc, -0.04, -0.10, 0, 0.85);
-      ps.rotateBoneInModelSpace(b.head, mc, 0, 0.42, 0, 0.92);
-      ps.solveTwoBoneIK(
-        b.upperArmL, b.lowerArmL, b.wristL, mc,
-        0.30, 1.48, 0.46,
-        0.44, 1.42, 0.22, 0.94
-      );
-      ps.orientBoneBasis(b.wristL, mc, 0, 1, 0, 0.41, 0, 0.91, 0.98);
-      ps.solveTwoBoneIK(
-        b.upperArmR, b.lowerArmR, b.wristR, mc,
-        -0.26, 1.48, -0.10,
-        -0.48, 1.48, -0.24, 0.94
-      );
+    if (state === 'bow_draw' || state === 'bow_release') {
+      this.poseBow(state, input);
       return;
     }
 
@@ -1998,11 +2384,14 @@ export class CharacterMesh {
       ps.orientBoneBasis(b.wristR, mc, 0.06, -0.82, 0.56, -0.14, 0.56, 0.80, 0.96);
       ps.aimBone(b.upperArmL, mc, 0.72, 0.16, 0.65, 0.82);
       ps.aimBone(b.lowerArmL, mc, 0.62, 0.28, 0.72, 0.78);
+      this.curlTargetR = 1;
       return;
     }
 
     if (state === 'melee_dive') {
-      ps.aimBone(b.upperArmR, mc, -0.28, 0.62, 0.72, 0.9);
+      this.reachArmR(0.1, -0.5, 0.44, -0.2, 0.96);
+      this.aimWeaponR(0.0, -0.9, 0.45);
+      this.curlTargetR = 1;
       ps.aimBone(b.upperArmL, mc, 0.62, 0.18, -0.68, 0.8);
       ps.aimBone(b.upperLegL, mc, 0.12, -0.65, 0.72, 0.8);
       ps.aimBone(b.lowerLegL, mc, 0.08, -0.92, -0.35, 0.8);
